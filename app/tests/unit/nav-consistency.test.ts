@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { relative, resolve, sep } from 'node:path';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import type { Element, Node } from 'domhandler';
 import { describe, expect, it } from 'vitest';
@@ -74,9 +74,12 @@ function rentalShape(path: string): Shape[] {
       expect(tab.attribs).toHaveProperty('data-leave');
       expect(note).toBe(`（${items[0]!.label}を開く）`);
     }
-    // The column on a PC: a heading that names the list, which is never hidden by an attribute (styles.css shows it).
+    // The column on a PC: a heading that names the list. Neither carries the hidden attribute: styles.css decides
+    // by the width what shows, and a list hidden by the attribute but shown by CSS drops out of what a screen
+    // reader is told (tried on 2026-11-29 as a guard for phones holding the previous styles.css).
     expect(heading.attribs.class).toBe('nav-group-label');
     expect(heading.attribs.id).toBe(`nav-group-${group}-label`);
+    expect(heading.attribs).not.toHaveProperty('hidden');
     expect(DomUtils.textContent(heading)).toBe(label);
     expect(menu.attribs.id).toBe(`nav-menu-${group}`);
     expect(menu.attribs['aria-labelledby']).toBe(heading.attribs.id);
@@ -129,8 +132,14 @@ describe('module tabs on every screen', () => {
     expect(rental).toContain('grid-template-columns:200px minmax(0,1fr)');
     expect(app).toContain('@media (min-width: 901px) and (max-width: 1399px) {');
     expect(app).not.toMatch(/max-width: 1199px/);
-    // Nothing below the tabs is placed by the row's 53px any more: the column leaves no row at the top.
-    expect(app).not.toMatch(/top: 53px|100dvh - 53px|100dvh - 113px/);
+    // Nothing below the tabs is placed by the row's 53px any more (the column leaves no row at the top), and no
+    // screen keeps the old 1200px breakpoint: in the main style sheet and in every screen's own.
+    const sheets = readdirSync(resolve(ROOT, 'src/client'), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.css'))
+      .map((entry) => relative(ROOT, resolve(entry.parentPath, entry.name)).split(sep).join('/'));
+    expect(sheets).toContain('src/client/styles.css');
+    expect(sheets.length).toBeGreaterThan(5);
+    for (const sheet of sheets) expect(read(sheet), sheet).not.toMatch(/top: ?53px|100dvh - 53px|100dvh - 113px|max-width: ?1199px|min-width: ?1200px/);
   });
 
   it('a group’s tab goes to the module opened last in it, kept under one key by the app and the rental screens', () => {
