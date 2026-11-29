@@ -2,7 +2,11 @@
 import hashlib
 import hmac
 import json
+import os
+import subprocess
 import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -349,6 +353,122 @@ class Loop(unittest.TestCase):
             d = w.summarize({"id": "mt_1", "title": "t", "heldOn": "2026-11-02", "transcript": {"segments": []}})
         ask.assert_not_called()
         self.assertIn("発言がありませんでした", d["summary"])
+
+
+# 起動し直した先で「入れ替わったあと」と分かるように、環境変数で 1 回目と 2 回目を分ける。
+REEXEC_PROBE = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import minutes_worker as w
+fds = len(os.listdir("/dev/fd"))
+if os.environ["MW_PROBE"] == "second":
+    print("second", os.getpid(), fds, w._model is None)
+    sys.exit(0)
+os.environ["MW_PROBE"] = "second"
+w._model = (bytearray(8_000_000), "probe")
+print("first", os.getpid(), fds, flush=True)
+w.release_model()
+print("still-here")
+"""
+
+
+class ModelRelease(unittest.TestCase):
+    """仕事が無くなったら音声のモデルを手放す（2026-11-29）。"""
+
+    def setUp(self):
+        self.addCleanup(setattr, w, "_model", None)
+
+    def worker_env(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        key = Path(tmp.name) / "minutes-worker.key"
+        key.write_text(KEY_HEX, "utf-8")
+        key.chmod(0o600)
+        self.enterContext(mock.patch.object(w.logging, "basicConfig"))
+        self.enterContext(mock.patch.dict("os.environ", {"MINUTES_APP_URL": "https://app.example.org", "MINUTES_KEY_FILE": str(key),
+                                                         "MINUTES_STAGES": "transcribe"}))
+
+    def test_nothing_to_release(self):
+        with mock.patch.object(w, "REEXEC", True), mock.patch.object(w.os, "execv") as execv:
+            self.assertFalse(w.release_model())
+        execv.assert_not_called()
+
+    def test_restarts_itself_with_the_same_arguments(self):
+        w._model = (object(), "large-v3")
+        with mock.patch.object(w, "REEXEC", True), mock.patch.object(w.os, "execv") as execv:
+            self.assertTrue(w.release_model())
+        execv.assert_called_once_with(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+        self.assertIsNone(w._model)
+
+    def test_keep_loaded_switch(self):
+        w._model = (object(), "large-v3")
+        with mock.patch.dict("os.environ", {"WHISPER_KEEP_LOADED": "1"}), mock.patch.object(w, "REEXEC", True), \
+                mock.patch.object(w.os, "execv") as execv:
+            self.assertFalse(w.release_model())
+        execv.assert_not_called()
+        self.assertIsNotNone(w._model)
+
+    def test_only_drops_the_reference_where_it_cannot_restart_itself(self):
+        w._model = (object(), "large-v3")
+        with mock.patch.object(w, "REEXEC", False), mock.patch.object(w.os, "execv") as execv:
+            self.assertTrue(w.release_model())
+        execv.assert_not_called()
+        self.assertIsNone(w._model)
+
+    def test_a_failed_restart_does_not_stop_the_worker(self):
+        w._model = (object(), "large-v3")
+        with mock.patch.object(w, "REEXEC", True), mock.patch.object(w.os, "execv", side_effect=OSError("実行できません")), \
+                self.assertLogs(w.log, "WARNING"):
+            self.assertTrue(w.release_model())
+        self.assertIsNone(w._model)
+
+    def test_the_loop_releases_only_when_no_job_is_left(self):
+        """続けて来た仕事のあいだは持ったまま。仕事を借りていない（run_once が False）ときにだけ手放す。"""
+        self.worker_env()
+        events = []
+
+        def run_once(app, stages):
+            events.append("job" if len(events) < 2 else "idle")
+            return events[-1] == "job"
+
+        def release():
+            events.append("release")
+            raise KeyboardInterrupt  # 試験のためにループを抜ける
+
+        with mock.patch.object(w, "run_once", side_effect=run_once), mock.patch.object(w, "release_model", side_effect=release), \
+                mock.patch.object(w.time, "sleep") as sleep, self.assertRaises(KeyboardInterrupt):
+            w.main([])
+        self.assertEqual(events, ["job", "job", "idle", "release"])
+        sleep.assert_not_called()
+
+    def test_an_unreachable_app_is_idle_too(self):
+        self.worker_env()
+        with mock.patch.object(w, "run_once", side_effect=RuntimeError("つながりません")), \
+                mock.patch.object(w, "release_model", side_effect=KeyboardInterrupt) as release, self.assertRaises(KeyboardInterrupt):
+            w.main([])
+        release.assert_called_once_with()
+
+    def test_once_never_releases(self):
+        self.worker_env()
+        with mock.patch.object(w, "run_once", return_value=True) as once, mock.patch.object(w, "release_model") as release:
+            self.assertEqual(w.main(["--once"]), 0)
+        once.assert_called_once()
+        release.assert_not_called()
+
+    @unittest.skipUnless(w.REEXEC, "プロセスを入れ替えられる OS だけ")
+    def test_the_process_is_really_replaced(self):
+        """本当に起動し直す：同じ PID・同じ引数のまま中身が入れ替わり、開いたファイルは増えない。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / "probe.py"
+            probe.write_text(textwrap.dedent(REEXEC_PROBE), "utf-8")
+            done = subprocess.run([sys.executable, "-B", str(probe), str(Path(w.__file__).resolve().parent)], capture_output=True, text=True,
+                                  timeout=60, env={**os.environ, "MW_PROBE": "first"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        first, second = (line.split() for line in done.stdout.splitlines())
+        self.assertEqual((first[0], second[0]), ("first", "second"), done.stdout)
+        self.assertEqual(first[1], second[1])  # 同じ PID
+        self.assertLessEqual(int(second[2]), int(first[2]))
+        self.assertEqual(second[3], "True")
 
 
 class Confidence(unittest.TestCase):

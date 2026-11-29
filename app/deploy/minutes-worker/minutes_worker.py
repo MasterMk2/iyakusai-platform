@@ -16,6 +16,7 @@
   WHISPER_COMPUTE      既定: cuda は float16、cpu は int8
   WHISPER_THREADS      CPU のスレッド数（0 は自動）
   WHISPER_WORD_TIMESTAMPS  1（既定）で単語ごとの確からしさも取る（画面の「聞き直し」が使う。0 で止めると約 2 割速い）
+  WHISPER_KEEP_LOADED  1 で音声のモデルを持ったままにする（既定は、仕事が無くなったら手放す。2026-11-29）
   CLAUDE_COMMAND       claude（既定）
   CLAUDE_MODEL         opus（既定）
   MINUTES_POLL_SEC     仕事が無いときの待ち（既定 30）
@@ -25,6 +26,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import gc
 import hashlib
 import hmac
 import json
@@ -258,8 +260,40 @@ def whisper_model():
         compute = os.environ.get("WHISPER_COMPUTE") or ("float16" if device == "cuda" else "int8")
         name = os.environ.get("WHISPER_MODEL", "large-v3")
         log.info("音声のモデルを読み込みます: %s（%s・%s）", name, device, compute)
+        started = time.monotonic()
         _model = (WhisperModel(name, device=device, compute_type=compute, cpu_threads=int(os.environ.get("WHISPER_THREADS", "0"))), name)
+        log.info("音声のモデルを読み込みました（%.1f 秒）", time.monotonic() - started)
     return _model
+
+
+# 処理役を同じ引数で起動し直せるか（プロセスを入れ替える os.execv が、その名のとおりに動く OS か）。
+REEXEC = os.name == "posix"
+
+
+def release_model() -> bool:
+    """仕事が無くなったら、音声のモデルを手放す（2026-11-29）。手放したら True。
+
+    モデルを持ったままの処理役は、次に起動し直すまでメモリを返さない（6 コア・8GB の機械で、最初の文字起こしのあと
+    4 日間、メモリ約 2.5GB とスワップ 2〜4GB を使い続けた）。参照を捨てるだけでは文字起こしの作業分がプロセスに残る
+    ことがあるので、Linux などでは処理役を同じ引数で起動し直す（プロセスを入れ替える。コンテナも service もそのまま）。
+    代わりに、次の文字起こしではモデルの読み込みがもう一度かかる（秒数はログに出る）。WHISPER_KEEP_LOADED=1 で
+    持ったままにできる。借りている仕事が無いときにだけ呼ぶこと。"""
+    global _model
+    if _model is None or os.environ.get("WHISPER_KEEP_LOADED", "0") == "1":
+        return False
+    _model = None
+    gc.collect()
+    if not REEXEC:
+        log.info("仕事が無くなったので、音声のモデルを手放しました")
+        return True
+    log.info("仕事が無くなったので、音声のモデルを手放します（処理役を起動し直します）")
+    for h in logging.getLogger().handlers:
+        h.flush()
+    try:
+        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+    except OSError as e:  # 入れ替えられなくても、参照は捨ててあるので処理役は続ける
+        log.warning("処理役を起動し直せませんでした（モデルの参照だけ捨てて続けます）: %s", e)
+    return True
 
 
 def glossary_prompt(words: list[str]) -> str:
@@ -298,8 +332,6 @@ def audio_windows(path: Path, window_sec: float = WINDOW_SEC, search_sec: float 
     """音声を 16kHz・モノラルの float32 にして、(開始の秒, 配列) を window_sec ごとに返す。全体を一度にメモリに置かない。
     区切りは窓の終わりの search_sec の中で一番静かなところ。変換は faster_whisper.audio.decode_audio と同じ
     （s16・モノラル、時刻の確認はしない）。壊れたフレームはパケットごとに飛ばす。"""
-    import gc
-
     import av
     import numpy as np
 
@@ -991,6 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
         except Exception as e:
             log.warning("アプリに問い合わせられませんでした: %s", str(e)[:200])
+        release_model()  # ここに来るのは仕事を借りていないときだけ。待つあいだモデルを抱えない
         time.sleep(poll)
 
 
