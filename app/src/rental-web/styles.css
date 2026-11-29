@@ -29,7 +29,6 @@
 .global-nav>ul>li>a[aria-current=page],.global-nav .nav-group.is-current>.nav-group-link{color:var(--navy);border-bottom-color:var(--blue)}
 .global-nav a:focus-visible,.brand:focus-visible{outline:3px solid #000;outline-offset:2px;box-shadow:0 0 0 2px #ffd43d}
 .nav-icon{flex:0 0 auto}
-.nav-group-label{display:none}
 /* The second row (2026-11-29): the modules of this screen's group (運営), under the tabs; the other groups' lists stay out of the row. has-sub goes when a temporary staff member keeps the rental tab alone (app.js). */
 .nav-menu{display:none;list-style:none;margin:0;padding:0}
 .nav-menu>li[hidden]{display:none}
@@ -117,22 +116,3 @@ button.danger{background:var(--red);color:white;border-color:var(--red)}button.d
 @media(max-width:340px){.global-nav>ul>li>a{padding-left:0;padding-right:0}}
 /* Entry to the counted supplies screen (supplies.html) */
 .supplies-entry a{display:inline-flex;align-items:center;min-height:44px;font-weight:700;color:var(--blue)}
-/* From 1100px (src/client/navLayout.ts SIDE_NAV_MIN_WIDTH): the modules are a column on the left that shows every one of them, the groups as headings, as on the common screens (src/client/styles.css). Screen only: the print sheets hide the header and the modules. */
-@media screen and (min-width:1100px){
-body{display:grid;grid-template-columns:200px minmax(0,1fr);align-content:start;min-height:100dvh;background-image:linear-gradient(to right,white 199px,var(--line) 199px,var(--line) 200px,transparent 200px)}
-body>*{grid-column:1/-1;min-width:0}
-body>.global-nav{grid-column:1;margin-bottom:0;border-bottom:0;border-right:1px solid var(--line);overflow-anchor:none}
-body>.global-nav~*{grid-column:2;width:100%;margin-top:0;margin-bottom:0}
-.global-nav>ul{display:block;position:sticky;top:0;max-height:100dvh;overflow-y:auto;overscroll-behavior:contain;padding:8px}
-/* The same weight as the tab rules above (and after them), so a module looks the same with or without a group. */
-.global-nav>ul>li>a,.global-nav .nav-menu a{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border:0;border-radius:6px;color:var(--ink);font-weight:700;text-decoration:none;white-space:normal}
-.global-nav>ul>li>a:hover,.global-nav .nav-menu a:hover{color:var(--navy);background:#f5f8fc}
-.global-nav>ul>li>a[aria-current=page],.global-nav .nav-menu a[aria-current=page]{color:var(--navy);background:#eef4fc;box-shadow:inset 3px 0 0 var(--blue)}
-.global-nav .nav-group-link{display:none}
-.nav-group-label{display:block;padding:10px 10px 2px;font-size:14px;font-weight:700;color:var(--muted)}
-.global-nav .nav-group{margin:4px 0;padding-bottom:4px;border-top:1px solid #e6edf3;border-bottom:1px solid #e6edf3}
-.global-nav .nav-group+.nav-group{margin-top:-4px;border-top:0}
-.global-nav .nav-menu,.global-nav.has-sub .nav-group.is-current>.nav-menu{display:block;position:static;padding:0;background:none;border:0}
-}
-@media screen and (min-width:1100px) and (pointer:coarse){.global-nav>ul>li>a,.global-nav .nav-menu a{min-height:44px}}
-@media screen and (min-width:1100px) and (max-height:700px){body>.global-nav{min-height:100dvh}}

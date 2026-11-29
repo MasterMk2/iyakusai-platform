@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, loginAs, resetSample, tabRow, test } from './fixtures.js';
 
-// Where the modules sit (src/client/navLayout.ts, 2026-11-29). From 1100px: a column on the left with every module,
-// one press each. Narrower: the row of tabs; a group's tab (連絡・運営) opens the module opened last in the group, and
-// the group's modules stay in a row under the tabs. The password book's answer is a stand-in.
+// Where the modules sit (src/client/navLayout.ts, 2026-11-29): a row of tabs on every width. A group's tab
+// (連絡・運営) opens the module opened last in the group, and the group's modules stay in a row under the tabs.
+// Everything is a plain link; nothing opens or closes. The password book's answer is a stand-in.
 
 async function start(page: Page, o: { vault?: boolean; rentalStopped?: boolean } = {}) {
   await resetSample(page);
@@ -15,74 +15,15 @@ async function start(page: Page, o: { vault?: boolean; rentalStopped?: boolean }
 
 const TOP = ['ホーム', 'タスク', 'メール', '連絡▾', '運営▾', 'Bot', '設定'];
 
-test('on a PC every module is in the column on the left, one press each, and the groups are headings', async ({ page }) => {
+test('a group’s tab opens the module opened last in it, and the group’s modules stay under the tabs; mail stays one press away', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await start(page);
-  await page.goto('/#/home');
-  await expect.poll(() => tabRow(page)).toEqual(TOP);
-  const nav = page.getByRole('navigation', { name: '機能' });
-  await expect(nav).toHaveClass(/is-side/);
-  await expect(nav.getByRole('link')).toHaveText(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', 'パスワード帳', 'Bot', '設定']);
-  // Nothing opens or closes: the groups are headings that name their lists.
-  await expect(nav.getByRole('button')).toHaveCount(0);
-  await expect(page.getByTestId('nav-group-contact')).toHaveText('連絡');
-  await expect(page.getByRole('list', { name: '連絡' }).getByRole('link')).toHaveText(['公式LINE', '連絡先', '掲示板']);
-  await expect(page.getByRole('list', { name: '運営' }).getByRole('link')).toHaveText(['会計', '物品貸出', 'パスワード帳']);
-  await expect(page.getByTestId('nav-sub')).toHaveCount(0);
-
-  // The column is 200px on the left; the header keeps the full width and the page starts beside the column.
-  const column = (await nav.boundingBox())!;
-  expect(Math.round(column.x)).toBe(0);
-  expect(Math.round(column.width)).toBe(200);
-  expect(Math.round((await page.locator('.masthead').boundingBox())!.width)).toBe(1280);
-  expect(Math.round((await page.locator('.layout').boundingBox())!.x)).toBe(200);
-  for (const size of await nav.getByRole('link').evaluateAll((els) => els.map((el) => [el.getBoundingClientRect().height, parseFloat(getComputedStyle(el).fontSize)]))) {
-    expect(size[0]).toBeGreaterThanOrEqual(36);
-    expect(size[1]).toBeGreaterThanOrEqual(14);
-  }
-
-  // One press from anywhere to the board, and one more to the books of another group.
-  await page.getByTestId('nav-board').click();
-  await expect(page).toHaveURL(/#\/board$/);
-  await expect(page.getByTestId('nav-board')).toHaveAttribute('aria-current', 'page');
-  await page.getByTestId('nav-books').click();
-  await expect(page).toHaveURL(/#\/books$/);
-  await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
-  await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-  await page.getByTestId('nav-inbox').click();
-  await expect(page).toHaveURL(/#\/all$/);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
-});
-
-test('the column stays in view while a long page scrolls, and a low window still reaches its last link', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await start(page);
-  await page.goto('/#/home');
-  await expect(page.getByTestId('nav-settings')).toBeVisible();
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
-  const first = (await page.getByTestId('nav-home').boundingBox())!;
-  expect(first.y).toBeGreaterThanOrEqual(0);
-  expect(first.y).toBeLessThan(40);
-
-  // A notebook at 150% (about 1280×600), on a page with little on it: the page scrolls far enough to show 設定.
-  await page.setViewportSize({ width: 1280, height: 600 });
-  await page.goto('/#/bot');
-  await expect(page.getByTestId('bot')).toBeVisible();
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  const last = (await page.getByTestId('nav-settings').boundingBox())!;
-  expect(last.y + last.height).toBeLessThanOrEqual(600);
-  await expect(page.getByTestId('nav-home')).toBeInViewport();
-});
-
-test('narrower than 1100px: a group’s tab opens the module opened last in it, and the group’s modules stay under the tabs', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 800 });
   await start(page);
   await page.goto('/#/all');
   await expect.poll(() => tabRow(page)).toEqual(TOP);
   const nav = page.getByRole('navigation', { name: '機能', exact: true });
-  await expect(nav).not.toHaveClass(/is-side/);
   await expect(nav.getByRole('link')).toHaveCount(7);
+  // Nothing opens or closes: no button among the tabs, and no row under them until a group's module is shown.
+  await expect(nav.getByRole('button')).toHaveCount(0);
   await expect(page.getByTestId('nav-sub')).toHaveCount(0);
 
   // Nothing opened in the group yet: its first module, and the tab says so.
@@ -100,7 +41,7 @@ test('narrower than 1100px: a group’s tab opens the module opened last in it, 
   const tabs = (await nav.boundingBox())!;
   const row = (await sub.boundingBox())!;
   expect(Math.round(row.y)).toBe(Math.round(tabs.y + tabs.height));
-  expect(Math.round(row.width)).toBe(1024);
+  expect(Math.round(row.width)).toBe(1280);
   expect(Math.round((await page.locator('.layout').boundingBox())!.y)).toBeGreaterThanOrEqual(Math.round(row.y + row.height));
 
   // A neighbour in the group is one press, and the group remembers it.
@@ -109,6 +50,7 @@ test('narrower than 1100px: a group’s tab opens the module opened last in it, 
   await expect(page.getByTestId('nav-board')).toHaveAttribute('aria-current', 'page');
   await page.getByTestId('nav-inbox').click();
   await expect(page).toHaveURL(/#\/all$/);
+  await expect(page.getByTestId('nav-inbox')).toHaveAttribute('aria-current', 'page');
   await expect(sub).toHaveCount(0);
   await expect(contact).toHaveAttribute('href', '#/board');
   await expect(contact).toHaveAccessibleName(/^連絡\s?（掲示板を開く）$/);
@@ -128,10 +70,11 @@ test('narrower than 1100px: a group’s tab opens the module opened last in it, 
   await expect(page).toHaveURL(/#\/vault$/);
   await page.getByTestId('nav-home').click();
   await expect(page.getByTestId('nav-group-ops')).toHaveAttribute('href', '#/vault');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
 });
 
 test('the tabs stay at the top while the row under them scrolls away, and the shown group’s tab brings the row back', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 420 });
+  await page.setViewportSize({ width: 1280, height: 420 });
   await start(page);
   await page.goto('/#/board');
   const sub = page.getByTestId('nav-sub');
@@ -149,8 +92,22 @@ test('the tabs stay at the top while the row under them scrolls away, and the sh
   await expect(sub).toBeInViewport();
 });
 
+test('a screen under the row leaves the row out of its least height, so a short screen does not scroll for it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await start(page);
+  const least = () => page.locator('.layout').evaluate((el) => parseFloat(getComputedStyle(el).minHeight));
+  // Tasks: the header (60px with its line) and the tabs (53px). The board, in 連絡: the row under the tabs too (45px).
+  await page.goto('/#/tasks');
+  await expect(page.getByTestId('nav-tasks')).toHaveAttribute('aria-current', 'page');
+  expect(await least()).toBe(800 - 60 - 53);
+  await page.goto('/#/board');
+  await expect(page.getByTestId('nav-sub')).toBeVisible();
+  expect(Math.round((await page.getByTestId('nav-sub').boundingBox())!.height)).toBe(45);
+  expect(await least()).toBe(800 - 60 - 53 - 45);
+});
+
 test('by keyboard: the tabs in order, then the row under them', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await start(page);
   await page.goto('/#/home');
   await page.getByTestId('nav-inbox').focus();
@@ -198,6 +155,7 @@ for (const width of [375, 320]) {
     const sub = (await page.getByTestId('nav-sub').boundingBox())!;
     expect(Math.round(sub.x)).toBe(0);
     expect(Math.round(sub.width)).toBe(width);
+    expect(Math.round(sub.height)).toBe(49);
     const links = await page.getByTestId('nav-sub').locator('a').evaluateAll((els) => els.map((el) => [el.getBoundingClientRect().height, el.getBoundingClientRect().right, parseFloat(getComputedStyle(el).fontSize)]));
     expect(links).toHaveLength(3);
     for (const [height, right, font] of links) {
@@ -212,20 +170,18 @@ for (const width of [375, 320]) {
   });
 }
 
-for (const width of [1280, 1024]) {
-  test(`rental stopped and no password book at ${width}px: 会計 stands alone in the 運営 group’s place`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await start(page, { vault: false, rentalStopped: true });
-    await page.goto('/#/home');
-    await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '会計', 'Bot', '設定']);
-    await expect(page.getByTestId('nav-group-ops')).toHaveCount(0);
-    await page.getByTestId('nav-books').click();
-    await expect(page).toHaveURL(/#\/books$/);
-    await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
-    // A module that stands alone has no row under the tabs.
-    await expect(page.getByTestId('nav-sub')).toHaveCount(0);
-  });
-}
+test('rental stopped and no password book: 会計 stands alone in the 運営 group’s place', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await start(page, { vault: false, rentalStopped: true });
+  await page.goto('/#/home');
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '会計', 'Bot', '設定']);
+  await expect(page.getByTestId('nav-group-ops')).toHaveCount(0);
+  await page.getByTestId('nav-books').click();
+  await expect(page).toHaveURL(/#\/books$/);
+  await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
+  // A module that stands alone has no row under the tabs.
+  await expect(page.getByTestId('nav-sub')).toHaveCount(0);
+});
 
 // The rental screens are plain HTML with their own CSS and nav.js. This test server does not serve them, so the
 // files are answered as they are at an address of the same origin (the same localStorage as the app), without the
@@ -245,26 +201,26 @@ async function rentalScreen(page: Page): Promise<Page> {
   return rental;
 }
 
-test('the rental screen: its group’s modules sit under the tabs and 連絡 goes where the app left it; on a PC the same column', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 800 });
+test('the rental screen: its group’s modules sit under the tabs, and 連絡 goes where the app left it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await start(page);
   // The app opened the board last in 連絡.
   await page.goto('/#/board');
   await expect(page.getByTestId('nav-board')).toHaveAttribute('aria-current', 'page');
 
   const rental = await rentalScreen(page);
-  await rental.setViewportSize({ width: 1024, height: 800 });
+  await rental.setViewportSize({ width: 1280, height: 800 });
   expect(await tabRow(rental)).toEqual(TOP);
   const nav = rental.getByRole('navigation', { name: '機能' });
   // The row of tabs, then this screen's group: 会計 and 物品貸出 (パスワード帳 waits for the server's word).
   await expect(nav.getByRole('link')).toHaveText([/^ホーム$/, /^タスク$/, /^メール$/, /^連絡/, /^運営/, /^会計$/, /^物品貸出$/, /^Bot$/, /^設定$/]);
+  await expect(rental.getByRole('list', { name: '運営' }).getByRole('link')).toHaveText(['会計', '物品貸出']);
   await expect(rental.locator('#nav-menu-ops a[aria-current="page"]')).toHaveText('物品貸出');
   await expect(rental.locator('#nav-menu-contact')).toBeHidden();
-  await expect(rental.locator('.nav-group-label').first()).toBeHidden();
   const tabs = (await nav.boundingBox())!;
   const row = (await rental.locator('#nav-menu-ops').boundingBox())!;
   expect(Math.round(row.y)).toBe(Math.round(tabs.y + tabs.height));
-  expect(Math.round(row.width)).toBe(1024);
+  expect(Math.round(row.width)).toBe(1280);
   expect(Math.round((await rental.locator('main').boundingBox())!.y)).toBeGreaterThanOrEqual(Math.round(row.y + row.height));
   // 連絡 points at the board (opened last in the app), and this screen is remembered for 運営.
   const contact = rental.locator('.nav-group[data-group="contact"] > .nav-group-link');
@@ -275,6 +231,7 @@ test('the rental screen: its group’s modules sit under the tabs and 連絡 goe
   const loaded = await rental.evaluate(() => performance.timeOrigin);
   await rental.locator('.nav-group[data-group="ops"] > .nav-group-link').click();
   expect(await rental.evaluate(() => performance.timeOrigin)).toBe(loaded);
+  expect(await rental.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
 
   // A phone: the same row, as wide as the screen, 14px, nothing sideways.
   await rental.setViewportSize({ width: 320, height: 760 });
@@ -286,16 +243,5 @@ test('the rental screen: its group’s modules sit under the tabs and 連絡 goe
     expect(font).toBe(14);
   }
   expect(await rental.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-
-  // A PC: the column on the left with every module shown to this person, the groups as headings.
-  await rental.setViewportSize({ width: 1280, height: 800 });
-  await expect(nav.getByRole('link')).toHaveText(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', 'Bot', '設定']);
-  await expect(rental.locator('.nav-group-label')).toHaveText(['連絡', '運営']);
-  const column = (await nav.boundingBox())!;
-  expect(Math.round(column.x)).toBe(0);
-  expect(Math.round(column.width)).toBe(200);
-  expect((await rental.locator('main').boundingBox())!.x).toBeGreaterThanOrEqual(200);
-  expect(Math.round((await rental.locator('.masthead').boundingBox())!.width)).toBe(1280);
-  expect(await rental.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
   await rental.close();
 });

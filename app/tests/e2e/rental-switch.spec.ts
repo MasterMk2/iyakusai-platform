@@ -34,8 +34,23 @@ async function open(page: Page, hash: string) {
   return { puts };
 }
 
-// In the 運営 menu (2026-11-23), closed until its button is pressed: counted, not looked at.
-const tab = (page: Page) => page.getByTestId('nav-rental');
+// Rental sits in the 運営 group (2026-11-23), whose modules show in the row under the tabs only while one of them
+// is shown (2026-11-29). In use: the group is there and its row, seen from 会計, offers 物品貸出; the settings are then
+// opened again. (Here the group holds 会計 and 物品貸出: this person has no password book.)
+async function expectRentalOffered(page: Page) {
+  await page.getByTestId('nav-group-ops').click();
+  await expect(page).toHaveURL(/#\/books$/);
+  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '物品貸出']);
+  await page.goto('/#/settings/features');
+  await expect(page.getByTestId('features')).toBeVisible();
+}
+
+// Stopped: 会計 is left alone, so it stands as a tab of its own; there is no 運営 group and no link to rental.
+async function expectRentalGone(page: Page) {
+  await expect(page.getByTestId('nav-group-ops')).toHaveCount(0);
+  await expect(page.getByTestId('nav-books')).toBeVisible();
+  await expect(page.getByTestId('nav-rental')).toHaveCount(0);
+}
 
 test('stopping asks once with what is out, takes the tab away, and starting again brings it back', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -43,7 +58,7 @@ test('stopping asks once with what is out, takes the tab away, and starting agai
   const panel = page.getByTestId('features');
   await expect(panel).toBeVisible();
   await expect(page.getByTestId('feature-rental-state')).toHaveText('使用中');
-  await expect(tab(page)).toHaveCount(1);
+  await expectRentalOffered(page);
 
   await panel.getByRole('button', { name: '物品貸出を止める' }).click();
   const warning = panel.getByRole('alert');
@@ -55,13 +70,13 @@ test('stopping asks once with what is out, takes the tab away, and starting agai
   await panel.getByRole('button', { name: '止める', exact: true }).click();
   await expect(page.getByTestId('feature-rental-state')).toHaveText('停止中');
   await expect(page.getByTestId('features-message')).toContainText('物品貸出を止めました');
-  await expect(tab(page)).toHaveCount(0);
+  await expectRentalGone(page);
   expect(puts).toEqual([{ enabled: false }]);
 
   await panel.getByRole('button', { name: '物品貸出を再開する' }).click();
   await expect(page.getByTestId('feature-rental-state')).toHaveText('使用中');
-  await expect(tab(page)).toHaveCount(1);
   expect(puts).toEqual([{ enabled: false }, { enabled: true }]);
+  await expectRentalOffered(page);
   await panel.getByText('最近の切り替え（2 件）').click();
   await expect(panel.locator('.rental-access-history li').first()).toContainText('物品貸出：再開');
 });
@@ -71,10 +86,10 @@ test('a load while rental is stopped shows no rental tab', async ({ page }) => {
   await open(page, '/#/settings/features');
   await page.getByTestId('features').getByRole('button', { name: '物品貸出を止める' }).click();
   await page.getByTestId('features').getByRole('button', { name: '止める', exact: true }).click();
-  await expect(tab(page)).toHaveCount(0);
+  await expectRentalGone(page);
   // Reloading keeps the tab away from the first paint (this browser remembers the last answer).
   await page.reload();
   await expect(page.getByTestId('feature-rental-state')).toHaveText('停止中');
-  await expect(tab(page)).toHaveCount(0);
+  await expectRentalGone(page);
   await expect(page.getByTestId('nav-inbox')).toBeVisible();
 });

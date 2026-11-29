@@ -107,11 +107,13 @@ test('a member opens the tab after typing the password again, copies a password,
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page, { fresh: false });
-  // The book is the last link under the 運営 heading of the column (a PC, 2026-11-29), marked while it is shown.
+  // The book is the last link of the row under the tabs (運営's modules, 2026-11-29), marked while it is shown;
+  // 運営 is marked too.
   const tab = page.getByTestId('nav-vault');
   await expect(tab).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#nav-menu-ops a').last()).toHaveAttribute('data-testid', 'nav-vault');
-  await expect(page.locator('.global-nav.is-side .nav-group[data-group="ops"]').getByTestId('nav-vault')).toBeVisible();
+  await expect(page.getByTestId('nav-sub').getByTestId('nav-vault')).toBeVisible();
+  await expect(page.locator('.nav-group[data-group="ops"]')).toHaveClass(/is-current/);
   // Past the window: the password first, and no list is asked for until it is typed.
   await expect(page.getByTestId('vault-reauth')).toBeVisible();
   expect(calls).not.toContain('GET /api/vault/entries');
@@ -203,6 +205,12 @@ test('a member on no section has no tab, and the address explains why it is empt
   await expect(page.getByTestId('nav-vault')).toHaveCount(0);
   await expect(page.getByTestId('vault-panel')).toHaveCount(0);
   await expect(page.getByText('あなたが見られるグループがありません')).toBeVisible();
+  // A group's modules show in the row under the tabs while one of them is shown: seen from 会計 (運営's tab, or 会計
+  // as a tab of its own when nothing else is left in the group), there is no link to the book either.
+  await page.getByTestId('nav-group-ops').or(page.getByTestId('nav-books')).first().click();
+  await expect(page).toHaveURL(/#\/books$/);
+  await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('nav-vault')).toHaveCount(0);
 });
 
 /** Hides or shows the page as a switch to another browser tab would. */

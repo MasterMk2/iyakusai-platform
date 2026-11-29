@@ -1,9 +1,8 @@
 // The module groups (連絡・運営) on the rental screens (index.html, supplies.html), as on the common screens
-// (src/client/components/AppShell.tsx, GlobalNav; 2026-11-29). On a PC the modules are a column on the left and need
-// no script (styles.css). In the row of tabs a group's tab is a link to the module opened last in that group on this
-// device (localStorage iy-nav-last, shared with the app): the first one until then, or when that module is not shown
-// to this person. This screen's own group (運営) keeps its modules in the row under the tabs; its tab brings that row
-// back into view.
+// (src/client/components/AppShell.tsx, GlobalNav; 2026-11-29). A group's tab is a link to the module opened last in
+// that group on this device (localStorage iy-nav-last, shared with the app): the first one until then, or when that
+// module is not shown to this person. This screen's own group (運営) keeps its modules in the row under the tabs
+// (styles.css); its tab brings that row back into view.
 (() => {
   const nav = document.querySelector('.global-nav');
   if (!nav) return;

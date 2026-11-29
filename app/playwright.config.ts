@@ -15,9 +15,7 @@ export default defineConfig({
     screenshot: 'off',
     video: 'off',
   },
-  // A PC wide enough for the widest layout: 1200px of content beside the modules' 200px column (the mailbox side
-  // column and the like fold away below 1400px). A test that means another width sets it.
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 720 } } }],
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
     {
       command: 'node dist/server/main.js',

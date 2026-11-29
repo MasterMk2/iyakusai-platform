@@ -33,9 +33,9 @@ export { expect };
 const GROUP_OF: Record<string, string> = { line: 'contact', contacts: 'contact', board: 'contact', site: 'contact', books: 'ops', rental: 'ops', vault: 'ops' };
 
 /**
- * Opens a module from the tabs. From 1100px every module is in the column on the left (2026-11-29). Narrower, a
- * module of a group (連絡・運営) is shown only in the row under the tabs, while its group is the one shown: the
- * group's tab is pressed first (it opens the module opened last in the group), then the module in that row.
+ * Opens a module from the tabs. A module of a group (連絡・運営) is shown only in the row under the tabs, while its
+ * group is the one shown (2026-11-29): the group's tab is pressed first (it opens the module opened last in the
+ * group), then the module in that row.
  */
 export async function openTab(page: Page, key: string): Promise<void> {
   const link = page.getByTestId(`nav-${key}`);
@@ -44,16 +44,13 @@ export async function openTab(page: Page, key: string): Promise<void> {
   await link.click();
 }
 
-/**
- * The modules' top level as shown: a tab's name, or a group's name with ▾ (a tab in the row, a heading in the column
- * on a PC).
- */
+/** The row of tabs as shown: a tab's name, or a group's name with ▾ (its tab opens the group's row under the tabs). */
 export async function tabRow(page: Page): Promise<string[]> {
   return page.locator('.global-nav > ul > li').evaluateAll((items) =>
     items
       .filter((li) => !(li as HTMLElement).hidden)
       .map((li) => {
-        const label = li.querySelector(':scope > .nav-group-label') ?? li.querySelector(':scope > a > span');
+        const label = li.querySelector(':scope > a > span');
         const own = label ? [...label.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('') : '';
         return li.classList.contains('nav-group') ? `${own}▾` : own;
       }),

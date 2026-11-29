@@ -9,13 +9,10 @@ test.beforeEach(async ({ page }) => {
   await resetSample(page);
 });
 
-/**
- * What stays at the top while the page scrolls: the row of tabs (53px), or nothing from 1100px, where the modules are
- * a column on the left (styles.css --tabs-h).
- */
-const header = (viewportWidth: number) => (viewportWidth >= 1100 ? 0 : 53);
-/** Where the place lands: the page's scroll padding (11px under what stays at the top) plus clamp(72px, 25vh, 200px), as in styles.css. */
-const expectedTop = (size: { width: number; height: number }) => header(size.width) + 11 + Math.min(200, Math.max(72, size.height * 0.25));
+/** The fixed menu's height. */
+const HEADER = 53;
+/** Where the place lands: the page's scroll padding (64px, for the fixed menu) plus clamp(72px, 25vh, 200px), as in styles.css. */
+const expectedTop = (viewportHeight: number) => 64 + Math.min(200, Math.max(72, viewportHeight * 0.25));
 
 const lineItem = (page: Page, title: string) =>
   page.locator('button.thread[data-conversation-id]', { has: page.locator('.subject', { hasText: new RegExp(`^${title}$`) }) });
@@ -49,9 +46,9 @@ for (const size of [
     const end = page.locator('.line-read-place');
     await expect(end).toHaveCount(1);
     await expect(page.getByTestId('line-unread-divider')).toHaveCount(0);
-    await expect.poll(() => topOf(end)).toBeCloseTo(expectedTop(size), 0);
+    await expect.poll(() => topOf(end)).toBeCloseTo(expectedTop(size.height), 0);
     const lastRow = page.locator('.line-timeline > li.line-msg').last();
-    expect(await bottomOf(lastRow)).toBeGreaterThan(header(size.width));
+    expect(await bottomOf(lastRow)).toBeGreaterThan(HEADER);
 
     // A new message comes in while this person is elsewhere.
     expect((await request.post('/api/session', { data: { userId: 'u-admin' } })).ok()).toBe(true);
@@ -63,9 +60,9 @@ for (const size of [
     await expect(page.locator('.line-read-place')).toHaveCount(0);
     // The new message is right after the line, the last one read just above it and still in view.
     await expect(divider.locator('xpath=following-sibling::li[1]')).toContainText('追加: 配送先を変更したいです。');
-    await expect.poll(() => topOf(divider)).toBeCloseTo(expectedTop(size), 0);
+    await expect.poll(() => topOf(divider)).toBeCloseTo(expectedTop(size.height), 0);
     const lastRead = divider.locator('xpath=preceding-sibling::li[1]');
-    expect(await bottomOf(lastRead)).toBeGreaterThan(header(size.width));
+    expect(await bottomOf(lastRead)).toBeGreaterThan(HEADER);
     expect(await bottomOf(lastRead)).toBeLessThanOrEqual(await topOf(divider));
 
     // A reload after a change (here the handling status, pressed without scrolling to it) keeps where the person is.

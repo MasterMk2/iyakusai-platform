@@ -3,12 +3,12 @@ import { relative, resolve, sep } from 'node:path';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import type { Element, Node } from 'domhandler';
 import { describe, expect, it } from 'vitest';
-import { buildNav, isNavGroup, NAV_LAST_KEY, NAV_LAYOUT, SIDE_NAV_MIN_WIDTH, type NavKey, type NavLayoutItem } from '../../src/client/navLayout.js';
+import { buildNav, isNavGroup, NAV_LAST_KEY, NAV_LAYOUT, type NavKey, type NavLayoutItem } from '../../src/client/navLayout.js';
 
 // The modules are written twice: the React header (src/client/navLayout.ts, drawn by AppShell.tsx) and the plain
 // HTML of the rental screens (src/rental-web/index.html and supplies.html). Same names, same order, same groups, or
 // they drift apart (../docs/ui-guidelines.md §2). The rental screens have no route in this composition, so this is
-// static. Since 2026-11-29 a group is a link (the row of tabs), a heading (the column on a PC) and its list.
+// static. Since 2026-11-29 a group is a link among the tabs and the list of its modules.
 const ROOT = resolve(__dirname, '../..');
 const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8');
 const RENTAL_PAGES = ['src/rental-web/index.html', 'src/rental-web/supplies.html'];
@@ -57,7 +57,6 @@ function rentalShape(path: string): Shape[] {
     if (!classes.includes('nav-group')) return link(li);
     const group = li.attribs['data-group']!;
     const tab = child(li, 'a')!;
-    const heading = child(li, 'span')!;
     const menu = child(li, 'ul')!;
     const items = elements(menu.children).map(link);
     const label = ownLabel(child(tab, 'span')!);
@@ -74,15 +73,14 @@ function rentalShape(path: string): Shape[] {
       expect(tab.attribs).toHaveProperty('data-leave');
       expect(note).toBe(`（${items[0]!.label}を開く）`);
     }
-    // The column on a PC: a heading that names the list. Neither carries the hidden attribute: styles.css decides
-    // by the width what shows, and a list hidden by the attribute but shown by CSS drops out of what a screen
-    // reader is told (tried on 2026-11-29 as a guard for phones holding the previous styles.css).
-    expect(heading.attribs.class).toBe('nav-group-label');
-    expect(heading.attribs.id).toBe(`nav-group-${group}-label`);
-    expect(heading.attribs).not.toHaveProperty('hidden');
-    expect(DomUtils.textContent(heading)).toBe(label);
+    // The list of the group's modules, named after the group. It does not carry the hidden attribute: styles.css
+    // shows this screen's group under the tabs and keeps the other out, and a list hidden by the attribute but
+    // shown by CSS drops out of what a screen reader is told (tried on 2026-11-29 as a guard for phones holding
+    // the previous styles.css).
+    expect(elements(li.children).map((el) => el.name)).toEqual(['a', 'ul']);
+    expect(menu.attribs.class).toBe('nav-menu');
     expect(menu.attribs.id).toBe(`nav-menu-${group}`);
-    expect(menu.attribs['aria-labelledby']).toBe(heading.attribs.id);
+    expect(menu.attribs['aria-label']).toBe(label);
     expect(menu.attribs).not.toHaveProperty('hidden');
     return { group, label, items };
   });
@@ -120,26 +118,24 @@ describe('module tabs on every screen', () => {
     }
   });
 
-  it('from the same width the modules are a column on the left on every screen, and the wide layouts move with it', () => {
-    expect(SIDE_NAV_MIN_WIDTH).toBe(1100);
-    const app = read('src/client/styles.css');
-    const rental = read('src/rental-web/styles.css');
-    expect(app).toContain(`@media (min-width: ${SIDE_NAV_MIN_WIDTH}px) {`);
-    expect(app).toContain(`@media (min-width: ${SIDE_NAV_MIN_WIDTH}px) { :root { --tabs-h: 0px; } }`);
-    expect(rental).toContain(`@media screen and (min-width:${SIDE_NAV_MIN_WIDTH}px){`);
-    // The column is 200px on both, so a pane drawn for 1200px of content now needs a 1400px window.
-    expect(app).toContain('grid-template-columns: 200px minmax(0, 1fr)');
-    expect(rental).toContain('grid-template-columns:200px minmax(0,1fr)');
-    expect(app).toContain('@media (min-width: 901px) and (max-width: 1399px) {');
-    expect(app).not.toMatch(/max-width: 1199px/);
-    // Nothing below the tabs is placed by the row's 53px any more (the column leaves no row at the top), and no
-    // screen keeps the old 1200px breakpoint: in the main style sheet and in every screen's own.
+  it('the modules are a row of tabs on every width: no column on the left, and the wide layouts start at 1200px again', () => {
+    // A column on the left from 1100px was merged on 2026-11-29 (it moved the wide layouts to 1400px) and taken out
+    // the next day. Nothing of it is left in the app's style sheets, the rental screens' or the layout.
     const sheets = readdirSync(resolve(ROOT, 'src/client'), { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile() && entry.name.endsWith('.css'))
       .map((entry) => relative(ROOT, resolve(entry.parentPath, entry.name)).split(sep).join('/'));
     expect(sheets).toContain('src/client/styles.css');
     expect(sheets.length).toBeGreaterThan(5);
-    for (const sheet of sheets) expect(read(sheet), sheet).not.toMatch(/top: ?53px|100dvh - 53px|100dvh - 113px|max-width: ?1199px|min-width: ?1200px/);
+    for (const sheet of [...sheets, 'src/rental-web/styles.css']) expect(read(sheet), sheet).not.toMatch(/is-side|nav-group-label|overflow-anchor|1399px|min-width: ?1100px/);
+    for (const page of RENTAL_PAGES) expect(read(page), page).not.toMatch(/nav-group-label|aria-labelledby="nav-group/);
+    expect(read('src/client/navLayout.ts')).not.toMatch(/SIDE_NAV/);
+    const app = read('src/client/styles.css');
+    expect(app).toContain('@media (min-width: 901px) and (max-width: 1199px) {');
+    // What sticks under the row of tabs takes its place from --tabs-h, and a screen under the second row leaves that
+    // row out of its least height (--sub-h): no style sheet writes the row's 53px on its own.
+    expect(app).toContain(':root { --tabs-h: 53px; }');
+    expect(app).toContain('.global-subnav ~ * { --sub-h: 45px; }');
+    for (const sheet of sheets) expect(read(sheet), sheet).not.toMatch(/top: ?53px|100dvh - 53px|100dvh - 113px/);
   });
 
   it('a group’s tab goes to the module opened last in it, kept under one key by the app and the rental screens', () => {
@@ -212,6 +208,8 @@ describe('module tabs on every screen', () => {
       // The first push of the grouped tabs (PR branch only).
       'iyakusai-rental-shell-20261123-v27-nav-menus',
       'iyakusai-rental-shell-20261124-v28-nav-menus',
+      // The column on the left (on main for a day, 2026-11-29 to 30; not released).
+      'iyakusai-rental-shell-20261129-v29-nav-side',
     ]).not.toContain(cache);
   });
 });

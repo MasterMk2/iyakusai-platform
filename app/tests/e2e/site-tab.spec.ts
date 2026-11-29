@@ -86,11 +86,13 @@ async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled
 test('a writer opens the tab, sees the posts newest first with their state, and each opens in the editor', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page);
-  // The last link under the 連絡 heading of the column (a PC, 2026-11-29), marked while the site is shown.
+  // The last link of the row under the tabs (連絡's modules, 2026-11-29), marked while the site is shown; 連絡 is
+  // marked too.
   const tab = page.getByTestId('nav-site');
   await expect(tab).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#nav-menu-contact a').last()).toHaveAttribute('data-testid', 'nav-site');
-  await expect(page.locator('.global-nav.is-side .nav-group[data-group="contact"]').getByTestId('nav-site')).toBeVisible();
+  await expect(page.getByTestId('nav-sub').getByTestId('nav-site')).toBeVisible();
+  await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
   const rows = page.getByTestId('site-post');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('合成の新しい記事');
@@ -260,6 +262,12 @@ test('a member who may not write has no tab, and the address explains why it is 
   await expect(page.getByTestId('nav-site')).toHaveCount(0);
   await expect(page.getByTestId('site-absent')).toContainText('あなたには書く権限がありません');
   expect(calls).not.toContain('GET /site-editor/api/pages');
+  // A group's modules show in the row under the tabs while one of them is shown: 連絡's row, seen from its first
+  // module, has no link to the site either.
+  await page.getByTestId('nav-group-contact').click();
+  await expect(page).toHaveURL(/#\/line$/);
+  await expect(page.getByTestId('nav-sub')).toBeVisible();
+  await expect(page.getByTestId('nav-site')).toHaveCount(0);
 });
 
 for (const width of [375, 320]) {
