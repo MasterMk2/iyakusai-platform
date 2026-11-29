@@ -86,11 +86,11 @@ async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled
 test('a writer opens the tab, sees the posts newest first with their state, and each opens in the editor', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page);
-  // The last link of the 連絡 menu (2026-11-23), which is marked while the site is shown.
+  // The last link under the 連絡 heading of the column (a PC, 2026-11-29), marked while the site is shown.
   const tab = page.getByTestId('nav-site');
   await expect(tab).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#nav-menu-contact a').last()).toHaveAttribute('data-testid', 'nav-site');
-  await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
+  await expect(page.locator('.global-nav.is-side .nav-group[data-group="contact"]').getByTestId('nav-site')).toBeVisible();
   const rows = page.getByTestId('site-post');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('合成の新しい記事');
@@ -263,17 +263,18 @@ test('a member who may not write has no tab, and the address explains why it is 
 });
 
 for (const width of [375, 320]) {
-  test(`on a phone ${width}px wide the link fits in the 連絡 menu, a long title wraps, and nothing scrolls sideways`, async ({ page }) => {
+  test(`on a phone ${width}px wide the link fits in the row under the tabs, a long title wraps, and nothing scrolls sideways`, async ({ page }) => {
     await page.setViewportSize({ width, height: 812 });
     await open(page);
     await expect(page.getByTestId('site-post')).toHaveCount(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.getByTestId('nav-group-contact').click();
+    // The site is shown, so 連絡 is marked and its modules are the row under the tabs: the site's link is the last.
+    await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
+    await expect(page.getByTestId('nav-sub').locator('a').last()).toHaveAttribute('data-testid', 'nav-site');
     const tab = await page.getByTestId('nav-site').boundingBox();
     expect(tab!.x + tab!.width).toBeLessThanOrEqual(width);
     expect((await page.getByTestId('site-new').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     // Deleting a draft and opening the deleted posts keep the buttons in reach and nothing sideways.
-    await page.keyboard.press('Escape');
     expect((await page.getByTestId('site-post-delete').boundingBox())!.height).toBeGreaterThanOrEqual(36);
     await page.getByTestId('site-post-delete').click();
     await page.getByTestId('site-trash').locator('summary').click();

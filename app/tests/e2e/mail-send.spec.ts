@@ -214,7 +214,8 @@ test('a reply-to address that is From itself is not sent', async ({ page }) => {
 });
 
 test('sending has its own place apart from the mailboxes: the side column on a wide screen, above the list on a narrow one', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+  // The side column shows from 1400px (1200px of content beside the modules' column).
+  await page.setViewportSize({ width: 1440, height: 900 });
   await mailbox(page);
   await page.goto('/#/all');
   const send = page.getByRole('region', { name: '送信' });

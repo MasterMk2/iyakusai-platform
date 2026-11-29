@@ -1,14 +1,14 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { relative, resolve, sep } from 'node:path';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import type { Element, Node } from 'domhandler';
 import { describe, expect, it } from 'vitest';
-import { buildNav, isNavGroup, NAV_LAYOUT, type NavKey, type NavLayoutItem } from '../../src/client/navLayout.js';
+import { buildNav, isNavGroup, NAV_LAST_KEY, NAV_LAYOUT, SIDE_NAV_MIN_WIDTH, type NavKey, type NavLayoutItem } from '../../src/client/navLayout.js';
 
-// The module tabs are written twice: the React header (src/client/navLayout.ts, drawn by AppShell.tsx) and the plain
-// HTML of the rental screens (src/rental-web/index.html and supplies.html). Same names, same order, same menus, or
-// the tabs drift apart (../docs/ui-guidelines.md §2). The rental screens have no route in this composition, so
-// this is static.
+// The modules are written twice: the React header (src/client/navLayout.ts, drawn by AppShell.tsx) and the plain
+// HTML of the rental screens (src/rental-web/index.html and supplies.html). Same names, same order, same groups, or
+// they drift apart (../docs/ui-guidelines.md §2). The rental screens have no route in this composition, so this is
+// static. Since 2026-11-29 a group is a link (the row of tabs), a heading (the column on a PC) and its list.
 const ROOT = resolve(__dirname, '../..');
 const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8');
 const RENTAL_PAGES = ['src/rental-web/index.html', 'src/rental-web/supplies.html'];
@@ -49,19 +49,42 @@ const link = (li: Element): LinkShape => {
 
 function rentalShape(path: string): Shape[] {
   const doc = parseDocument(read(path));
-  const nav = DomUtils.findOne((el) => el.name === 'nav' && el.attribs.class === 'global-nav', doc.children);
+  // has-sub: this screen's group (運営) keeps its modules in the row under the tabs.
+  const nav = DomUtils.findOne((el) => el.name === 'nav' && el.attribs.class === 'global-nav has-sub', doc.children);
   expect(nav, path).toBeTruthy();
   return elements(child(nav!, 'ul')!.children).map((li): Shape => {
-    if (!li.attribs.class?.split(' ').includes('nav-group')) return link(li);
-    const button = child(li, 'button')!;
+    const classes = li.attribs.class?.split(' ') ?? [];
+    if (!classes.includes('nav-group')) return link(li);
+    const group = li.attribs['data-group']!;
+    const tab = child(li, 'a')!;
+    const heading = child(li, 'span')!;
     const menu = child(li, 'ul')!;
-    // A disclosure: the button names the list it shows, which starts hidden (nav.js opens it).
-    expect(button.attribs.type).toBe('button');
-    expect(button.attribs['aria-expanded']).toBe('false');
-    expect(button.attribs['aria-controls']).toBe(menu.attribs.id);
-    expect(menu.attribs.id).toBe(`nav-menu-${li.attribs['data-group']}`);
-    expect(menu.attribs).toHaveProperty('hidden');
-    return { group: li.attribs['data-group']!, label: ownLabel(child(button, 'span')!), items: elements(menu.children).map(link) };
+    const items = elements(menu.children).map(link);
+    const label = ownLabel(child(tab, 'span')!);
+    // The row of tabs: a link. This screen's own group points at this screen (nav.js only brings the row into view);
+    // another group points at its first module until nav.js knows the one opened last, and asks before leaving.
+    expect(tab.attribs.class).toBe('nav-group-link');
+    const note = DomUtils.textContent(child(child(tab, 'span')!, 'span')!);
+    if (classes.includes('is-current')) {
+      expect(tab.attribs.href).toBe('/rental');
+      expect(tab.attribs).not.toHaveProperty('data-leave');
+      expect(note).toBe('（表示中：物品貸出）');
+    } else {
+      expect(tab.attribs.href).toBe(items[0]!.href);
+      expect(tab.attribs).toHaveProperty('data-leave');
+      expect(note).toBe(`（${items[0]!.label}を開く）`);
+    }
+    // The column on a PC: a heading that names the list. Neither carries the hidden attribute: styles.css decides
+    // by the width what shows, and a list hidden by the attribute but shown by CSS drops out of what a screen
+    // reader is told (tried on 2026-11-29 as a guard for phones holding the previous styles.css).
+    expect(heading.attribs.class).toBe('nav-group-label');
+    expect(heading.attribs.id).toBe(`nav-group-${group}-label`);
+    expect(heading.attribs).not.toHaveProperty('hidden');
+    expect(DomUtils.textContent(heading)).toBe(label);
+    expect(menu.attribs.id).toBe(`nav-menu-${group}`);
+    expect(menu.attribs['aria-labelledby']).toBe(heading.attribs.id);
+    expect(menu.attribs).not.toHaveProperty('hidden');
+    return { group, label, items };
   });
 }
 
@@ -74,7 +97,7 @@ const layoutShape = (): Shape[] =>
   );
 
 describe('module tabs on every screen', () => {
-  it('the tabs used every day are tabs, the rest sit in the 連絡 and 運営 menus (2026-11-23)', () => {
+  it('the tabs used every day are tabs, the rest sit in the 連絡 and 運営 groups (2026-11-23)', () => {
     const names = NAV_LAYOUT.map((entry) => (isNavGroup(entry) ? `${entry.label}: ${entry.items.map((i) => i.label).join('・')}` : entry.label));
     expect(names).toEqual(['ホーム', 'タスク', 'メール', '連絡: 公式LINE・連絡先・掲示板・Webサイト', '運営: 会計・物品貸出・パスワード帳', 'Bot', '設定']);
     // Every module appears once.
@@ -83,25 +106,55 @@ describe('module tabs on every screen', () => {
     expect(keys).toHaveLength(Object.keys(RENTAL_HREF).length);
   });
 
-  it('the app and both rental screens show the same tabs and menus in the same order, with the same addresses and breaks', () => {
+  it('the app and both rental screens show the same tabs and groups in the same order, with the same addresses and breaks', () => {
     for (const page of RENTAL_PAGES) expect(rentalShape(page), page).toEqual(layoutShape());
-    // The rental screens show their own page as current, inside the 運営 menu, which is marked too.
+    // The rental screens show their own page as current, inside the 運営 group, which is marked too.
     for (const page of RENTAL_PAGES) {
       const html = read(page);
       expect(html).toContain('<li class="nav-group is-current" data-group="ops">');
       expect(html).toContain('<span class="sr-only">（表示中：物品貸出）</span>');
       expect(html).toContain('<a href="/rental" aria-current="page" data-leave>');
       expect(html).toContain('<script src="/rental/nav.js" defer></script>');
+      // The menus that opened and closed (2026-11-23) are gone.
+      expect(html).not.toMatch(/nav-group-toggle|aria-expanded|nav-chevron/);
     }
   });
 
-  it('a menu left with one link shows it as a tab, and an empty menu goes', () => {
+  it('from the same width the modules are a column on the left on every screen, and the wide layouts move with it', () => {
+    expect(SIDE_NAV_MIN_WIDTH).toBe(1100);
+    const app = read('src/client/styles.css');
+    const rental = read('src/rental-web/styles.css');
+    expect(app).toContain(`@media (min-width: ${SIDE_NAV_MIN_WIDTH}px) {`);
+    expect(app).toContain(`@media (min-width: ${SIDE_NAV_MIN_WIDTH}px) { :root { --tabs-h: 0px; } }`);
+    expect(rental).toContain(`@media screen and (min-width:${SIDE_NAV_MIN_WIDTH}px){`);
+    // The column is 200px on both, so a pane drawn for 1200px of content now needs a 1400px window.
+    expect(app).toContain('grid-template-columns: 200px minmax(0, 1fr)');
+    expect(rental).toContain('grid-template-columns:200px minmax(0,1fr)');
+    expect(app).toContain('@media (min-width: 901px) and (max-width: 1399px) {');
+    expect(app).not.toMatch(/max-width: 1199px/);
+    // Nothing below the tabs is placed by the row's 53px any more (the column leaves no row at the top), and no
+    // screen keeps the old 1200px breakpoint: in the main style sheet and in every screen's own.
+    const sheets = readdirSync(resolve(ROOT, 'src/client'), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.css'))
+      .map((entry) => relative(ROOT, resolve(entry.parentPath, entry.name)).split(sep).join('/'));
+    expect(sheets).toContain('src/client/styles.css');
+    expect(sheets.length).toBeGreaterThan(5);
+    for (const sheet of sheets) expect(read(sheet), sheet).not.toMatch(/top: ?53px|100dvh - 53px|100dvh - 113px|max-width: ?1199px|min-width: ?1200px/);
+  });
+
+  it('a group’s tab goes to the module opened last in it, kept under one key by the app and the rental screens', () => {
+    expect(NAV_LAST_KEY).toBe('iy-nav-last');
+    expect(read('src/rental-web/nav.js')).toContain(`const KEY = '${NAV_LAST_KEY}';`);
+    expect(read('src/client/components/AppShell.tsx')).toContain('NAV_LAST_KEY');
+  });
+
+  it('a group left with one link shows it as a tab, and an empty group goes', () => {
     const all = Object.fromEntries(Object.keys(RENTAL_HREF).map((k) => [k, k])) as Record<NavKey, string>;
     const shown = (targets: Record<NavKey, string | null>) => buildNav(targets).map((e) => ('group' in e ? `${e.label}▾` : e.label));
     expect(shown(all)).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '運営▾', 'Bot', '設定']);
-    // Rental stopped: the menu stays (会計 and パスワード帳).
+    // Rental stopped: the group stays (会計 and パスワード帳).
     expect(shown({ ...all, rental: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '運営▾', 'Bot', '設定']);
-    // Rental stopped and no password book: 会計 alone, as a tab in the menu's place.
+    // Rental stopped and no password book: 会計 alone, as a tab in the group's place.
     expect(shown({ ...all, rental: null, vault: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '会計', 'Bot', '設定']);
     expect(shown({ ...all, books: null, rental: null, vault: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', 'Bot', '設定']);
   });
@@ -116,8 +169,11 @@ describe('module tabs on every screen', () => {
     for (const script of ['src/rental-web/app.js', 'src/rental-web/supplies.js']) expect(read(script)).toMatch(/meta\.enabled === true && \(meta\.canEdit === true \|\| meta\.canAdminister === true\)/);
   });
 
-  it('a temporary staff member keeps the rental tab alone, out of its menu', () => {
-    expect(read('src/rental-web/app.js')).toContain("only.append(tabs.querySelector('a[href=\"/rental\"]')); tabs.replaceChildren(only);");
+  it('a temporary staff member keeps the rental tab alone, out of its group, with no row under it', () => {
+    // The module's own link (inside the group's list), not the group's tab, which has the same address.
+    expect(read('src/rental-web/app.js')).toContain(
+      "only.append(tabs.querySelector('.nav-menu a[href=\"/rental\"]')); tabs.replaceChildren(only); tabs.parentElement.classList.remove('has-sub');",
+    );
   });
 
   it('labels wrap only at their set break, and both style sheets keep Japanese words whole at 14px', () => {
@@ -155,6 +211,7 @@ describe('module tabs on every screen', () => {
       'iyakusai-rental-shell-20261123-v27-site-tab',
       // The first push of the grouped tabs (PR branch only).
       'iyakusai-rental-shell-20261123-v27-nav-menus',
+      'iyakusai-rental-shell-20261124-v28-nav-menus',
     ]).not.toContain(cache);
   });
 });

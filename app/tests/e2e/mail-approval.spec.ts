@@ -162,7 +162,8 @@ test('a member whose mail needs an approval asks for it from the compose form an
 });
 
 test('a reviewer opens the waiting mail from the side bar, changes it, and approves it after the confirmation tick', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+  // The side column shows from 1400px (1200px of content beside the modules' column).
+  await page.setViewportSize({ width: 1440, height: 900 });
   const { requests } = await mailbox(page, { reviewer: true, approvalFrom: false, requests: [request('ar_00000000000000a1', { note: '初めて書きました。' }), request('ar_00000000000000a2', { subject: '見積もりの件', message: { ...request('x').message, subject: '見積もりの件' } })] });
   await page.goto('/#/all');
   const entry = page.getByTestId('approvals-open');

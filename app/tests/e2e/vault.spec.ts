@@ -107,11 +107,11 @@ test('a member opens the tab after typing the password again, copies a password,
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page, { fresh: false });
-  // The book is the last link of the 運営 menu (2026-11-23), and the menu is marked while the book is shown.
+  // The book is the last link under the 運営 heading of the column (a PC, 2026-11-29), marked while it is shown.
   const tab = page.getByTestId('nav-vault');
   await expect(tab).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#nav-menu-ops a').last()).toHaveAttribute('data-testid', 'nav-vault');
-  await expect(page.locator('.nav-group[data-group="ops"]')).toHaveClass(/is-current/);
+  await expect(page.locator('.global-nav.is-side .nav-group[data-group="ops"]').getByTestId('nav-vault')).toBeVisible();
   // Past the window: the password first, and no list is asked for until it is typed.
   await expect(page.getByTestId('vault-reauth')).toBeVisible();
   expect(calls).not.toContain('GET /api/vault/entries');
@@ -295,14 +295,16 @@ test('when the typed password runs out during a registration, the form asks for 
 });
 
 for (const width of [375, 320]) {
-  test(`on a phone ${width}px wide the tabs and the 運営 menu fit, the copy button is large and nothing scrolls sideways`, async ({ page, context }) => {
+  test(`on a phone ${width}px wide the tabs and the row under them fit, the copy button is large and nothing scrolls sideways`, async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.setViewportSize({ width, height: 812 });
     await open(page);
     await expect(page.getByTestId('vault-entry')).toHaveCount(1);
     expect((await page.getByTestId('vault-copy').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.getByTestId('nav-group-ops').click();
+    // The book is shown, so 運営 is marked and its modules are the row under the tabs: the book's link is the last.
+    await expect(page.locator('.nav-group[data-group="ops"]')).toHaveClass(/is-current/);
+    await expect(page.getByTestId('nav-sub').locator('a').last()).toHaveAttribute('data-testid', 'nav-vault');
     const tab = await page.getByTestId('nav-vault').boundingBox();
     expect(tab!.x + tab!.width).toBeLessThanOrEqual(width);
   });

@@ -825,7 +825,8 @@ export function App() {
   const allMailTitle = committeeMail ? 'すべての受信箱' : 'すべての許可された受信箱';
   const scopeKey = lineTab ? (lineAccountId ? `l:${lineAccountId}` : 'line') : route.mailboxId ? `m:${route.mailboxId}` : 'all';
   const scopeAddress = !lineTab && route.mailboxId ? (mailboxList.find((m) => m.id === route.mailboxId)?.address ?? null) : null;
-  // Below 1200px the side column folds into this choice above the list (same entries and counts).
+  // Below 1400px (1200px of content beside the modules' column) the side column folds into this choice above the list
+  // (same entries and counts).
   const scopeSwitcher = isAdminView ? null : lineTab ? (
     lineList.length > 1 ? (
       <label className="scope-switcher">
@@ -995,7 +996,7 @@ export function App() {
           ) : (
             <>
               <section className="list-pane" aria-label="会話の一覧">
-                {/* Below 1200px the side column is folded: sending shows here, marked apart from the list below. */}
+                {/* Below 1400px the side column is folded: sending shows here, marked apart from the list below. */}
                 {sendableLine && (
                   <section className="list-compose" aria-labelledby="list-send-title">
                     <h2 className="list-compose-label" id="list-send-title">
@@ -1142,7 +1143,7 @@ export function App() {
         ) : (
           <>
             <section className="list-pane" aria-label="スレッド一覧">
-              {/* Below 1200px the side column is folded: sending shows here, marked apart from the mailbox list below. */}
+              {/* Below 1400px the side column is folded: sending shows here, marked apart from the mailbox list below. */}
               {(canSendMail || approvalEntry || sentEntry) && (
                 <section className="list-compose" aria-labelledby="list-send-title">
                   <h2 className="list-compose-label" id="list-send-title">
