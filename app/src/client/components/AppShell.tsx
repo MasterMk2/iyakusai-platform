@@ -1,12 +1,13 @@
-import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { type NavBuiltEntry, type NavBuiltGroup, type NavBuiltItem, type NavGroupKey, type NavKey } from '../navLayout';
+import { Fragment, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { NAV_LAST_KEY, SIDE_NAV_MEDIA, type NavBuiltEntry, type NavBuiltGroup, type NavBuiltItem, type NavGroupKey, type NavKey } from '../navLayout';
 import { nextTheme, storeTheme, THEME_LABELS, useTheme } from '../theme';
 import { ServerBadge } from './ServerBadge';
 
 /**
- * Common frame of every screen: the navy header and one row of module tabs, two of them menus (2026-11-23,
- * ../navLayout.ts). The rental phone screens (src/rental-web/index.html, supplies.html) repeat the same header and
- * tabs in plain HTML, so moving between modules looks and works the same everywhere (../docs/ui-guidelines.md).
+ * Common frame of every screen: the navy header and the modules (../navLayout.ts) — a column on the left on a PC,
+ * a row of tabs with two groups on narrower screens (2026-11-29). The rental phone screens
+ * (src/rental-web/index.html, supplies.html) repeat the same header and modules in plain HTML, so moving between
+ * modules looks and works the same everywhere (../docs/ui-guidelines.md).
  */
 
 export type { NavKey } from '../navLayout';
@@ -40,7 +41,7 @@ const ICONS: Record<NavKey, ReactNode> = {
   settings: <path d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5" />,
 };
 
-// The two menus (2026-11-23). The rental screens draw the same paths.
+// The two groups (2026-11-23). The rental screens draw the same paths.
 const GROUP_ICONS: Record<NavGroupKey, ReactNode> = {
   // Two speech balloons, one behind the other (連絡).
   contact: <path d="M4 4.5h10a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H8.5L5 16v-3H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1zM18 9h2a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-1v3l-3.5-3H11a1 1 0 0 1-1-1V16" />,
@@ -111,9 +112,8 @@ function ThemeToggle() {
   );
 }
 
-function NavLink({ item, current, onPicked }: { item: NavBuiltItem<NavTarget>; current: NavKey | null; onPicked: () => void }) {
+function NavLink({ item, current }: { item: NavBuiltItem<NavTarget>; current: NavKey | null }) {
   const select = (e: MouseEvent<HTMLAnchorElement>) => {
-    onPicked();
     if (!item.target.onSelect || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
     item.target.onSelect();
@@ -135,94 +135,141 @@ function NavLink({ item, current, onPicked }: { item: NavBuiltItem<NavTarget>; c
   );
 }
 
+/** True from SIDE_NAV_MIN_WIDTH: the modules are a column on the left (styles.css switches the frame at the same width). */
+function useSideNav(): boolean {
+  const query = () => (typeof window.matchMedia === 'function' ? window.matchMedia(SIDE_NAV_MEDIA) : null);
+  const [side, setSide] = useState(() => query()?.matches ?? false);
+  useEffect(() => {
+    const list = query();
+    if (!list) return;
+    const changed = () => setSide(list.matches);
+    changed();
+    list.addEventListener('change', changed);
+    return () => list.removeEventListener('change', changed);
+  }, []);
+  return side;
+}
+
+/** The module opened last in each group on this device (NAV_LAST_KEY). Storage that cannot be read counts as empty. */
+function lastOpened(): Partial<Record<NavGroupKey, string>> {
+  try {
+    const kept: unknown = JSON.parse(window.localStorage.getItem(NAV_LAST_KEY) ?? '{}');
+    return kept && typeof kept === 'object' ? (kept as Partial<Record<NavGroupKey, string>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberOpened(group: NavGroupKey, key: NavKey): void {
+  try {
+    window.localStorage.setItem(NAV_LAST_KEY, JSON.stringify({ ...lastOpened(), [group]: key }));
+  } catch {
+    // Private browsing or a full store: the group's tab opens its first module.
+  }
+}
+
 /**
- * A menu among the tabs (2026-11-23): a button that shows and hides a list of links (a disclosure, not an ARIA
- * menu), so the links keep working as links (a new tab with Ctrl, the address on hover). Marked like a tab when the
- * page shown is one of its links.
+ * A group among the tabs (連絡・運営), on a width where the modules are a row. It is a link to the module opened last
+ * in the group (the first one until then), so the module a person uses most is one press away; the group's modules
+ * then stay in the row under the tabs (GlobalNav). Marked like a tab while one of its modules is shown, and pressed
+ * then it brings that row back into view.
  */
-function NavMenu({ group, current, open, onToggle, onClose, toggleRef }: {
-  group: NavBuiltGroup<NavTarget>;
-  current: NavKey | null;
-  open: boolean;
-  onToggle: () => void;
-  onClose: () => void;
-  toggleRef: (button: HTMLButtonElement | null) => void;
-}) {
+function NavGroupTab({ group, current }: { group: NavBuiltGroup<NavTarget>; current: NavKey | null }) {
   const here = group.items.find((item) => item.key === current);
-  const id = `nav-menu-${group.group}`;
+  const last = lastOpened()[group.group];
+  // Opened last, if the person can still open it (a module can go: rental stopped, a permission taken away).
+  const goal = here ?? group.items.find((item) => item.key === last) ?? group.items[0]!;
+  const select = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    if (here) {
+      e.preventDefault();
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    if (!goal.target.onSelect) return;
+    e.preventDefault();
+    goal.target.onSelect();
+  };
   return (
-    <li
-      className={`nav-group${here ? ' is-current' : ''}`}
-      data-group={group.group}
-      onBlur={(e) => {
-        // Tabbing past the last link closes it. A click elsewhere moves focus nowhere (null) and lands on the scrim.
-        const next = e.relatedTarget;
-        if (open && next instanceof Node && !e.currentTarget.contains(next)) onClose();
-      }}
-    >
-      <button type="button" className="nav-group-toggle" ref={toggleRef} aria-expanded={open} aria-controls={id} data-testid={`nav-group-${group.group}`} onClick={onToggle}>
+    <li className={`nav-group${here ? ' is-current' : ''}`} data-group={group.group}>
+      <a className="nav-group-link" href={goal.target.href} data-testid={`nav-group-${group.group}`} data-goal={goal.key} onClick={select}>
         <Icon>{GROUP_ICONS[group.group]}</Icon>
         <span>
           {group.label}
-          {here && <span className="sr-only">（表示中：{here.label}）</span>}
-          <svg className="nav-chevron" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
+          <span className="sr-only">{here ? `（表示中：${here.label}）` : `（${goal.label}を開く）`}</span>
         </span>
-      </button>
-      <ul id={id} className="nav-menu" hidden={!open}>
-        {group.items.map((item) => (
-          <li key={item.key}>
-            <NavLink item={item} current={current} onPicked={onClose} />
-          </li>
-        ))}
-      </ul>
+      </a>
     </li>
   );
 }
 
+/**
+ * The modules of every screen (2026-11-29). From SIDE_NAV_MIN_WIDTH: a column on the left with every module, the
+ * groups as headings. Narrower: the row of tabs, and under it the modules of the group being shown. The links are
+ * the same ones either way (data-testid nav-<module>).
+ */
 export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: NavKey | null }) {
-  // The open menu belongs to the page it was opened on: moving to another page closes it.
-  const [menu, setMenu] = useState<{ group: NavGroupKey; at: NavKey | null } | null>(null);
-  const open = menu && menu.at === current ? menu.group : null;
-  const toggles = useRef(new Map<NavGroupKey, HTMLButtonElement>());
-  const close = () => setMenu(null);
+  const side = useSideNav();
+  const here = entries.find((entry): entry is NavBuiltGroup<NavTarget> => 'group' in entry && entry.items.some((item) => item.key === current)) ?? null;
+  const hereGroup = here?.group ?? null;
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setMenu(null);
-      toggles.current.get(open)?.focus();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open]);
+    if (hereGroup && current) rememberOpened(hereGroup, current);
+  }, [hereGroup, current]);
+
+  if (side) {
+    return (
+      <nav className="global-nav is-side" aria-label="機能">
+        <ul>
+          {entries.map((entry) =>
+            'group' in entry ? (
+              <li key={entry.group} className="nav-group" data-group={entry.group}>
+                <span className="nav-group-label" id={`nav-group-${entry.group}-label`} data-testid={`nav-group-${entry.group}`}>
+                  {entry.label}
+                </span>
+                <ul className="nav-menu" id={`nav-menu-${entry.group}`} aria-labelledby={`nav-group-${entry.group}-label`}>
+                  {entry.items.map((item) => (
+                    <li key={item.key}>
+                      <NavLink item={item} current={current} />
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ) : (
+              <li key={entry.key}>
+                <NavLink item={entry} current={current} />
+              </li>
+            ),
+          )}
+        </ul>
+      </nav>
+    );
+  }
   return (
-    <nav className="global-nav" aria-label="機能">
-      <ul>
-        {entries.map((entry) =>
-          'group' in entry ? (
-            <NavMenu
-              key={entry.group}
-              group={entry}
-              current={current}
-              open={open === entry.group}
-              onToggle={() => setMenu(open === entry.group ? null : { group: entry.group, at: current })}
-              onClose={close}
-              toggleRef={(button) => {
-                if (button) toggles.current.set(entry.group, button);
-                else toggles.current.delete(entry.group);
-              }}
-            />
-          ) : (
-            <li key={entry.key}>
-              <NavLink item={entry} current={current} onPicked={close} />
-            </li>
-          ),
-        )}
-      </ul>
-      {/* While a menu is open, a press anywhere else closes it and does nothing more (no button under it fires). */}
-      {open && <div className="nav-scrim" data-testid="nav-scrim" aria-hidden="true" onClick={close} />}
-    </nav>
+    <>
+      <nav className="global-nav" aria-label="機能">
+        <ul>
+          {entries.map((entry) =>
+            'group' in entry ? (
+              <NavGroupTab key={entry.group} group={entry} current={current} />
+            ) : (
+              <li key={entry.key}>
+                <NavLink item={entry} current={current} />
+              </li>
+            ),
+          )}
+        </ul>
+      </nav>
+      {here && (
+        <nav className="global-subnav" aria-label={`${here.label}の機能`} data-testid="nav-sub" data-group={here.group}>
+          <ul id={`nav-menu-${here.group}`}>
+            {here.items.map((item) => (
+              <li key={item.key}>
+                <NavLink item={item} current={current} />
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+    </>
   );
 }

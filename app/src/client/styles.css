@@ -254,7 +254,11 @@ input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid va
 input[type='checkbox'], input[type='radio'] { width: 20px; height: 20px; min-height: 0; padding: 0; flex: none; vertical-align: middle; cursor: pointer; accent-color: var(--blue); }
 input[type='checkbox']:disabled, input[type='radio']:disabled { cursor: not-allowed; }
 :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus); }
-html { scroll-padding-top: 64px; }
+/* --tabs-h: what the row of tabs keeps at the top of the screen while the page scrolls. Nothing once the modules are
+   a column on the left (from 1100px: navLayout.ts SIDE_NAV_MIN_WIDTH). */
+:root { --tabs-h: 53px; }
+@media (min-width: 1100px) { :root { --tabs-h: 0px; } }
+html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .hint { color: var(--muted); font-size: 14px; margin: 4px 0; }
 .empty { color: var(--muted); padding: 8px 0; }
 
@@ -353,7 +357,7 @@ html { scroll-padding-top: 64px; }
 .main.settings { width: 100%; max-width: 1200px; margin: 0 auto; }
 .settings > h2 { margin: 0 0 16px; }
 .settings-body { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 32px; align-items: start; }
-.settings-nav { position: sticky; top: 69px; }
+.settings-nav { position: sticky; top: calc(var(--tabs-h) + 16px); }
 .settings-nav-group + .settings-nav-group { margin-top: 18px; }
 .settings-nav-heading { margin: 0 0 4px; padding: 0 12px; font-size: 14px; font-weight: 700; color: var(--muted); }
 .settings-nav ul { list-style: none; margin: 0; padding: 0; }
@@ -433,26 +437,49 @@ html { scroll-padding-top: 64px; }
 .global-nav { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
 .global-nav > ul { list-style: none; margin: 0; padding: 4px 8px 0; display: flex; flex-wrap: wrap; gap: 2px; }
 .global-nav > ul > li { flex: 0 0 auto; }
-/* A tab, and a menu's button drawn as one (2026-11-23: 連絡・運営). */
-.global-nav > ul > li > a, .global-nav .nav-group-toggle {
+/* A tab, and a group's tab drawn as one (連絡・運営: a link to the module opened last in the group). */
+.global-nav > ul > li > a {
   display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 48px; padding: 0 14px; color: var(--muted);
-  font: inherit; font-weight: 700; line-height: inherit; text-decoration: none; background: transparent; border: 0; border-bottom: 3px solid transparent; border-radius: 0; cursor: pointer;
+  font-weight: 700; text-decoration: none; border-bottom: 3px solid transparent;
 }
-.global-nav > ul > li > a:hover, .global-nav .nav-group-toggle:hover { color: var(--navy); background: var(--hover); border-color: transparent; }
-.global-nav > ul > li > a[aria-current='page'], .global-nav .nav-group.is-current > .nav-group-toggle { color: var(--navy); border-bottom-color: var(--blue); }
-.global-nav .nav-group-toggle[aria-expanded='true'] { color: var(--navy); background: var(--hover); }
+.global-nav > ul > li > a:hover { color: var(--navy); background: var(--hover); }
+.global-nav > ul > li > a[aria-current='page'], .global-nav .nav-group.is-current > .nav-group-link { color: var(--navy); border-bottom-color: var(--blue); }
 .nav-icon { flex: 0 0 auto; }
-.nav-chevron { margin-left: 4px; vertical-align: -1px; }
-.nav-group-toggle[aria-expanded='true'] .nav-chevron { transform: rotate(180deg); }
-/* The open menu: under its button on a PC, the screen's width on a phone. Links, at least 44px tall. */
-.nav-group { position: relative; }
-.nav-menu { position: absolute; top: 100%; left: 0; z-index: 1; min-width: 220px; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
-.nav-menu[hidden] { display: none; }
-.nav-menu a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 6px; color: var(--ink); font-weight: 700; text-decoration: none; }
-.nav-menu a:hover { color: var(--navy); background: var(--hover); }
-.nav-menu a[aria-current='page'] { color: var(--navy); background: var(--hover); box-shadow: inset 3px 0 0 var(--blue); }
-/* Under the tabs (inside their layer) and over the page: a press beside an open menu only closes it. */
-.nav-scrim { position: fixed; inset: 0; z-index: -1; }
+/* The second row (2026-11-29): the modules of the group being shown, under the tabs. It scrolls away with the page
+   while the tabs stay, so a phone keeps its height for the list or the conversation. */
+.global-subnav { background: var(--surface-sunken); border-bottom: 1px solid var(--line); }
+.global-subnav > ul { list-style: none; max-width: 1680px; margin: 0 auto; padding: 0 12px; display: flex; gap: 2px; }
+.global-subnav a { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; color: var(--muted); font-weight: 700; text-decoration: none; border-bottom: 3px solid transparent; white-space: nowrap; }
+.global-subnav a:hover { color: var(--navy); background: var(--hover); }
+.global-subnav a[aria-current='page'] { color: var(--navy); background: var(--surface); border-bottom-color: var(--blue); }
+/* From 1100px (navLayout.ts SIDE_NAV_MIN_WIDTH): the modules are a column on the left that shows every one of them,
+   the groups as headings. The header and any notice under it keep the full width; the screen that follows the modules
+   takes the second column of the same row, so the column is as tall as the screen and its list stays in view. (A
+   span of rows for the column was tried: the browser shares height out to the empty rows and the page grows.) */
+@media (min-width: 1100px) {
+  .app { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-content: start; }
+  .app > * { grid-column: 1 / -1; min-width: 0; }
+  /* overflow-anchor: the column comes first in the page and stays in view, so the browser would take it as the thing
+     to hold still when the page above the fold changes height, and jump the page (a LINE conversation opened at the
+     place last read moved 60–140px when a picture finished loading). */
+  .app > .global-nav.is-side { grid-column: 1; position: static; border-bottom: 0; border-right: 1px solid var(--line); overflow-anchor: none; }
+  .app > .global-nav.is-side ~ * { grid-column: 2; width: 100%; }
+  /* The column's ground reaches the foot of the screen on a short page too. */
+  .app:has(> .global-nav.is-side) { min-height: 100dvh; background-image: linear-gradient(to right, var(--surface) 199px, var(--line) 199px, var(--line) 200px, transparent 200px); }
+  .global-nav.is-side > ul { position: sticky; top: 0; display: block; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; padding: 8px; }
+  .global-nav.is-side a { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 6px; color: var(--ink); font-weight: 700; text-decoration: none; }
+  .global-nav.is-side a:hover { color: var(--navy); background: var(--hover); }
+  .global-nav.is-side a[aria-current='page'] { color: var(--navy); background: var(--selected); box-shadow: inset 3px 0 0 var(--blue); }
+  .global-nav.is-side .nav-group { margin: 4px 0; padding-bottom: 4px; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
+  .global-nav.is-side .nav-group + .nav-group { margin-top: -4px; border-top: 0; }
+  .nav-group-label { display: block; padding: 10px 10px 2px; font-size: 14px; font-weight: 700; color: var(--muted); }
+  .global-nav.is-side .nav-menu { list-style: none; margin: 0; padding: 0; }
+}
+/* A low window (a notebook at 150%): the column can be taller than what the header leaves. The page then scrolls by
+   the header's height, which brings the whole column into view. */
+@media (min-width: 1100px) and (max-height: 700px) {
+  .app > .global-nav.is-side { min-height: 100dvh; }
+}
 .banner { margin: 0; padding: 10px 16px; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-left: 4px solid var(--blue); background: var(--info-bg); }
 .banner-warning { background: var(--amber-bg); color: var(--amber); border-left-color: var(--amber-line); }
 .banner-error { background: var(--red-bg); color: var(--red); border-left-color: var(--red); }
@@ -524,7 +551,7 @@ html { scroll-padding-top: 64px; }
 @media (max-width: 860px) { .minutes-columns { grid-template-columns: minmax(0, 1fr); } }
 /* Side by side, the AI's items scroll inside a column no taller than the window and stay in view: a long list (dozens of
    items to check) no longer pushes the transcript far below the editor (2026-11-10). */
-@media (min-width: 861px) { .minutes-columns > .minutes-ai { position: sticky; top: 61px; max-height: calc(100dvh - 77px); overflow: auto; overscroll-behavior: contain; } }
+@media (min-width: 861px) { .minutes-columns > .minutes-ai { position: sticky; top: calc(var(--tabs-h) + 8px); max-height: calc(100dvh - var(--tabs-h) - 24px); overflow: auto; overscroll-behavior: contain; } }
 .minutes-columns .panel { padding: 12px 14px; }
 .minutes-columns h3 { margin: 0 0 8px; font-size: 16px; }
 .minutes-columns h4 { margin: 12px 0 4px; font-size: 15px; }
@@ -739,10 +766,12 @@ button.small, .button.small { min-height: 32px; padding: 4px 12px; }
 .status-reloading button { min-height: 28px; padding: 2px 8px; }
 
 /* Three panes (inbox) and two panes (tasks). The list scrolls on its own and stays while the detail scrolls. */
-.layout { display: grid; gap: 0; max-width: 1680px; margin: 0 auto; min-height: calc(100dvh - 113px); }
+.layout { display: grid; gap: 0; max-width: 1680px; margin: 0 auto; min-height: calc(100dvh - 60px - var(--tabs-h)); }
 .layout > * { min-width: 0; }
 .inbox-layout { grid-template-columns: 220px minmax(360px, 480px) minmax(0, 1fr); }
-.tasks-layout { grid-template-columns: minmax(440px, 1.05fr) minmax(0, 1fr); }
+/* The task list keeps 640px: its rows put the status buttons beside the title from 600px of content (the container
+   query below), which 1.05fr alone misses between 1200px and 1250px of content. */
+.tasks-layout { grid-template-columns: minmax(640px, 1.05fr) minmax(0, 1fr); }
 .settings-layout { grid-template-columns: minmax(0, 1fr); }
 /* The Bot tab is one centred column (its own width below), not a grid of panes. */
 .bot-layout { display: block; min-height: auto; }
@@ -752,8 +781,8 @@ button.small, .button.small { min-height: 32px; padding: 4px 12px; }
 .detail-pane { background: var(--surface); border-left: 1px solid var(--line); padding: 20px 28px 48px; }
 .sidebar { background: var(--surface-sunken); border-right: 1px solid var(--line); padding: 16px 8px; }
 @media (min-width: 901px) {
-  .sidebar, .list-pane { position: sticky; top: 53px; align-self: start; max-height: calc(100dvh - 53px); overflow: auto; }
-  .detail-pane { min-height: calc(100dvh - 113px); }
+  .sidebar, .list-pane { position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100dvh - var(--tabs-h)); overflow: auto; }
+  .detail-pane { min-height: calc(100dvh - 60px - var(--tabs-h)); }
 }
 .sidebar-title { font-size: 14px; color: var(--muted); margin: 0 8px 8px; font-weight: 700; }
 .mailbox-list { list-style: none; padding: 0; margin: 0; }
@@ -1250,7 +1279,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .task-by-date dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 /* Middle widths: the mailbox column folds into the choice above the list. */
-@media (min-width: 901px) and (max-width: 1199px) {
+@media (min-width: 901px) and (max-width: 1399px) {
   .inbox-layout { grid-template-columns: minmax(340px, 420px) minmax(0, 1fr); }
   .inbox-layout > .sidebar { display: none; }
   .scope-switcher { display: block; }
@@ -1285,11 +1314,11 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .theme-toggle-label { display: none; }
   .global-nav > ul { padding: 4px 0 0; gap: 0; flex-wrap: nowrap; }
   .global-nav > ul > li { flex: 1 1 0; min-width: 0; }
-  .global-nav > ul > li > a, .global-nav .nav-group-toggle { width: 100%; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: 6px 2px 3px; font-size: 14px; line-height: 1.3; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; text-align: center; }
-  .nav-chevron { margin-left: 1px; width: 12px; height: 12px; }
-  .nav-group { position: static; }
-  .nav-menu { left: 0; right: 0; min-width: 0; padding: 6px 8px 10px; border-width: 0 0 1px; border-radius: 0 0 8px 8px; }
-  .nav-menu a { min-height: 48px; font-size: 16px; }
+  .global-nav > ul > li > a { width: 100%; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: 6px 2px 3px; font-size: 14px; line-height: 1.3; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; text-align: center; }
+  .global-subnav > ul { padding: 0; gap: 0; }
+  .global-subnav > ul > li { flex: 1 1 0; min-width: 0; }
+  .global-subnav a { width: 100%; justify-content: center; min-height: 48px; padding: 0 2px; font-size: 14px; line-height: 1.3; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; text-align: center; }
+  .global-subnav .nav-icon { display: none; }
   .list-pane { padding: 12px; }
   .row-open { padding: 10px 8px; }
   .row > .status-buttons { padding: 0 8px 10px; }
@@ -1335,6 +1364,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .status-button { min-height: 44px; }
   .label-toggle, .label-suggest { min-height: 44px; }
   .row-open { min-height: 44px; }
+  .global-nav.is-side a { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation-duration: 2s; }
@@ -1346,7 +1376,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 
 /* Sending from the committee mailbox (2026-10-26): reply / new mail, check, then send once. */
 /* Sending apart from the mailboxes: its own block at the top of the side column, or above the list when the
-   column is folded (below 1200px). */
+   column is folded (below 1400px: 1200px of content beside the modules' column). */
 .sidebar-send { margin: 0 0 14px; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
 .sidebar-send .hint { margin: 4px 8px 0; font-size: 13px; }
 .send-entries { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 6px; }
@@ -1354,7 +1384,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .send-entry:hover:not(:disabled) { background: var(--hover-strong); color: var(--blue-dark); border-color: var(--blue-dark); }
 .send-entry.active, .send-entry.active:hover:not(:disabled) { background: var(--info-bg); color: var(--navy); border-color: var(--blue); box-shadow: inset 3px 0 var(--blue); }
 .list-compose { display: none; }
-@media (max-width: 1199px) {
+@media (max-width: 1399px) {
   .list-compose { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--line); }
   .list-compose-label { margin: 0; font-size: 14px; color: var(--muted); font-weight: 700; flex: none; }
   .list-compose button { flex: 1 1 auto; }
@@ -1513,7 +1543,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .line-attach-days { display: grid; gap: 4px; margin-top: 8px; }
 .line-attach-days > label { font-size: 14px; font-weight: 700; }
 .line-attach-days select { justify-self: start; width: auto; min-width: 16em; font-size: 16px; }
-@media (min-width: 901px) and (max-width: 1199px) {
+@media (min-width: 901px) and (max-width: 1399px) {
   .contacts-layout { grid-template-columns: minmax(340px, 1fr) minmax(0, 1fr); }
 }
 @media (max-width: 680px) {
@@ -1530,7 +1560,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 /* Seven tabs (2026-11-23, two of them menus) on a 320px phone are 45px each: without the side padding a
    three-letter label (ホーム・タスク・メール) stays on one line at 14px. */
 @media (max-width: 340px) {
-  .global-nav > ul > li > a, .global-nav .nav-group-toggle { padding-left: 0; padding-right: 0; }
+  .global-nav > ul > li > a { padding-left: 0; padding-right: 0; }
 }
 
 /* Decision register (2026-11-03): the list beside the decision; one pane on a phone. Status words always show next to their colour. */
@@ -1735,7 +1765,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .home-approvals { justify-content: space-between; }
 .list-compose .count-badge { margin-left: 6px; }
 .sidebar-send .nav-item { margin-top: 6px; }
-@media (max-width: 1199px) {
+@media (max-width: 1399px) {
   .approval-back { display: inline-flex; }
 }
 
@@ -1780,7 +1810,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 /* 送信箱 (2026-11-23): sent mail in the mail list's form. A send that did not go out (or may not have) is not a link:
    the words under it say what to do, and a reply opens the thread it answers. */
 .sent-back { display: none; padding: 8px 0; min-height: 44px; color: var(--blue); }
-@media (max-width: 1199px) {
+@media (max-width: 1399px) {
   .sent-back { display: inline-flex; }
 }
 .sent-unkept .row-open, .sent-unkept .row-open:hover { cursor: default; background: transparent; font-size: 14px; }

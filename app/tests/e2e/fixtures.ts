@@ -29,24 +29,31 @@ export const test = base.extend<{ external: string[]; dialogs: string[] }>({
 
 export { expect };
 
+// The group each grouped module sits in (src/client/navLayout.ts).
+const GROUP_OF: Record<string, string> = { line: 'contact', contacts: 'contact', board: 'contact', site: 'contact', books: 'ops', rental: 'ops', vault: 'ops' };
+
 /**
- * Opens a module from the tabs. Since 2026-11-23 some sit in a menu (連絡・運営, src/client/navLayout.ts): its button
- * is pressed first when the menu is closed.
+ * Opens a module from the tabs. From 1100px every module is in the column on the left (2026-11-29). Narrower, a
+ * module of a group (連絡・運営) is shown only in the row under the tabs, while its group is the one shown: the
+ * group's tab is pressed first (it opens the module opened last in the group), then the module in that row.
  */
 export async function openTab(page: Page, key: string): Promise<void> {
   const link = page.getByTestId(`nav-${key}`);
-  const toggle = page.locator('.nav-group').filter({ has: link }).locator('.nav-group-toggle');
-  if ((await toggle.count()) > 0 && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  const group = GROUP_OF[key];
+  if (group && !(await link.isVisible())) await page.getByTestId(`nav-group-${group}`).click();
   await link.click();
 }
 
-/** The module tabs' row as shown with every menu closed: a tab's name, or a menu's name with ▾. */
+/**
+ * The modules' top level as shown: a tab's name, or a group's name with ▾ (a tab in the row, a heading in the column
+ * on a PC).
+ */
 export async function tabRow(page: Page): Promise<string[]> {
   return page.locator('.global-nav > ul > li').evaluateAll((items) =>
     items
       .filter((li) => !(li as HTMLElement).hidden)
       .map((li) => {
-        const label = li.querySelector(':scope > a > span, :scope > button > span');
+        const label = li.querySelector(':scope > .nav-group-label') ?? li.querySelector(':scope > a > span');
         const own = label ? [...label.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('') : '';
         return li.classList.contains('nav-group') ? `${own}▾` : own;
       }),

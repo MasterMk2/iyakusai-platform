@@ -152,7 +152,7 @@ test('from home: search, open a contact, call and write mail to it', async ({ pa
   await expect(page.getByRole('region', { name: '新しいメール' }).getByLabel('宛先', { exact: true })).toHaveValue('');
 });
 
-test('contacts sit in the 連絡 menu on every width, and the rows per page can be chosen and are remembered', async ({ page }) => {
+test('contacts sit in the 連絡 group on every width, and the rows per page can be chosen and are remembered', async ({ page }) => {
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await app(page);
@@ -163,10 +163,17 @@ test('contacts sit in the 連絡 menu on every width, and the rows per page can 
     await expect(page).toHaveURL(/#\/contacts$/);
     await expect(page).toHaveTitle('連絡先｜医薬祭 委員会アプリ');
     await expect(page.getByTestId('nav-contacts')).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
+    // A phone: the group's tab is marked and its modules are the row under the tabs. A PC: the link sits under the
+    // 連絡 heading of the column.
+    if (width === 320) {
+      await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
+      await expect(page.getByTestId('nav-sub').getByTestId('nav-contacts')).toBeVisible();
+    } else {
+      await expect(page.locator('.global-nav.is-side .nav-group[data-group="contact"]').getByTestId('nav-contacts')).toBeVisible();
+    }
     await noSideScroll(page);
     // Every label of the row stays on one line, even at 320px (seven tabs since 2026-11-23).
-    const lines = await tabs.locator('.global-nav > ul > li > a > span, .nav-group-toggle > span').evaluateAll((els) => els.map((el) => [el.textContent, Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))] as const));
+    const lines = await tabs.locator('.global-nav > ul > li > a > span').evaluateAll((els) => els.map((el) => [el.textContent, Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))] as const));
     for (const [label, count] of lines) expect(count, `${label} at ${width}px`).toBe(1);
     if (width === 320) await page.screenshot({ path: '.tmp/contacts-tab-320.png' });
     await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -193,7 +200,7 @@ test('contacts sit in the 連絡 menu on every width, and the rows per page can 
   await page.getByTestId('contact-page-size').selectOption('1000');
   await expect.poll(() => sizes.at(-1)).toBe('1000');
 
-  // The rental phone screen repeats the same tabs and menus in its own HTML and CSS (this test server does not serve
+  // The rental phone screen repeats the same tabs and groups in its own HTML and CSS (this test server does not serve
   // that screen, so its files are loaded as they are, without its script).
   const rental = await page.context().newPage();
   await rental.setViewportSize({ width: 320, height: 800 });
@@ -204,7 +211,7 @@ test('contacts sit in the 連絡 menu on every width, and the rows per page can 
   const rentalTabs = rental.getByRole('navigation', { name: '機能' });
   expect(await tabRow(rental)).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '運営▾', 'Bot', '設定']);
   await expect(rental.locator('#nav-menu-contact a[href="/#/contacts"]')).toHaveCount(1);
-  const rentalLines = await rentalTabs.locator('.global-nav > ul > li > a > span, .nav-group-toggle > span').evaluateAll((els) => els.map((el) => [el.textContent, Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))] as const));
+  const rentalLines = await rentalTabs.locator('.global-nav > ul > li > a > span').evaluateAll((els) => els.map((el) => [el.textContent, Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))] as const));
   for (const [label, count] of rentalLines) expect(count, `rental ${label}`).toBe(1);
   await rental.screenshot({ path: '.tmp/contacts-rental-tabs-320.png' });
   await rental.close();

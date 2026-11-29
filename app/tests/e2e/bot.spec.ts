@@ -275,7 +275,7 @@ test('phone widths: no horizontal scroll on the Bot screens and the module tabs,
     await page.goto('/#/home');
     await expect(page.getByTestId('home-bot')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `home at ${width}px`).toBe(true);
-    const tabs = await page.locator('.global-nav > ul > li > a, .global-nav .nav-group-toggle').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    const tabs = await page.locator('.global-nav > ul > li > a').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
     expect(tabs).toHaveLength(7);
     for (const height of tabs) expect(height).toBeGreaterThanOrEqual(44);
   }

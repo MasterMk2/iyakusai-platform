@@ -72,7 +72,9 @@ test('a department overdue count on home opens that list already filtered', asyn
 });
 
 test('tasks: one press for my own, counts beside every filter, and no request to the Task service for any of it', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // 1440px of content beside the modules' 200px column: the list is as wide as it was at 1440px before the column
+  // (2026-11-29), which the seven rows below are measured for. In a 1440px window six rows fit.
+  await page.setViewportSize({ width: 1640, height: 900 });
   const world = await installWorld(page);
   const lists = requests(page, TASK_LISTS);
   await page.goto('/#/tasks?ws=dept-gaimu');
