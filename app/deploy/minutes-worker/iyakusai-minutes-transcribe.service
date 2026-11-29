@@ -17,7 +17,7 @@ ExecStart=/usr/local/bin/docker run --rm --name iyakusai-minutes-transcribe \
   -v %h/iyakusai-minutes-worker:/w -w /w \
   -e HOME=/w -e HF_HOME=/w/models -e PYTHONPATH=/w/pylib -e PYTHONUNBUFFERED=1 \
   -e MINUTES_STAGES=transcribe -e MINUTES_KEY_FILE=/w/minutes-worker.key \
-  -e MINUTES_APP_URL -e MINUTES_POLL_SEC -e WHISPER_MODEL -e WHISPER_DEVICE -e WHISPER_THREADS \
+  -e MINUTES_APP_URL -e MINUTES_POLL_SEC -e WHISPER_MODEL -e WHISPER_DEVICE -e WHISPER_THREADS -e WHISPER_KEEP_LOADED \
   python:3.12-slim nice -n 19 python /w/minutes_worker.py
 ExecStop=/usr/local/bin/docker stop -t 30 iyakusai-minutes-transcribe
 Restart=always
