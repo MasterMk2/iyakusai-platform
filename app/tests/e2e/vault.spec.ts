@@ -205,6 +205,12 @@ test('a member on no section has no tab, and the address explains why it is empt
   await expect(page.getByTestId('nav-vault')).toHaveCount(0);
   await expect(page.getByTestId('vault-panel')).toHaveCount(0);
   await expect(page.getByText('あなたが見られるグループがありません')).toBeVisible();
+  // A group's modules show in the row under the tabs while one of them is shown: seen from 会計 (運営's tab, or 会計
+  // as a tab of its own when nothing else is left in the group), there is no link to the book either.
+  await page.getByTestId('nav-group-ops').or(page.getByTestId('nav-books')).first().click();
+  await expect(page).toHaveURL(/#\/books$/);
+  await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('nav-vault')).toHaveCount(0);
 });
 
 /** Hides or shows the page as a switch to another browser tab would. */

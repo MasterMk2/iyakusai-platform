@@ -262,6 +262,12 @@ test('a member who may not write has no tab, and the address explains why it is 
   await expect(page.getByTestId('nav-site')).toHaveCount(0);
   await expect(page.getByTestId('site-absent')).toContainText('あなたには書く権限がありません');
   expect(calls).not.toContain('GET /site-editor/api/pages');
+  // A group's modules show in the row under the tabs while one of them is shown: 連絡's row, seen from its first
+  // module, has no link to the site either.
+  await page.getByTestId('nav-group-contact').click();
+  await expect(page).toHaveURL(/#\/line$/);
+  await expect(page.getByTestId('nav-sub')).toBeVisible();
+  await expect(page.getByTestId('nav-site')).toHaveCount(0);
 });
 
 for (const width of [375, 320]) {
