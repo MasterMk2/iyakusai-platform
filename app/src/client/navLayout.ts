@@ -4,22 +4,14 @@
  * stay on screen (連絡, 運営). App.tsx builds the tabs from this list, and tests/unit/nav-consistency.test.ts holds
  * the rental screens' HTML (src/rental-web/index.html, supplies.html) to it. Rules: ../../docs/ui-guidelines.md §2.
  *
- * How the list is drawn depends on the width (2026-11-29, components/AppShell.tsx):
- * - from SIDE_NAV_MIN_WIDTH: a column on the left that shows every module, the groups as headings (one press each);
- * - narrower: the row of tabs. A group's tab opens the module opened last in that group, and the group's modules
- *   stay in a second row under the tabs while one of them is shown.
+ * How the list is drawn (2026-11-29, components/AppShell.tsx): the row of tabs on every width. A group's tab opens
+ * the module opened last in that group, and the group's modules stay in a second row under the tabs while one of
+ * them is shown. (A column on the left from 1100px was merged on 2026-11-29 and taken out the next day: the chair
+ * preferred the row.)
  */
 
 export type NavKey = 'home' | 'board' | 'tasks' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'bot' | 'site' | 'vault' | 'settings';
 export type NavGroupKey = 'contact' | 'ops';
-
-/**
- * From this width the tabs are a column on the left. Both style sheets (styles.css, ../rental-web/styles.css) write
- * the same number in their media queries. The column takes 200px, so the wide layouts' own breakpoint moved with it
- * (1200px → 1400px): a pane never gets less width than it was drawn for.
- */
-export const SIDE_NAV_MIN_WIDTH = 1100;
-export const SIDE_NAV_MEDIA = `(min-width: ${SIDE_NAV_MIN_WIDTH}px)`;
 
 /**
  * Where this device keeps the module opened last in each group (localStorage, JSON: group → module). The rental

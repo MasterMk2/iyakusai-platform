@@ -86,11 +86,13 @@ async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled
 test('a writer opens the tab, sees the posts newest first with their state, and each opens in the editor', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page);
-  // The last link under the 連絡 heading of the column (a PC, 2026-11-29), marked while the site is shown.
+  // The last link of the row under the tabs (連絡's modules, 2026-11-29), marked while the site is shown; 連絡 is
+  // marked too.
   const tab = page.getByTestId('nav-site');
   await expect(tab).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#nav-menu-contact a').last()).toHaveAttribute('data-testid', 'nav-site');
-  await expect(page.locator('.global-nav.is-side .nav-group[data-group="contact"]').getByTestId('nav-site')).toBeVisible();
+  await expect(page.getByTestId('nav-sub').getByTestId('nav-site')).toBeVisible();
+  await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
   const rows = page.getByTestId('site-post');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('合成の新しい記事');

@@ -72,8 +72,7 @@ async function mailbox(page: Page, o: { canSend?: boolean; sentBox?: boolean } =
 }
 
 test('a member without sending opens 送信箱 from the side column and reads what was sent, opening a thread beside it', async ({ page }) => {
-  // The side column shows from 1400px (1200px of content beside the modules' column).
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1280, height: 900 });
   const { asked } = await mailbox(page);
   await page.goto('/#/all');
   const side = page.locator('.sidebar-send');
@@ -175,8 +174,7 @@ test('on a phone, 送信箱 is above the list, a thread opens over it and goes b
 });
 
 test('an older server without 送信箱 shows no entry, and a link to it opens the mailboxes', async ({ page }) => {
-  // The side column shows from 1400px (1200px of content beside the modules' column).
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1280, height: 900 });
   await mailbox(page, { sentBox: false, canSend: true });
   await page.goto('/#/all?sent=1');
   await expect(page.locator('.sidebar-send').getByRole('button', { name: 'メールを送信' })).toBeVisible();

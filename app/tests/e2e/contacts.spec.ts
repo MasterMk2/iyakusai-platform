@@ -163,14 +163,9 @@ test('contacts sit in the 連絡 group on every width, and the rows per page can
     await expect(page).toHaveURL(/#\/contacts$/);
     await expect(page).toHaveTitle('連絡先｜医薬祭 委員会アプリ');
     await expect(page.getByTestId('nav-contacts')).toHaveAttribute('aria-current', 'page');
-    // A phone: the group's tab is marked and its modules are the row under the tabs. A PC: the link sits under the
-    // 連絡 heading of the column.
-    if (width === 320) {
-      await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
-      await expect(page.getByTestId('nav-sub').getByTestId('nav-contacts')).toBeVisible();
-    } else {
-      await expect(page.locator('.global-nav.is-side .nav-group[data-group="contact"]').getByTestId('nav-contacts')).toBeVisible();
-    }
+    // The group's tab is marked, and its modules are the row under the tabs.
+    await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
+    await expect(page.getByTestId('nav-sub').getByTestId('nav-contacts')).toBeVisible();
     await noSideScroll(page);
     // Every label of the row stays on one line, even at 320px (seven tabs since 2026-11-23).
     const lines = await tabs.locator('.global-nav > ul > li > a > span').evaluateAll((els) => els.map((el) => [el.textContent, Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))] as const));

@@ -1,11 +1,11 @@
-import { Fragment, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import { NAV_LAST_KEY, SIDE_NAV_MEDIA, type NavBuiltEntry, type NavBuiltGroup, type NavBuiltItem, type NavGroupKey, type NavKey } from '../navLayout';
+import { Fragment, useEffect, type MouseEvent, type ReactNode } from 'react';
+import { NAV_LAST_KEY, type NavBuiltEntry, type NavBuiltGroup, type NavBuiltItem, type NavGroupKey, type NavKey } from '../navLayout';
 import { nextTheme, storeTheme, THEME_LABELS, useTheme } from '../theme';
 import { ServerBadge } from './ServerBadge';
 
 /**
- * Common frame of every screen: the navy header and the modules (../navLayout.ts) — a column on the left on a PC,
- * a row of tabs with two groups on narrower screens (2026-11-29). The rental phone screens
+ * Common frame of every screen: the navy header and the modules (../navLayout.ts) — one row of tabs, two of them
+ * groups whose modules show in a row under the tabs (2026-11-29). The rental phone screens
  * (src/rental-web/index.html, supplies.html) repeat the same header and modules in plain HTML, so moving between
  * modules looks and works the same everywhere (../docs/ui-guidelines.md).
  */
@@ -135,21 +135,6 @@ function NavLink({ item, current }: { item: NavBuiltItem<NavTarget>; current: Na
   );
 }
 
-/** True from SIDE_NAV_MIN_WIDTH: the modules are a column on the left (styles.css switches the frame at the same width). */
-function useSideNav(): boolean {
-  const query = () => (typeof window.matchMedia === 'function' ? window.matchMedia(SIDE_NAV_MEDIA) : null);
-  const [side, setSide] = useState(() => query()?.matches ?? false);
-  useEffect(() => {
-    const list = query();
-    if (!list) return;
-    const changed = () => setSide(list.matches);
-    changed();
-    list.addEventListener('change', changed);
-    return () => list.removeEventListener('change', changed);
-  }, []);
-  return side;
-}
-
 /** The module opened last in each group on this device (NAV_LAST_KEY). Storage that cannot be read counts as empty. */
 function lastOpened(): Partial<Record<NavGroupKey, string>> {
   try {
@@ -169,10 +154,10 @@ function rememberOpened(group: NavGroupKey, key: NavKey): void {
 }
 
 /**
- * A group among the tabs (連絡・運営), on a width where the modules are a row. It is a link to the module opened last
- * in the group (the first one until then), so the module a person uses most is one press away; the group's modules
- * then stay in the row under the tabs (GlobalNav). Marked like a tab while one of its modules is shown, and pressed
- * then it brings that row back into view.
+ * A group among the tabs (連絡・運営). It is a link to the module opened last in the group (the first one until
+ * then), so the module a person uses most is one press away; the group's modules then stay in the row under the
+ * tabs (GlobalNav). Marked like a tab while one of its modules is shown, and pressed then it brings that row back
+ * into view.
  */
 function NavGroupTab({ group, current }: { group: NavBuiltGroup<NavTarget>; current: NavKey | null }) {
   const here = group.items.find((item) => item.key === current);
@@ -204,46 +189,16 @@ function NavGroupTab({ group, current }: { group: NavBuiltGroup<NavTarget>; curr
 }
 
 /**
- * The modules of every screen (2026-11-29). From SIDE_NAV_MIN_WIDTH: a column on the left with every module, the
- * groups as headings. Narrower: the row of tabs, and under it the modules of the group being shown. The links are
- * the same ones either way (data-testid nav-<module>).
+ * The modules of every screen: the row of tabs, and under it the modules of the group being shown (2026-11-29).
+ * Every one of them is a plain link (data-testid nav-<module>); nothing opens or closes.
  */
 export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: NavKey | null }) {
-  const side = useSideNav();
   const here = entries.find((entry): entry is NavBuiltGroup<NavTarget> => 'group' in entry && entry.items.some((item) => item.key === current)) ?? null;
   const hereGroup = here?.group ?? null;
   useEffect(() => {
     if (hereGroup && current) rememberOpened(hereGroup, current);
   }, [hereGroup, current]);
 
-  if (side) {
-    return (
-      <nav className="global-nav is-side" aria-label="機能">
-        <ul>
-          {entries.map((entry) =>
-            'group' in entry ? (
-              <li key={entry.group} className="nav-group" data-group={entry.group}>
-                <span className="nav-group-label" id={`nav-group-${entry.group}-label`} data-testid={`nav-group-${entry.group}`}>
-                  {entry.label}
-                </span>
-                <ul className="nav-menu" id={`nav-menu-${entry.group}`} aria-labelledby={`nav-group-${entry.group}-label`}>
-                  {entry.items.map((item) => (
-                    <li key={item.key}>
-                      <NavLink item={item} current={current} />
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ) : (
-              <li key={entry.key}>
-                <NavLink item={entry} current={current} />
-              </li>
-            ),
-          )}
-        </ul>
-      </nav>
-    );
-  }
   return (
     <>
       <nav className="global-nav" aria-label="機能">
