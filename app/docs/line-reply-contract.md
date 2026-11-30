@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | 1:1 | 友だち追加（follow）を観測し、その後に友だち解除（unfollow）を観測していない。または最後の 1:1 メッセージから 7 日以内。 | 友だち解除・ブロック、7 日を過ぎた非友だち、観測がない。 |
 | グループ・トークルーム | 参加（join）を観測し、退出していない。かつ人数を観測済み（全員に届く旨と人数を確認画面に表示）。 | 退出済み、人数が不明（閲覧のみ）。 |
-| 旧履歴 | 常に不可。 | すべて。 |
+| 旧履歴 | 常に不可（1:1 の会話にまとめて表示しても、旧履歴の会話は不可のまま。まとめ先の 1:1 の会話の条件も変わらない）。 | すべて。 |
 
 送信先は保存済みの会話の送信先だけから決める。クライアントから宛先・方法・「確認済み」フラグは受け付けない（厳格なスキーマで 400）。
 グループ宛てを個人宛てに変えることはない。自動返信・一斉送信はない。
@@ -80,6 +80,8 @@
 | GET | `/api/inbox?source&mailboxId&lineAccountId&q&status&label&assignee&page&pageSize`（受信箱と LINE アカウントの同時指定は 400）、`/api/inbox/labels` | 各ソースの閲覧 |
 | GET | `/api/line/accounts`、`/api/line/conversations/:id` | 閲覧 |
 | GET/PATCH/POST | `/api/line/conversations/:id/assignees`・`/triage`・`/notes` | 編集 |
+| PUT | `/api/line/conversations/:id/name`（2026-11-30） | 編集か返信 |
+| GET/PUT/DELETE | `/api/line/conversations/:id/merge-targets`・`/merge`（旧履歴の会話・2026-11-30） | 旧履歴の閲覧 + まとめ先の編集か返信 |
 | PUT/DELETE | `/api/line/conversations/:id/reply/draft` | 閲覧 + 返信 |
 | POST | `/api/line/conversations/:id/reply/preview`、`/reply/send` | 閲覧 + 返信 |
 | GET | `/api/line/outbox/:intentId` | 閲覧 |

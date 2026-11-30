@@ -225,6 +225,22 @@ describe('the history file (contract A)', () => {
     expect([adminNameOf(state, archive), shownTitle(state, archive)]).toEqual([null, '合成 結び付かない人']);
   });
 
+  it('shows the rows of a merged history only to a viewer who may read the history account', () => {
+    const state = committeeLineState(null, cfg);
+    applyHistoryRows(state, 'oa', [historyRow(1, { user_id: null, chat: '合成 結び付かない人' })], '2026-11-02T00:00:00.000Z');
+    const history = state.conversations.find((c) => c.target.kind === 'legacy_chat')!;
+    const person = ensureConversation(state, 'oa', { kind: 'messaging_api', type: 'user', id: USER_B }, '合成 次郎さん', true);
+    history.mergedInto = { conversationId: person.id, by: 'u', at: '2026-11-30T00:00:00.000Z' };
+    // Outside the committee's rules: a grant per account.
+    delete state.committee;
+    state.grants = [{ userId: 'only-oa', accountId: 'oa', level: 'read', reply: false }, { userId: 'both', accountId: 'oa', level: 'read', reply: false }, { userId: 'both', accountId: historyArchiveId('oa'), level: 'read', reply: false }];
+    const viewer = (id: string) => ({ id, displayName: id, roleLabel: '', email: '', canManageAccess: false });
+    expect(messagesOf(state, person, viewer('only-oa'))).toHaveLength(0);
+    expect(messagesOf(state, person, viewer('both'))).toHaveLength(1);
+    // The name comes from the merged history.
+    expect([shownTitle(state, person), lineNameBeside(state, person)]).toEqual(['合成 結び付かない人', '合成 次郎さん']);
+  });
+
   it('hides a history row the webhook already shows (same text, within 2 minutes), not one further apart', () => {
     const state = committeeLineState(null, cfg);
     applyHistoryRows(state, 'oa', [historyRow(1, { ts_sec: '2026-10-30T10:00:00+09:00', content: '同じ本文' }), historyRow(2, { ts_sec: '2026-10-30T10:10:00+09:00', content: '同じ本文' })], '2026-11-02T00:00:00.000Z');
@@ -391,7 +407,7 @@ afterEach(async () => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
-async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, options: { body?: unknown; cookie?: string } = {}) {
+async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, options: { body?: unknown; cookie?: string } = {}) {
   const res = await app.inject({
     method,
     url,
@@ -563,9 +579,115 @@ describe('history in the committee inbox', () => {
     const draft = await call('PUT', `/api/line/conversations/${person!.conversationId}/reply/draft`, { cookie: chair.cookie, body: { body: '合成の返信', expectedVersion: null } });
     const preview = await call('POST', `/api/line/conversations/${person!.conversationId}/reply/preview`, { cookie: chair.cookie, body: { draftId: draft.json.id, draftVersion: draft.json.version } });
     expect(preview.status).toBe(200);
-    expect(preview.json.target.title).toBe('合成商店　合成 太郎');
+    expect(preview.json.target).toMatchObject({ title: '合成商店　合成 太郎', lineName: '合成 太郎さん' });
+  });
+
+  it('lets a member with a send grant name the conversation, within limits, back to the automatic name when emptied', async () => {
+    const now = ctx.clock.now;
+    writeFileSync(path.join(dir, 'history.jsonl'), `${JSON.stringify(historyRow(1, { content: '旧履歴の問い合わせ' }))}\n`);
+    records = [record(now, 600)];
+    await build({ history: true });
+    const chair = await signIn(CHAIR, '21000001');
+    const member = await signIn(MEMBER, '21000002', [ROLE_PLANNING]);
+    await grantSend(chair, chair.id);
+    const [person] = await lineItems(chair.cookie, 1);
+    const id = person!.conversationId;
+    const rename = (cookie: string, name: string) => call('PUT', `/api/line/conversations/${id}/name`, { cookie, body: { name } });
+    const detail = async () => (await call('GET', `/api/line/conversations/${id}`, { cookie: chair.cookie })).json;
+    await vi.waitFor(async () => expect((await detail()).lineName).toBe('合成 太郎さん'), { timeout: 4000, interval: 100 });
+    // A reader without an edit or a send grant sees the names but cannot change them.
+    expect((await call('GET', `/api/line/conversations/${id}`, { cookie: member.cookie })).json.naming).toEqual({ custom: null, automatic: '合成商店　合成 太郎', canRename: false });
+    expect((await rename(member.cookie, '合成 勝手な名前')).status).toBe(403);
+    expect((await rename(chair.cookie, '合成'.repeat(31))).status).toBe(422);
+    expect((await rename(chair.cookie, '合成\n改行')).status).toBe(422);
+    expect((await rename(chair.cookie, '  合成商店（模擬店）　合成 太郎  ')).status).toBe(200);
+    const named = await detail();
+    expect([named.title, named.lineName, named.naming]).toEqual(['合成商店（模擬店）　合成 太郎', '合成 太郎さん', { custom: '合成商店（模擬店）　合成 太郎', automatic: '合成商店　合成 太郎', canRename: true }]);
+    expect(named.history.at(-1)).toMatchObject({ action: 'renamed', from: '合成商店　合成 太郎', to: '合成商店（模擬店）　合成 太郎' });
+    const listed = (await call('GET', '/api/inbox?source=line', { cookie: chair.cookie })).json.items as { title: string }[];
+    expect(listed.map((i) => i.title)).toEqual(['合成商店（模擬店）　合成 太郎']);
+    // Emptied: the automatic name again, recorded once.
+    expect((await rename(chair.cookie, '')).status).toBe(200);
+    const back = await detail();
+    expect([back.title, back.naming.custom]).toEqual(['合成商店　合成 太郎', null]);
+    expect(back.history.filter((h: { action: string }) => h.action === 'renamed')).toHaveLength(2);
+  });
+
+  it('shows a read-only history conversation inside a 1:1 conversation and back, without making anyone sendable', async () => {
+    const now = ctx.clock.now;
+    const chat = '合成サークル　合成 次郎';
+    writeFileSync(
+      path.join(dir, 'history.jsonl'),
+      [
+        historyRow(1, { user_id: null, chat, content: '合成の古い問い合わせ', ts_sec: '2025-08-03T20:49:51+09:00' }),
+        historyRow(2, { user_id: null, chat, direction: 'out', staff: '合成 花子', content: '合成の古い返事', ts_sec: '2025-08-04T08:07:25+09:00' }),
+      ].map((r) => JSON.stringify(r)).join('\n'),
+    );
+    // The person writes later through the receiver, under their own LINE name.
+    records = [record(now, 600, { user_id: USER_B, display_name: '合成 次郎さん', text: '合成の新しいメッセージ' })];
+    await build({ history: true });
+    const chair = await signIn(CHAIR, '21000001');
+    const member = await signIn(MEMBER, '21000002', [ROLE_PLANNING]);
+    await grantSend(chair, chair.id);
+    const items = await lineItems(chair.cookie, 2);
+    const history = items.find((i) => i.targetType === 'legacy_chat')!;
+    const person = items.find((i) => i.targetType === 'user')!;
+    const get = async (cid: string, cookie = chair.cookie) => (await call('GET', `/api/line/conversations/${cid}`, { cookie })).json;
+    const before = await vi.waitFor(
+      async () => {
+        const d = await get(person.conversationId);
+        expect(d.messages).toHaveLength(1);
+        return d;
+      },
+      { timeout: 4000, interval: 100 },
+    );
+    expect([before.title, before.lineName]).toEqual(['合成 次郎さん', null]);
+    expect((await get(history.conversationId)).merge).toEqual({ into: null, from: [], canMerge: true });
+    expect((await get(history.conversationId, member.cookie)).merge.canMerge).toBe(false);
+
+    const targets = (await call('GET', `/api/line/conversations/${history.conversationId}/merge-targets`, { cookie: chair.cookie })).json.targets;
+    expect(targets).toEqual([expect.objectContaining({ conversationId: person.conversationId, title: '合成 次郎さん', maskedId: `…${USER_B.slice(-4)}` })]);
+    const merge = (cookie: string, from: string, to: string) => call('PUT', `/api/line/conversations/${from}/merge`, { cookie, body: { targetId: to } });
+    expect((await merge(member.cookie, history.conversationId, person.conversationId)).status).toBe(403);
+    // Only history into a 1:1 conversation.
+    expect((await merge(chair.cookie, person.conversationId, history.conversationId)).status).toBe(422);
+    expect((await merge(chair.cookie, history.conversationId, history.conversationId)).status).toBe(422);
+    expect((await merge(chair.cookie, history.conversationId, person.conversationId)).status).toBe(200);
+    // Again: nothing changes.
+    expect((await merge(chair.cookie, history.conversationId, person.conversationId)).status).toBe(200);
+
+    // The history leaves the lists and the counts, and its rows show in the person's conversation under the admin screen's name.
+    const after = (await call('GET', '/api/inbox?source=line', { cookie: chair.cookie })).json.items as { conversationId: string; title: string }[];
+    expect(after.map((i) => [i.conversationId, i.title])).toEqual([[person.conversationId, chat]]);
+    const accounts = (await call('GET', '/api/line/accounts', { cookie: chair.cookie })).json as { kind: string; conversationCount: number }[];
+    expect(accounts.find((a) => a.kind === 'legacy_archive')?.conversationCount).toBe(0);
+    const merged = await get(person.conversationId);
+    expect([merged.title, merged.lineName]).toEqual([chat, '合成 次郎さん']);
+    expect(merged.messages.map((m: { provenance: string; content: { text?: string } }) => [m.provenance, m.content.text])).toEqual([
+      ['oa_history', '合成の古い問い合わせ'],
+      ['oa_history', '合成の古い返事'],
+      ['event_feed', '合成の新しいメッセージ'],
+    ]);
+    expect(merged.merge.from).toEqual([{ conversationId: history.conversationId, accountId: historyArchiveId('oa'), title: chat, messageCount: 2 }]);
+    // Sendability is the receiver's alone: the same as before the merge.
+    expect(merged.reply).toEqual(before.reply);
+    expect(merged.history.at(-1)).toMatchObject({ action: 'history_merged', from: chat, to: '合成 次郎さん' });
+    // The history itself, opened from a link, says where it is shown and still cannot be replied to.
+    const opened = await get(history.conversationId);
+    expect(opened.merge.into).toEqual({ conversationId: person.conversationId, accountId: 'oa', title: chat });
+    expect(opened.reply).toMatchObject({ available: false });
+    expect((await call('PUT', `/api/line/conversations/${history.conversationId}/reply/draft`, { cookie: chair.cookie, body: { body: 'x', expectedVersion: null } })).status).toBe(403);
+
+    // Undone: the history is listed on its own again and the person goes back to their LINE name.
+    expect((await call('DELETE', `/api/line/conversations/${history.conversationId}/merge`, { cookie: member.cookie })).status).toBe(403);
+    expect((await call('DELETE', `/api/line/conversations/${history.conversationId}/merge`, { cookie: chair.cookie })).status).toBe(200);
+    await lineItems(chair.cookie, 2);
+    const undone = await get(person.conversationId);
+    expect([undone.title, undone.messages.length, undone.merge.from]).toEqual(['合成 次郎さん', 1, []]);
+    expect(undone.history.at(-1)).toMatchObject({ action: 'history_unmerged' });
   });
 });
+
 
 describe('images', () => {
   async function ready(o: BuildOptions = {}) {

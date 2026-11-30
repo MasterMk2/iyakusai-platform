@@ -263,7 +263,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
                 <ul className="broadcast-list" data-testid="broadcast-recipients">
                   {preview.recipients.map((r) => (
                     <li key={r.conversationId}>
-                      {r.title} <span className="hint">ID {r.maskedId}</span>
+                      {r.title} <span className="hint">{r.lineName ? `LINE の名前 ${r.lineName} ・ ` : ''}ID {r.maskedId}</span>
                     </li>
                   ))}
                 </ul>

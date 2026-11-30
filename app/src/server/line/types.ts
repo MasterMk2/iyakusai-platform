@@ -61,7 +61,7 @@ export interface LineHistoryRecord {
   id: string;
   at: string;
   actorId: string;
-  action: 'assignee' | 'status' | 'labels' | 'note_added' | 'message_unsent' | 'reply_started' | 'reply_retry' | 'reply_result';
+  action: 'assignee' | 'status' | 'labels' | 'note_added' | 'message_unsent' | 'reply_started' | 'reply_retry' | 'reply_result' | 'renamed' | 'history_merged' | 'history_unmerged';
   from: string | null;
   to: string | null;
 }
@@ -71,6 +71,16 @@ export interface LineConversation {
   accountId: string;
   target: LineTarget;
   title: string;
+  /**
+   * A name a committee member gave the conversation (2026-11-30), shown before any other. Optional, so a state with it
+   * is still read by an older version (which shows the other names).
+   */
+  customTitle?: { name: string; by: string; at: string };
+  /**
+   * On a read-only history conversation (2026-11-30): it is shown inside this 1:1 conversation of the official account
+   * instead of on its own. Nothing moves: undoing it is removing this.
+   */
+  mergedInto?: { conversationId: string; by: string; at: string };
   origin: 'legacy_export' | 'event_feed';
   eligibility: Eligibility;
   triage: Triage;
