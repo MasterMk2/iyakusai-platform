@@ -94,7 +94,11 @@ export function SettingsView({
   tasks: TaskContextResponse | null;
   /** The committee mailbox is configured: its edit grants replace the synthetic access screen. */
   committeeMail?: boolean;
-  /** The committee's official LINE account is open here (2026-10-28): its grants below the mailbox's. */
+  /**
+   * The committee's official LINE account is open here (2026-10-28): its grants below the mailbox's. Only a hint since
+   * 2026-11-30: with it the part is listed at once; without it (the accounts are not loaded while the mail asks for the
+   * password again) the part is listed once its panel finds the grants on the server.
+   */
   committeeLine?: boolean;
   /** The part opened (`#/settings/<section>`); none shows the first part on a PC and the list on a phone. */
   section?: SettingsSection | null;
@@ -133,7 +137,9 @@ export function SettingsView({
             label: committeeMail ? 'メールの権限' : '受信箱の権限',
             body: committeeMail ? <MailAccessPanel /> : <AdminPanel user={user} onChanged={onChanged} demoControls={session.demoAuthentication === true} />,
           },
-          ...(committeeMail && committeeLine ? [{ key: 'line', group: 'grants', label: '公式LINE の権限', body: <MailAccessPanel variant="line" /> } as Part] : []),
+          ...(committeeMail
+            ? [{ key: 'line', group: 'grants', label: '公式LINE の権限', body: <MailAccessPanel variant="line" onAvailable={report('line')} />, listedWhenKnown: !committeeLine } as Part]
+            : []),
           { key: 'accounting', group: 'grants', label: '会計の権限', body: <AccountingAccessPanel onAvailable={report('accounting')} /> },
           { key: 'rental', group: 'grants', label: '物品の権限', body: <RentalAccessPanel onChanged={onChanged} onAvailable={report('rental')} /> },
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.

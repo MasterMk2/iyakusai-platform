@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { departmentsOfLabel, type MailAccessResponse, type MailApprovalMark, type MailApprovalMarkSkip, type MailApprovalMarksRequest, type MailApprovalMarksResponse } from '../../shared/mailbox';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
@@ -63,10 +63,26 @@ const TEXT = {
   },
 } as const;
 
-export function MailAccessPanel({ variant = 'mail' }: { variant?: keyof typeof TEXT }) {
+/**
+ * `onAvailable` (2026-11-30, the official LINE part of the settings): the panel says whether this server has the grants
+ * at all, and a server without them (404) leaves the part out, as 会計の権限 and 物品の権限 do. The settings list
+ * the part by this answer, not by the LINE accounts the screen has loaded: those are not loaded while the mail asks
+ * for the password again, and the part disappeared for an administrator then.
+ */
+export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: keyof typeof TEXT; onAvailable?: (available: boolean) => void }) {
   const text = TEXT[variant];
   const tid = (id: string) => `${text.prefix}${id}`;
-  const load = useCallback((signal: AbortSignal) => api<MailAccessResponse>('GET', text.endpoint, undefined, signal), [text.endpoint]);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      try {
+        return await api<MailAccessResponse>('GET', text.endpoint, undefined, signal);
+      } catch (err) {
+        if (onAvailable && toFailure(err).status === 404) return null;
+        throw err;
+      }
+    },
+    [text.endpoint, onAvailable],
+  );
   const access = useLoader(load);
   // The answer of the last save (the whole matrix): newer than the loaded one.
   const [saved, setSaved] = useState<MailAccessResponse | null>(null);
@@ -192,6 +208,13 @@ export function MailAccessPanel({ variant = 'mail' }: { variant?: keyof typeof T
       });
     }
   }
+
+  // A server without these grants (404, reported only with onAvailable) leaves the part out.
+  const absent = !access.loading && !access.error && !access.cancelled && !access.data;
+  useEffect(() => {
+    if (!access.loading) onAvailable?.(!absent);
+  }, [access.loading, absent, onAvailable]);
+  if (absent && onAvailable) return null;
 
   return (
     <section className="admin" aria-labelledby={tid('mail-access-title')} data-testid={tid('mail-access')}>
