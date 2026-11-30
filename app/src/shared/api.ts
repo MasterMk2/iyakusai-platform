@@ -66,11 +66,60 @@ export interface DiscordSessionResponse {
   demoAuthentication: false;
   authMode: 'discord';
   user: SessionUser | null;
-  account: { initialLoginId: string; studentId: string | null; temporaryStaff: boolean; departments: string[]; signIn: SignInSummary } | null;
+  account: {
+    initialLoginId: string;
+    studentId: string | null;
+    temporaryStaff: boolean;
+    departments: string[];
+    signIn: SignInSummary;
+    /** The login e-mail an access administrator registered (2026-11-30); absent from older servers. */
+    loginEmail?: string | null;
+  } | null;
   /** The Bot host could not be reached; the last confirmed membership is being used. */
   degraded: boolean;
   passwordPolicy: { minLength: number; maxLength: number };
   sessionDays: number;
+  /** Login by e-mail is on (a code to the registered address, or that address with the password). Absent: off. */
+  emailLogin?: boolean;
+}
+
+/** POST /api/auth/email/code: the same answer whether or not the address is registered. */
+export interface EmailCodeResponse {
+  ok: true;
+  challengeId: string;
+  expiresInSeconds: number;
+}
+
+/** Login e-mail addresses for access administrators (GET and POST /api/auth/admin/login-emails). */
+export interface LoginEmailsResponse {
+  /** Login by e-mail is on in this server (the addresses can be registered before it is). */
+  enabled: boolean;
+  people: {
+    account: string;
+    name: string;
+    studentId: string | null;
+    departments: string[];
+    email: string | null;
+    setAt: string | null;
+    setByName: string | null;
+  }[];
+}
+
+export type LoginEmailOutcome = 'set' | 'cleared' | 'unchanged' | 'unknown_account' | 'invalid_email' | 'taken' | 'duplicate_in_input';
+
+/** One line of a registration from the roster: what it would do (preview) or did. */
+export interface LoginEmailResult {
+  line: number;
+  loginId: string;
+  email: string;
+  account: string | null;
+  name: string | null;
+  outcome: LoginEmailOutcome;
+}
+
+export interface LoginEmailsUpdateResponse extends LoginEmailsResponse {
+  applied: boolean;
+  results: LoginEmailResult[];
 }
 
 export type SessionResponse = DemoSessionResponse | ProxySessionResponse | AccountSessionResponse | DiscordSessionResponse;
@@ -90,7 +139,11 @@ export type LoginEventKind =
   | 'register_failed'
   | 'register_blocked'
   | 'code_issued'
-  | 'code_bulk_issued';
+  | 'code_bulk_issued'
+  | 'email_code_issued'
+  | 'email_code_failed'
+  | 'email_login_ok'
+  | 'login_email_changed';
 
 /** Sign-in records for access administrators (GET /api/auth/admin/activity). No secrets. */
 export interface LoginActivityResponse {

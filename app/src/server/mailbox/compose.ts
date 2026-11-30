@@ -32,7 +32,12 @@ export interface OutgoingMail {
   references: string[];
   date: Date;
   attachments: OutgoingAttachment[];
+  /** Extra `X-` headers in plain ASCII (the login code mail's mark, 2026-11-30). */
+  extraHeaders?: { name: string; value: string }[];
 }
+
+const EXTRA_HEADER_NAME = /^X-[A-Za-z0-9-]{1,60}$/;
+const EXTRA_HEADER_VALUE = /^[\x21-\x7e]([\x20-\x7e]{0,198}[\x21-\x7e])?$/;
 
 export class ComposeError extends Error {}
 
@@ -133,6 +138,10 @@ export function buildRawMail(m: OutgoingMail): Buffer {
     `Message-ID: ${ids([m.messageId])}`,
     ...(m.inReplyTo ? [`In-Reply-To: ${ids([m.inReplyTo])}`] : []),
     ...(m.references.length > 0 ? [`References: ${ids(m.references)}`] : []),
+    ...(m.extraHeaders ?? []).map((h) => {
+      if (!EXTRA_HEADER_NAME.test(h.name) || !EXTRA_HEADER_VALUE.test(h.value)) throw new ComposeError('追加のヘッダーが正しくありません。');
+      return `${h.name}: ${h.value}`;
+    }),
     'MIME-Version: 1.0',
   ];
   const text = Buffer.from(crlf(m.text), 'utf8');

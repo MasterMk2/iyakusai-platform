@@ -1,7 +1,8 @@
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { AccessManagersResponse, DiscordSessionResponse, LoginActivityResponse, SessionUser, SignInSummary } from '../../shared/api.js';
+import type { AccessManagersResponse, DiscordSessionResponse, EmailCodeResponse, LoginActivityResponse, LoginEmailsResponse, LoginEmailsUpdateResponse, SessionUser, SignInSummary } from '../../shared/api.js';
+import { LOGIN_EMAIL_MAX } from '../../shared/login-email.js';
 import { SITE_EDITOR_PREFIX } from '../../shared/site-editor.js';
 import { GATCHAN_PREFIX } from '../gatchan/routes.js';
 import { ENVELOPE_PREFIX } from '../envelope/routes.js';
@@ -24,6 +25,10 @@ import { staffRouteAllowed, temporaryStaffName } from './temporary-staff.js';
 
 export const SESSION_COOKIE = '__Host-iy_session';
 export const CARD_DEVICE_COOKIE = '__Host-iy_card_device';
+/** Ties a sign-in by e-mail code to the browser that asked for the code (2026-11-30). */
+export const EMAIL_LOGIN_COOKIE = '__Host-iy_email_login';
+/** Code requests per client address in a 15-minute window (each may send a mail). */
+export const EMAIL_CODE_REQUESTS = 10;
 const CSRF_HEADER = 'x-smm-csrf';
 const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'strict' } as const;
 /** Failed sign-ins, and failed registrations, per client address in a 15-minute window. */
@@ -65,6 +70,8 @@ const RATE_LIMITED = fail('rate_limited', '試行が続いたため、しばら�
 const UNAVAILABLE = fail('unavailable', 'Discord との確認ができませんでした。しばらくしてから再試行してください。');
 const STUDENT_ID_TAKEN = fail('conflict', 'この学籍番号は別のアカウントで使われています。番号を確かめるか、委員会のシステム担当に連絡してください。');
 const STUDENT_ID_REQUIRED = fail('validation', '学籍番号を入力してください（委員会の名簿にあなたの学籍番号が見つかりませんでした）。');
+const EMAIL_CODE_REJECTED = fail('unauthenticated', 'コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを送り直してください。');
+const EMAIL_LOGIN_OFF = fail('not_found', 'メールでのログインは使えません。');
 
 function rawHeaderValues(request: FastifyRequest, name: string): string[] {
   const raw = request.raw.rawHeaders;
@@ -105,7 +112,13 @@ function sendError(reply: FastifyReply, err: unknown) {
   throw err;
 }
 
-const loginBody = z.strictObject({ loginId: z.string().min(1).max(64), password: z.string().min(1).max(1024) });
+const loginBody = z.strictObject({ loginId: z.string().min(1).max(LOGIN_EMAIL_MAX), password: z.string().min(1).max(1024) });
+const emailCodeBody = z.strictObject({ email: z.string().min(1).max(LOGIN_EMAIL_MAX + 16) });
+const emailLoginBody = z.strictObject({ challengeId: z.string().max(64), code: z.string().max(16) });
+const loginEmailsBody = z.strictObject({
+  entries: z.array(z.strictObject({ loginId: z.string().max(64), email: z.string().max(LOGIN_EMAIL_MAX + 16) })).min(1).max(500),
+  apply: z.boolean(),
+});
 const registerBody = z.strictObject({ initialLoginId: z.string().max(16), code: z.string().max(16), password: z.string().max(1024), studentId: z.string().max(32) });
 const passwordBody = z.strictObject({ currentPassword: z.string().max(1024), newPassword: z.string().max(1024) });
 const studentIdBody = z.strictObject({ password: z.string().max(1024), studentId: z.string().max(32) });
@@ -204,6 +217,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
   const limiter = new AttemptLimiter(20, 60_000);
   const loginFailures = new FailureLimiter(CLIENT_FAILURES, CLIENT_WINDOW_MS);
   const registerFailures = new FailureLimiter(CLIENT_FAILURES, CLIENT_WINDOW_MS);
+  const emailRequests = new AttemptLimiter(EMAIL_CODE_REQUESTS, CLIENT_WINDOW_MS);
+  const emailFailures = new FailureLimiter(CLIENT_FAILURES, CLIENT_WINDOW_MS);
   const rejected = (err: unknown) => err instanceof AccountError && err.code === 'REJECTED';
   const production = rt.publicOrigin !== null;
 
@@ -302,11 +317,19 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       authMode: 'discord',
       user: current ? deps.sessionUser(current.user) : null,
       account: current
-        ? { initialLoginId: current.identity.initialLoginId, studentId: current.identity.studentId, temporaryStaff: current.identity.temporaryStaff === true, departments: current.identity.departments, signIn: summary(current.identity.signIn) }
+        ? {
+            initialLoginId: current.identity.initialLoginId,
+            studentId: current.identity.studentId,
+            temporaryStaff: current.identity.temporaryStaff === true,
+            departments: current.identity.departments,
+            signIn: summary(current.identity.signIn),
+            loginEmail: current.identity.loginEmail,
+          }
         : null,
       degraded: current?.identity.degraded ?? false,
       passwordPolicy: { minLength: PASSWORD_POLICY.minLength, maxLength: PASSWORD_POLICY.maxLength },
       sessionDays: rt.config.sessionDays,
+      emailLogin: rt.service.emailLoginEnabled,
     };
   };
 
@@ -332,6 +355,54 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       return { ok: true, signIn: summary(signIn) };
     } catch (err) {
       if (rejected(err)) loginFailures.fail(client);
+      return sendError(reply, err);
+    }
+  });
+
+  // Login by e-mail (2026-11-30). The request answers the same whatever the address; the code goes out afterwards to a
+  // registered address only, and works only in this browser (the cookie) for 10 minutes.
+  app.post('/api/auth/email/code', async (request, reply) => {
+    if (!rt.service.emailLoginEnabled) return reply.code(404).send(EMAIL_LOGIN_OFF);
+    const body = emailCodeBody.safeParse(request.body ?? {});
+    if (!body.success) return reply.code(400).send(fail('invalid_request', 'メールアドレスを入力してください。'));
+    const client = clientKey(request);
+    if (!limiter.allow(client) || !emailRequests.allow(client)) return reply.code(429).send(RATE_LIMITED);
+    try {
+      const { challengeId, binding, expiresInSeconds } = rt.service.requestEmailCode({ email: body.data.email, client });
+      reply.setCookie(EMAIL_LOGIN_COOKIE, binding, { ...COOKIE, maxAge: expiresInSeconds });
+      const response: EmailCodeResponse = { ok: true, challengeId, expiresInSeconds };
+      return reply.code(202).send(response);
+    } catch (err) {
+      if (rejected(err)) return reply.code(400).send(fail('invalid_request', 'メールアドレスの形が正しくありません。'));
+      return sendError(reply, err);
+    }
+  });
+
+  app.post('/api/auth/email/login', async (request, reply) => {
+    if (!rt.service.emailLoginEnabled) return reply.code(404).send(EMAIL_LOGIN_OFF);
+    const body = emailLoginBody.safeParse(request.body ?? {});
+    if (!body.success) return reply.code(400).send(fail('invalid_request', 'メールに書かれたコードを入力してください。'));
+    const client = clientKey(request);
+    if (!limiter.allow(client)) return reply.code(429).send(RATE_LIMITED);
+    if (emailFailures.blocked(client)) {
+      rt.audit?.record({ at: Date.now(), kind: 'email_code_failed', loginId: null, account: null, client, reason: 'client_limit' });
+      return reply.code(429).send(RATE_LIMITED);
+    }
+    try {
+      const { sessionToken, ...signIn } = await rt.service.verifyEmailCode({
+        challengeId: body.data.challengeId,
+        binding: singleCookie(request, EMAIL_LOGIN_COOKIE),
+        code: body.data.code.normalize('NFKC').trim(),
+        client,
+      });
+      setSession(reply, sessionToken);
+      reply.clearCookie(EMAIL_LOGIN_COOKIE, COOKIE);
+      return { ok: true, signIn: summary(signIn) };
+    } catch (err) {
+      if (rejected(err)) {
+        emailFailures.fail(client);
+        return reply.code(401).send(EMAIL_CODE_REJECTED);
+      }
       return sendError(reply, err);
     }
   });
@@ -572,6 +643,62 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       return reply.code(status).send(fail(code, message));
     }
     return managersView(current);
+  });
+
+  // Login e-mail addresses (2026-11-30): access administrators register them from the committee roster.
+  const loginEmailsView = (): LoginEmailsResponse => {
+    const people = rt.service.loginEmails();
+    const label = (p: { discordUserId: string; studentId: string | null; initialLoginId: string }) => rt.names.nameOf(p.discordUserId) ?? p.studentId ?? p.initialLoginId;
+    const byUid = new Map(people.map((p) => [p.discordUserId, label(p)]));
+    return {
+      enabled: rt.service.emailLoginEnabled,
+      people: people
+        .map((p) => ({
+          account: p.initialLoginId,
+          name: label(p),
+          studentId: p.studentId,
+          departments: p.departments,
+          email: p.email,
+          setAt: iso(p.setAt),
+          setByName: p.setBy ? (byUid.get(p.setBy) ?? rt.names.nameOf(p.setBy) ?? '（登録のない委員）') : null,
+        }))
+        .sort((x, y) => x.name.localeCompare(y.name, 'ja')),
+    };
+  };
+
+  app.get('/api/auth/admin/login-emails', async (request, reply) => {
+    const current = users.get(request);
+    if (!current) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
+    if (!current.identity.admin) return reply.code(403).send(fail('forbidden', 'ログイン用のメールアドレスは権限管理者だけが扱えます。'));
+    return loginEmailsView();
+  });
+
+  app.post('/api/auth/admin/login-emails', async (request, reply) => {
+    const current = users.get(request);
+    if (!current) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
+    if (!current.identity.admin) return reply.code(403).send(fail('forbidden', 'ログイン用のメールアドレスは権限管理者だけが扱えます。'));
+    const body = loginEmailsBody.safeParse(request.body ?? {});
+    if (!body.success) return reply.code(400).send(fail('validation', '1 行に 1 人、ログインID（学籍番号）とメールアドレスを入れてください（500 行まで）。'));
+    let changes;
+    try {
+      changes = rt.service.setLoginEmails(current.identity.discordUserId, body.data.entries, body.data.apply);
+    } catch (err) {
+      if (err instanceof AccessManagerError) return reply.code(403).send(fail('forbidden', 'ログイン用のメールアドレスは権限管理者だけが扱えます。'));
+      throw err;
+    }
+    const response: LoginEmailsUpdateResponse = {
+      ...loginEmailsView(),
+      applied: body.data.apply,
+      results: changes.map((c) => ({
+        line: c.line,
+        loginId: c.loginId,
+        email: c.email,
+        account: c.account,
+        name: c.discordUserId ? rt.names.nameOf(c.discordUserId) : null,
+        outcome: c.outcome,
+      })),
+    };
+    return response;
   });
 
   attachRegistrationIssuer(app, { service: rt.service, store: rt.store, config: rt.config });

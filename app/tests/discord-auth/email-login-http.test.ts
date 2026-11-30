@@ -1,0 +1,158 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+import { emailCodeSender, LOGIN_CODE_HEADER } from '../../src/server/discord-auth/email-code.js';
+import { NameRoster } from '../../src/server/discord-auth/names.js';
+import { StateStore } from '../../src/server/domain/store.js';
+import { buildApp } from '../../src/server/http/app.js';
+import { parseRawMail } from '../../src/server/mailbox/parse.js';
+import { isSignInMail } from '../../src/server/mailbox/restricted.js';
+import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
+import { CHAIR, MEMBER, PASSWORD, register, setup } from './helpers.js';
+
+// Login by e-mail over HTTP on loopback (2026-11-30). Synthetic addresses only.
+
+const ORIGIN = `http://${TEST_HOST}`;
+const MEMBER_MAIL = 'member@example.invalid';
+
+let dir: string;
+let ctx: ReturnType<typeof setup>;
+let app: FastifyInstance;
+
+async function build(emailLogin: boolean) {
+  dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-email-login-'));
+  writeFileSync(path.join(dir, 'names.json'), JSON.stringify({ version: 1, names: { [MEMBER]: '合成 太郎', [CHAIR]: '合成 委員長' } }));
+  writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>common</title>');
+  ctx = setup({ emailLogin });
+  const mail = await seedState();
+  app = await buildApp({
+    store: new StateStore({ ...mail, users: [], grants: [] }, null),
+    listenPort: TEST_PORT,
+    staticDir: dir,
+    auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
+    discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: null, publicHost: null, trustedProxies: new Set() },
+  });
+}
+
+afterEach(async () => {
+  await app?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function call(method: 'GET' | 'POST', url: string, options: { body?: unknown; cookie?: string; csrf?: boolean } = {}) {
+  const res = await app.inject({
+    method,
+    url,
+    headers: {
+      host: TEST_HOST,
+      ...(method !== 'GET' ? { origin: ORIGIN } : {}),
+      ...(method !== 'GET' && options.csrf !== false ? { 'x-smm-csrf': '1' } : {}),
+      ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...(options.cookie ? { cookie: options.cookie } : {}),
+    },
+    ...(options.body !== undefined ? { payload: JSON.stringify(options.body) } : {}),
+  });
+  let json: unknown = null;
+  try {
+    json = res.json();
+  } catch {
+    // not JSON
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return { status: res.statusCode, headers: res.headers, json: json as any, body: res.body };
+}
+
+const cookieOf = (setCookie: string | string[] | undefined) => String(Array.isArray(setCookie) ? setCookie[0] : setCookie).split(';')[0]!;
+
+async function people() {
+  const chair = await register(ctx, CHAIR, '21110001');
+  const member = await register(ctx, MEMBER, '21110002');
+  return { chairCookie: `__Host-iy_session=${chair.sessionToken}`, memberCookie: `__Host-iy_session=${member.sessionToken}` };
+}
+
+describe('login by e-mail over HTTP', () => {
+  it('registers addresses from the roster: administrators only, with a preview', async () => {
+    await build(true);
+    const { chairCookie, memberCookie } = await people();
+    expect((await call('GET', '/api/auth/admin/login-emails', { cookie: memberCookie })).status).toBe(403);
+    expect((await call('GET', '/api/auth/admin/login-emails')).status).toBe(401);
+    const body = { entries: [{ loginId: '21110002', email: MEMBER_MAIL }], apply: false };
+    expect((await call('POST', '/api/auth/admin/login-emails', { cookie: memberCookie, body })).status).toBe(403);
+    expect((await call('POST', '/api/auth/admin/login-emails', { cookie: chairCookie, body, csrf: false })).status).toBe(403);
+    const preview = await call('POST', '/api/auth/admin/login-emails', { cookie: chairCookie, body });
+    expect(preview.json).toMatchObject({ applied: false, enabled: true, results: [{ line: 1, outcome: 'set', name: '合成 太郎', account: 'iy-00000002' }] });
+    expect(preview.json.people.find((p: { account: string }) => p.account === 'iy-00000002').email).toBeNull();
+    const applied = await call('POST', '/api/auth/admin/login-emails', { cookie: chairCookie, body: { ...body, apply: true } });
+    expect(applied.json.people.find((p: { account: string }) => p.account === 'iy-00000002')).toMatchObject({ email: MEMBER_MAIL, setByName: '合成 委員長' });
+    expect((await call('GET', '/api/session', { cookie: memberCookie })).json).toMatchObject({ emailLogin: true, account: { loginEmail: MEMBER_MAIL } });
+    expect((await call('POST', '/api/auth/admin/login-emails', { cookie: chairCookie, body: { entries: [], apply: true } })).status).toBe(400);
+  });
+
+  it('sends a code, then signs in only in the browser that asked', async () => {
+    await build(true);
+    await people();
+    ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: MEMBER_MAIL }], true);
+    const asked = await call('POST', '/api/auth/email/code', { body: { email: 'Member@Example.invalid' } });
+    expect(asked.status).toBe(202);
+    expect(asked.headers['cache-control']).toContain('no-store');
+    const setCookie = String(asked.headers['set-cookie']);
+    expect(setCookie).toMatch(/^__Host-iy_email_login=/);
+    expect(setCookie).toMatch(/HttpOnly/);
+    expect(setCookie).toMatch(/Secure/);
+    expect(setCookie).toMatch(/SameSite=Strict/);
+    expect(asked.body).not.toContain(cookieOf(asked.headers['set-cookie']).split('=')[1]);
+    await ctx.service.settleEmailCodes();
+    const code = ctx.mail.lastCode(MEMBER_MAIL);
+    const challengeId = asked.json.challengeId as string;
+
+    expect((await call('POST', '/api/auth/email/login', { body: { challengeId, code } })).status).toBe(401);
+    const login = await call('POST', '/api/auth/email/login', { cookie: cookieOf(asked.headers['set-cookie']), body: { challengeId, code } });
+    expect(login.status).toBe(200);
+    const session = cookieOf((login.headers['set-cookie'] as string[]).find((c) => c.startsWith('__Host-iy_session=')));
+    expect((login.headers['set-cookie'] as string[]).some((c) => c.startsWith('__Host-iy_email_login=;'))).toBe(true);
+    expect((await call('GET', '/api/session', { cookie: session })).json.user.displayName).toBe('合成 太郎');
+  });
+
+  it('answers an unknown address the same, and takes the address with the password as a login ID', async () => {
+    await build(true);
+    await people();
+    ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: MEMBER_MAIL }], true);
+    const unknown = await call('POST', '/api/auth/email/code', { body: { email: 'nobody@example.invalid' } });
+    const known = await call('POST', '/api/auth/email/code', { body: { email: MEMBER_MAIL } });
+    expect(unknown.status).toBe(known.status);
+    expect(Object.keys(unknown.json).sort()).toEqual(Object.keys(known.json).sort());
+    expect(unknown.json.expiresInSeconds).toBe(known.json.expiresInSeconds);
+    expect((await call('POST', '/api/auth/email/code', { body: { email: 'not an address' } })).status).toBe(400);
+    expect((await call('POST', '/api/auth/login', { body: { loginId: MEMBER_MAIL, password: PASSWORD } })).status).toBe(200);
+  });
+
+  it('is not there when no mailbox sends the codes', async () => {
+    await build(false);
+    await people();
+    expect((await call('GET', '/api/session')).json.emailLogin).toBe(false);
+    expect((await call('POST', '/api/auth/email/code', { body: { email: MEMBER_MAIL } })).status).toBe(404);
+    expect((await call('POST', '/api/auth/email/login', { body: { challengeId: 'ec_' + '0'.repeat(32), code: '12345678' } })).status).toBe(404);
+  });
+});
+
+describe('the code mail', () => {
+  it('carries the mark the collectors skip, is a sign-in mail, and has no archive copy', async () => {
+    const sent: { from: string; to: string[]; raw: Buffer }[] = [];
+    const send = emailCodeSender({
+      transport: { send: async (envelope, raw) => void sent.push({ ...envelope, raw }) },
+      from: { name: '医薬祭実行委員会', address: 'contact@committee.example' },
+      now: () => new Date('2026-11-30T12:00:00Z'),
+    });
+    await send({ to: MEMBER_MAIL, code: '12345678', minutes: 10 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toEqual([MEMBER_MAIL]);
+    expect(sent[0]!.raw.toString('latin1')).toContain(`${LOGIN_CODE_HEADER}: 1`);
+    expect(sent[0]!.raw.toString('latin1')).not.toMatch(/^Bcc:/im);
+    const parsed = await parseRawMail(sent[0]!.raw);
+    expect(parsed.loginCode).toBe(true);
+    expect(parsed.text).toContain('12345678');
+    expect(isSignInMail(parsed.subject, parsed.from.address, parsed.text, [])).toBe(true);
+  });
+});

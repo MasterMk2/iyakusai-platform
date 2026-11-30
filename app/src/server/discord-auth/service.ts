@@ -2,11 +2,13 @@ import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { checkPasswordPolicy, PasswordHasher } from '../login/password.js';
 import { loggableLoginId, type LoginAudit, type LoginEventKind, type LoginEventReason } from './audit.js';
 import type { DiscordAuthConfig } from './config.js';
-import { ACCESS_MANAGER_HISTORY, type AccessManagerChange, type AccessManagerRole, type AccessManagers, type Account, type AccountState, type AccountStore } from './store.js';
+import { ACCESS_MANAGER_HISTORY, type AccessManagerChange, type AccessManagerRole, type AccessManagers, type Account, type AccountState, type AccountStore, type SessionVia } from './store.js';
 import { isStaffStudentId, isTemporaryStaffAccount, isTemporaryStaffId } from './temporary-staff.js';
 import { CARD_DAYS, DEVICE_DAYS, CardAuthError, cardView, type CardAuthState } from './cards.js';
 import type { CardSettings } from '../../shared/card-login.js';
 import { compareDepartments } from '../../shared/departments.js';
+import type { LoginEmailOutcome } from '../../shared/api.js';
+import { looksLikeEmail, normalizeLoginEmail } from '../../shared/login-email.js';
 
 // Discord account login of the common app. Ported from the production minimal runtime on
 // task.iyakusai.com (DiscordAccountService): registration starts from Discord `/register` on the Bot
@@ -29,6 +31,12 @@ import { compareDepartments } from '../../shared/departments.js';
 // - besides 5 tries in 10 minutes, an account takes at most 15 wrong passwords in 24 hours;
 // - the committee may bulk-issue codes valid for days to members who have not registered; a
 //   registered account is never touched by it.
+// Login by e-mail (2026-11-30), the way in when Discord or the Bot host is not there:
+// - access administrators register an address per account from the committee roster;
+// - a one-time code sent to that address (from the committee's Gmail account), or the address with the password,
+//   signs in; both work on the stored account alone when the Bot host cannot be reached (no time limit, by the
+//   chair's decision), and such sessions do too; removing the address ends them;
+// - a code session counts as no password typed (screens that ask for the password ask for it again).
 
 const UID = /^[1-9]\d{16,19}$/;
 export const STUDENT_ID = /^[0-9A-Z]{5,12}$/;
@@ -42,6 +50,15 @@ export const ACCOUNT_FAILURES_PER_DAY = 15;
 /** A bulk-issued code is valid for at least an hour and at most 8 days. */
 export const BULK_CODE_MIN_MS = 3_600_000;
 export const BULK_CODE_MAX_MS = 8 * DAY_MS;
+/** A code sent by e-mail works for 10 minutes and takes 5 tries. */
+export const EMAIL_CODE_MS = 10 * 60_000;
+export const EMAIL_CODE_TRIES = 5;
+/** An account gets at most one code mail a minute and 5 an hour. */
+export const EMAIL_SEND_GAP_MS = 60_000;
+export const EMAIL_SENDS_PER_HOUR = 5;
+/** Open e-mail challenges kept at most (memory only: after a restart people ask for a new code). */
+const EMAIL_CHALLENGES_MAX = 2000;
+const EMAIL_CHALLENGE_ID = /^ec_[a-f0-9]{32}$/;
 
 export class AccountError extends Error {
   constructor(readonly code: 'REJECTED' | 'RATE_LIMITED' | 'DEPENDENCY_UNAVAILABLE' | 'STUDENT_ID_TAKEN' | 'STUDENT_ID_REQUIRED') {
@@ -99,6 +116,44 @@ export interface AccountServiceOptions {
   rosterStudentId?: (discordUserId: string) => string | null;
   /** Sign-in log; none in tests that do not look at it. */
   audit?: LoginAudit;
+  /** Sends a login code by e-mail; none turns login by e-mail off (the addresses can still be registered). */
+  emailCode?: EmailCodeSender | null;
+}
+
+/** Sends one login code by e-mail; resolves once the mail server has taken the message. */
+export type EmailCodeSender = (message: { to: string; code: string; minutes: number }) => Promise<void>;
+
+/** A sign-in by e-mail code in progress (memory only). */
+interface EmailChallenge {
+  /** Digest of the secret in the cookie of the browser that asked: the code works only there. */
+  bindingHash: string;
+  expiresAt: number;
+  attempts: number;
+  /** Set once the code went out: the account, the address (digest) and the code (digest). */
+  uid: string | null;
+  emailRef: string | null;
+  codeHash: string | null;
+}
+
+/** One line of a registration of login e-mail addresses from the roster. */
+export interface LoginEmailChange {
+  line: number;
+  loginId: string;
+  email: string;
+  account: string | null;
+  discordUserId: string | null;
+  outcome: LoginEmailOutcome;
+}
+
+/** A committee account's login e-mail, for access administrators (stored data, never for authorization). */
+export interface LoginEmailEntry {
+  initialLoginId: string;
+  discordUserId: string;
+  studentId: string | null;
+  departments: string[];
+  email: string | null;
+  setAt: number | null;
+  setBy: string | null;
 }
 
 /** What a sign-in tells the person about the sign-ins before it. */
@@ -186,6 +241,10 @@ export interface SessionIdentity extends AccountIdentity {
   passwordAt: number;
   /** Shown to the person: the sign-in before this session's and the wrong passwords since then. */
   signIn: SignInRecord;
+  /** How this session started when by e-mail, else null. */
+  via: SessionVia | null;
+  /** The account's login e-mail (registered by an access administrator), or null. */
+  loginEmail: string | null;
 }
 
 export class DiscordAccountService {
@@ -194,6 +253,12 @@ export class DiscordAccountService {
   private readonly now: () => number;
   /** discordUserId -> last successful live observation, reused for memberCacheMinutes. */
   private readonly memberCache = new Map<string, { at: number; member: MemberObservation }>();
+  /** challenge ID -> sign-in by e-mail code in progress. */
+  private readonly emailChallenges = new Map<string, EmailChallenge>();
+  /** discordUserId -> times a code mail went to the account in the last hour. */
+  private readonly emailSends = new Map<string, number[]>();
+  /** Code mails on their way (tests wait for them). */
+  private readonly emailDeliveries = new Set<Promise<void>>();
 
   constructor(private readonly o: AccountServiceOptions) {
     this.config = o.config;
@@ -205,6 +270,15 @@ export class DiscordAccountService {
 
   get sessionLifetimeMs(): number {
     return this.config.sessionDays * 86_400_000;
+  }
+
+  /** Login by e-mail is on: a way to send the code is configured. */
+  get emailLoginEnabled(): boolean {
+    return !!this.o.emailCode;
+  }
+
+  private emailRef(email: string): string {
+    return this.digest('login-email', email);
   }
 
   private digest(domain: string, ...parts: string[]): string {
@@ -301,6 +375,12 @@ export class DiscordAccountService {
     a.status = 'retired';
     a.password = null;
     a.pending = null;
+    // Gone from the server: the address no longer opens the account (an administrator registers it again on return).
+    if (a.loginEmail) {
+      a.loginEmail = null;
+      a.loginEmailSetAt = this.now();
+      a.loginEmailSetBy = null;
+    }
     for (const [key, v] of Object.entries(s.sessions)) if (v.discordUserId === a.discordUserId) delete s.sessions[key];
   }
 
@@ -329,8 +409,10 @@ export class DiscordAccountService {
    * Current membership of `uid`. `live` asks the Bot host now (login, registration, password change).
    * Otherwise a cached answer is reused, and if the Bot host cannot be reached the account's last
    * confirmed membership is accepted within the grace period. A member who left is retired.
+   * `stored` (sign-ins and sessions by e-mail): when the Bot host cannot be reached, an active account is accepted on
+   * its stored membership whatever its age, live or not.
    */
-  private async qualify(uid: string, live: boolean): Promise<{ roleIds: string[]; degraded: boolean; member: MemberObservation | null }> {
+  private async qualify(uid: string, live: boolean, fallback: 'grace' | 'stored' = 'grace'): Promise<{ roleIds: string[]; degraded: boolean; member: MemberObservation | null }> {
     // Temporary staff are not Discord members: their stored account alone decides, and the operator can stop them all.
     if (isTemporaryStaffId(uid)) {
       const account = this.o.store.read((s) => s.accounts[uid]);
@@ -346,9 +428,10 @@ export class DiscordAccountService {
       m = await this.bounded((signal) => this.o.member(uid, signal));
       if (!this.validObservation(m, uid)) throw new Error('MEMBER_REJECTED');
     } catch {
-      if (!live) {
-        const stored = this.o.store.read((s) => s.accounts[uid]);
-        if (stored && stored.status === 'active' && stored.memberVerifiedAt !== null && now - stored.memberVerifiedAt <= this.config.memberGraceHours * 3_600_000) {
+      const stored = this.o.store.read((s) => s.accounts[uid]);
+      if (stored && stored.status === 'active') {
+        if (fallback === 'stored') return { roleIds: stored.existingRoleIds, degraded: true, member: null };
+        if (!live && stored.memberVerifiedAt !== null && now - stored.memberVerifiedAt <= this.config.memberGraceHours * 3_600_000) {
           return { roleIds: stored.existingRoleIds, degraded: true, member: null };
         }
       }
@@ -485,6 +568,17 @@ export class DiscordAccountService {
     return Object.values(s.accounts).some((other) => other.discordUserId !== uid && other.status !== 'retired' && this.studentIdOf(s, other) === studentId);
   }
 
+  /** The committee account (not retired) whose login e-mail is `email` (normalized). */
+  private findByEmail(s: Readonly<AccountState>, email: string): Account | undefined {
+    return Object.values(s.accounts).find((a) => a.status !== 'retired' && !isTemporaryStaffAccount(a) && a.loginEmail === email);
+  }
+
+  /** A session by e-mail stays only while login by e-mail is on and the account still has the address it started with. */
+  private emailSessionValid(a: Account, session: import('./store.js').Session): boolean {
+    if (!session.via) return true;
+    return this.emailLoginEnabled && !!a.loginEmail && !!session.emailRef && same(session.emailRef, this.emailRef(a.loginEmail));
+  }
+
   private findByLoginId(s: Readonly<AccountState>, loginId: string): Account | undefined {
     const value = loginId.normalize('NFKC').trim();
     if (/^iy-\d{8}$/i.test(value)) return Object.values(s.accounts).find((a) => a.initialLoginId === value.toLowerCase());
@@ -547,7 +641,7 @@ export class DiscordAccountService {
     this.log('register_ok', { account, client });
   }
 
-  private newSession(s: AccountState, a: Account, signIn: SignInRecord): string {
+  private newSession(s: AccountState, a: Account, signIn: SignInRecord, start: { via: SessionVia; emailRef: string } | null = null): string {
     const token = randomBytes(32).toString('base64url');
     const now = this.now();
     for (const [k, v] of Object.entries(s.sessions)) if (v.expiresAt <= now) delete s.sessions[k];
@@ -562,6 +656,7 @@ export class DiscordAccountService {
       expiresAt: now + this.sessionLifetimeMs,
       previousLoginAt: signIn.previousLoginAt,
       failedBefore: signIn.failedSince,
+      ...(start ? { via: start.via, emailRef: start.emailRef } : {}),
     };
     return token;
   }
@@ -569,19 +664,25 @@ export class DiscordAccountService {
   /**
    * Student ID (or iy- ID) and password. Needs the Bot host (live membership check). Tells the person when
    * they last signed in and how many wrong passwords the account had since then.
+   * The login e-mail works as the login ID too while login by e-mail is on; then the stored membership is enough when
+   * the Bot host cannot be reached.
    */
   async login(input: { loginId: string; password: string; client?: string | null }): Promise<{ sessionToken: string } & SignInRecord> {
-    if (typeof input.password !== 'string' || input.password.length > 1024 || typeof input.loginId !== 'string' || input.loginId.length > 64) reject();
+    if (typeof input.password !== 'string' || input.password.length > 1024 || typeof input.loginId !== 'string' || input.loginId.length > 256) reject();
     const client = input.client ?? null;
-    const loginId = loggableLoginId(input.loginId);
-    const a = this.o.store.read((s) => this.findByLoginId(s, input.loginId));
+    const byEmail = looksLikeEmail(input.loginId);
+    const email = byEmail && this.emailLoginEnabled ? normalizeLoginEmail(input.loginId) : null;
+    if (!byEmail && input.loginId.length > 64) reject();
+    // Addresses are never written to the sign-in log.
+    const loginId = byEmail ? null : loggableLoginId(input.loginId);
+    const a = this.o.store.read((s) => (byEmail ? (email ? this.findByEmail(s, email) : undefined) : this.findByLoginId(s, input.loginId)));
     if (!a) {
       await this.hasher.verify(input.password, null);
-      this.log('login_failed', { loginId, client, reason: 'unknown_id' });
+      this.log('login_failed', { loginId, client, reason: byEmail ? 'unknown_email' : 'unknown_id' });
       reject();
     }
     const account = a!.initialLoginId;
-    await this.qualify(a!.discordUserId, true);
+    await this.qualify(a!.discordUserId, true, email ? 'stored' : 'grace');
     const permitted = this.takeTry(a!.discordUserId, a!.version);
     if (permitted === 'not_active') {
       this.log('login_failed', { loginId, account, client, reason: 'not_active' });
@@ -599,14 +700,107 @@ export class DiscordAccountService {
     const result = this.o.store.transact((s) => {
       const v = s.accounts[a!.discordUserId]!;
       if (v.status !== 'active' || v.version !== a!.version || JSON.stringify(v.password) !== JSON.stringify(a!.password)) reject();
+      if (email && v.loginEmail !== email) reject();
       const signIn: SignInRecord = { previousLoginAt: v.lastLoginAt ?? null, failedSince: v.failedSinceLogin ?? 0 };
       v.loginFailures = [];
       v.dailyFailures = [];
       v.failedSinceLogin = 0;
       v.lastLoginAt = this.now();
-      return { sessionToken: this.newSession(s, v, signIn), ...signIn };
+      return { sessionToken: this.newSession(s, v, signIn, email ? { via: 'email_password', emailRef: this.emailRef(email) } : null), ...signIn };
     });
-    this.log('login_ok', { loginId, account, client });
+    if (email) this.log('email_login_ok', { account, client, reason: 'email_password' });
+    else this.log('login_ok', { loginId, account, client });
+    return result;
+  }
+
+  /**
+   * Starts a sign-in by e-mail code. The answer is the same whatever the address: the code goes out afterwards, and
+   * only to an address registered for an active committee account. `binding` goes into a cookie of the browser that
+   * asked, and the code works only there.
+   */
+  requestEmailCode(input: { email: string; client?: string | null }): { challengeId: string; binding: string; expiresInSeconds: number } {
+    const email = this.emailLoginEnabled ? normalizeLoginEmail(input.email) : null;
+    if (!email) reject();
+    const now = this.now();
+    for (const [id, c] of this.emailChallenges) if (c.expiresAt <= now) this.emailChallenges.delete(id);
+    if (this.emailChallenges.size >= EMAIL_CHALLENGES_MAX) throw new AccountError('RATE_LIMITED');
+    const challengeId = `ec_${randomBytes(16).toString('hex')}`;
+    const binding = randomBytes(32).toString('base64url');
+    this.emailChallenges.set(challengeId, { bindingHash: this.digest('email-binding', challengeId, binding), expiresAt: now + EMAIL_CODE_MS, attempts: 0, uid: null, emailRef: null, codeHash: null });
+    const delivery = this.sendEmailCode(challengeId, email!, input.client ?? null).catch(() => undefined);
+    this.emailDeliveries.add(delivery);
+    void delivery.finally(() => this.emailDeliveries.delete(delivery));
+    return { challengeId, binding, expiresInSeconds: EMAIL_CODE_MS / 1000 };
+  }
+
+  /** Waits for the code mails on their way (tests). */
+  async settleEmailCodes(): Promise<void> {
+    await Promise.all([...this.emailDeliveries]);
+  }
+
+  private async sendEmailCode(challengeId: string, email: string, client: string | null): Promise<void> {
+    const now = this.now();
+    const a = this.o.store.read((s) => this.findByEmail(s, email) ?? null);
+    if (!a || a.status !== 'active' || !this.permitsRegistrationSubject(a.discordUserId)) {
+      this.log('email_code_failed', { client, reason: 'unknown_email' });
+      return;
+    }
+    const sends = (this.emailSends.get(a.discordUserId) ?? []).filter((t) => t > now - 3_600_000 && t <= now);
+    if (sends.length >= EMAIL_SENDS_PER_HOUR || sends.some((t) => now - t < EMAIL_SEND_GAP_MS)) {
+      this.log('email_code_failed', { account: a.initialLoginId, client, reason: 'account_limit' });
+      return;
+    }
+    this.emailSends.set(a.discordUserId, [...sends, now]);
+    const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
+    try {
+      await this.o.emailCode!({ to: email, code, minutes: EMAIL_CODE_MS / 60_000 });
+    } catch {
+      this.log('email_code_failed', { account: a.initialLoginId, client, reason: 'send_failed' });
+      return;
+    }
+    // Usable only from now on, after the mail server took it (nobody can have read it before).
+    const c = this.emailChallenges.get(challengeId);
+    if (!c || c.expiresAt <= this.now()) return;
+    c.uid = a.discordUserId;
+    c.emailRef = this.emailRef(email);
+    c.codeHash = this.digest('email-code', challengeId, a.discordUserId, code);
+    this.log('email_code_issued', { account: a.initialLoginId, client });
+  }
+
+  /** The code from the mail, in the browser that asked for it. Used once; 5 wrong codes end the challenge. */
+  async verifyEmailCode(input: { challengeId: string; binding: string | null; code: string; client?: string | null }): Promise<{ sessionToken: string } & SignInRecord> {
+    const client = input.client ?? null;
+    const c = this.emailLoginEnabled && EMAIL_CHALLENGE_ID.test(input.challengeId) ? this.emailChallenges.get(input.challengeId) : undefined;
+    const bound = !!c && !!input.binding && same(c.bindingHash, this.digest('email-binding', input.challengeId, input.binding));
+    if (!c || !bound || c.expiresAt <= this.now() || c.attempts >= EMAIL_CODE_TRIES) {
+      this.log('email_code_failed', { client, reason: 'no_code' });
+      reject();
+    }
+    const challenge = c!;
+    const account = challenge.uid ? this.o.store.read((s) => s.accounts[challenge.uid!]?.initialLoginId ?? null) : null;
+    const right = /^\d{8}$/.test(input.code) && challenge.uid !== null && challenge.codeHash !== null && same(challenge.codeHash, this.digest('email-code', input.challengeId, challenge.uid, input.code));
+    if (!right) {
+      challenge.attempts += 1;
+      if (challenge.attempts >= EMAIL_CODE_TRIES) this.emailChallenges.delete(input.challengeId);
+      this.log('email_code_failed', { account, client, reason: 'wrong_code' });
+      reject();
+    }
+    // Used: gone before anything is awaited, so the same code cannot open two sessions.
+    this.emailChallenges.delete(input.challengeId);
+    const uid = challenge.uid!;
+    await this.qualify(uid, true, 'stored');
+    const result = this.o.store.transact((s) => {
+      const v = s.accounts[uid];
+      if (!v || v.status !== 'active' || isTemporaryStaffAccount(v) || !v.loginEmail || !same(this.emailRef(v.loginEmail), challenge.emailRef!)) reject();
+      const signIn: SignInRecord = { previousLoginAt: v!.lastLoginAt ?? null, failedSince: v!.failedSinceLogin ?? 0 };
+      v!.failedSinceLogin = 0;
+      v!.lastLoginAt = this.now();
+      const sessionToken = this.newSession(s, v!, signIn, { via: 'email_code', emailRef: challenge.emailRef! });
+      // The code proves the mailbox, not the password: screens that ask for the password ask for it again.
+      s.sessions[this.digest('session', sessionToken)]!.passwordAt = 0;
+      return { sessionToken, ...signIn };
+    });
+    this.log('email_login_ok', { account, client, reason: 'email_code' });
     return result;
   }
 
@@ -614,31 +808,37 @@ export class DiscordAccountService {
   async authenticate(token: string): Promise<SessionIdentity> {
     if (!SESSION_TOKEN.test(token)) reject();
     const sessionHash = this.digest('session', token);
-    const a = this.o.store.read((s) => {
+    const found = this.o.store.read((s) => {
       const v = s.sessions[sessionHash];
       const account = v && s.accounts[v.discordUserId];
-      return v && account && v.expiresAt > this.now() && v.version === account.version && account.status === 'active' && this.cardSessionValid(s, v) ? account : null;
+      return v && account && v.expiresAt > this.now() && v.version === account.version && account.status === 'active' && this.cardSessionValid(s, v) && this.emailSessionValid(account, v) ? { account, via: v.via ?? null } : null;
     });
-    if (!a) reject();
-    const { roleIds, degraded } = await this.qualify(a!.discordUserId, false);
+    if (!found) reject();
+    const a = found!.account;
+    const { roleIds, degraded } = await this.qualify(a.discordUserId, false, found!.via ? 'stored' : 'grace');
     const session = this.o.store.read((s) => {
       const v = s.sessions[sessionHash];
-      const account = s.accounts[a!.discordUserId]!;
-      return v && v.expiresAt > this.now() && v.version === account.version && account.status === 'active' && this.cardSessionValid(s, v) ? v : null;
+      const account = s.accounts[a.discordUserId]!;
+      return v && v.expiresAt > this.now() && v.version === account.version && account.status === 'active' && this.cardSessionValid(s, v) && this.emailSessionValid(account, v) ? v : null;
     });
     if (!session) reject();
-    const studentId = this.o.store.read((s) => this.studentIdOf(s, s.accounts[a!.discordUserId]!));
+    const { studentId, loginEmail } = this.o.store.read((s) => {
+      const current = s.accounts[a.discordUserId]!;
+      return { studentId: this.studentIdOf(s, current), loginEmail: current.loginEmail ?? null };
+    });
     return {
-      initialLoginId: a!.initialLoginId,
-      discordUserId: a!.discordUserId,
+      initialLoginId: a.initialLoginId,
+      discordUserId: a.discordUserId,
       studentId,
       temporaryStaff: isTemporaryStaffAccount(a),
       departments: isTemporaryStaffAccount(a) ? ['臨時スタッフ'] : this.departments(roleIds),
-      admin: this.o.store.read((s) => this.isAdmin(s, a!.discordUserId, roleIds)),
+      admin: this.o.store.read((s) => this.isAdmin(s, a.discordUserId, roleIds)),
       degraded,
       sessionKey: sessionHash,
       passwordAt: session!.passwordAt ?? session!.createdAt,
       signIn: { previousLoginAt: session!.previousLoginAt ?? null, failedSince: session!.failedBefore ?? 0 },
+      via: session!.via ?? null,
+      loginEmail,
     };
   }
 
@@ -748,11 +948,68 @@ export class DiscordAccountService {
     });
   }
 
+  /** Committee accounts that can sign in, with their login e-mail (stored data; for access administrators). */
+  loginEmails(): LoginEmailEntry[] {
+    return this.o.store.read((s) =>
+      Object.values(s.accounts)
+        .filter((a) => a.status === 'active' && !isTemporaryStaffAccount(a))
+        .map((a) => ({
+          initialLoginId: a.initialLoginId,
+          discordUserId: a.discordUserId,
+          studentId: this.studentIdOf(s, a),
+          departments: this.departments(a.existingRoleIds),
+          email: a.loginEmail ?? null,
+          setAt: a.loginEmailSetAt ?? null,
+          setBy: a.loginEmailSetBy ?? null,
+        })),
+    );
+  }
+
+  /**
+   * Registers login e-mail addresses from the committee roster (access administrators only). Each entry names an
+   * active committee account by its login ID (student ID or iy- ID) and gives an address, or '' to remove it. Lines
+   * with a problem are left out and the others are applied together; `apply` false only says what would happen.
+   * Removing or changing an address ends the sessions that were opened with the old one.
+   */
+  setLoginEmails(actor: string, entries: { loginId: string; email: string }[], apply: boolean): LoginEmailChange[] {
+    const run = (s: AccountState): LoginEmailChange[] => {
+      const me = s.accounts[actor];
+      if (!me || me.status !== 'active' || !this.isAdmin(s, actor, me.existingRoleIds)) throw new AccessManagerError('forbidden');
+      const now = this.now();
+      const accounts = new Set<string>();
+      const emails = new Set<string>();
+      return entries.map((e, i): LoginEmailChange => {
+        const typed = e.email.normalize('NFKC').trim();
+        const target = this.findByLoginId(s, e.loginId);
+        const base = { line: i + 1, loginId: e.loginId.trim(), email: typed };
+        if (!target || target.status !== 'active' || isTemporaryStaffAccount(target)) return { ...base, account: null, discordUserId: null, outcome: 'unknown_account' };
+        const found = { ...base, account: target.initialLoginId, discordUserId: target.discordUserId };
+        const email = typed === '' ? null : normalizeLoginEmail(typed);
+        if (typed !== '' && !email) return { ...found, outcome: 'invalid_email' };
+        if (accounts.has(target.discordUserId) || (email !== null && emails.has(email))) return { ...found, outcome: 'duplicate_in_input' };
+        accounts.add(target.discordUserId);
+        if (email !== null) emails.add(email);
+        if ((target.loginEmail ?? null) === email) return { ...found, email: email ?? '', outcome: 'unchanged' };
+        if (email !== null && Object.values(s.accounts).some((o) => o.discordUserId !== target.discordUserId && o.status !== 'retired' && o.loginEmail === email)) return { ...found, outcome: 'taken' };
+        target.loginEmail = email;
+        target.loginEmailSetAt = now;
+        target.loginEmailSetBy = actor;
+        return { ...found, email: email ?? '', outcome: email ? 'set' : 'cleared' };
+      });
+    };
+    if (!apply) return this.o.store.read((s) => run(structuredClone(s) as AccountState));
+    const changes = this.o.store.transact(run);
+    for (const c of changes) if (c.outcome === 'set' || c.outcome === 'cleared') this.log('login_email_changed', { account: c.account, reason: c.outcome });
+    return changes;
+  }
+
   /** The password typed again on a signed-in device; counted and limited like a sign-in. */
-  private async withVerifiedPassword(token: string, password: string, client: string | null): Promise<{ account: Account; sessionHash: string; signIn: SignInRecord }> {
+  private async withVerifiedPassword(token: string, password: string, client: string | null): Promise<{ account: Account; sessionHash: string; signIn: SignInRecord; start: { via: SessionVia; emailRef: string } | null }> {
     const identity = await this.authenticate(token);
-    await this.qualify(identity.discordUserId, true);
+    await this.qualify(identity.discordUserId, true, identity.via ? 'stored' : 'grace');
     const sessionHash = this.digest('session', token);
+    const started = this.o.store.read((s) => s.sessions[sessionHash] ?? null);
+    const start = started?.via && started.emailRef ? { via: started.via, emailRef: started.emailRef } : null;
     const account = this.o.store.read((s) => s.accounts[identity.discordUserId]!);
     const permitted = this.takeTry(identity.discordUserId, null);
     if (permitted !== 'ok') {
@@ -767,13 +1024,13 @@ export class DiscordAccountService {
     this.o.store.transact((s) => {
       s.accounts[identity.discordUserId]!.loginFailures = [];
     });
-    return { account, sessionHash, signIn: identity.signIn };
+    return { account, sessionHash, signIn: identity.signIn, start };
   }
 
   /** New password; every session of the account ends and this device gets a new one. */
   async changePassword(input: { sessionToken: string; currentPassword: string; newPassword: string; client?: string | null }): Promise<{ sessionToken: string }> {
     if (checkPasswordPolicy(input.newPassword, null)) reject();
-    const { account, signIn } = await this.withVerifiedPassword(input.sessionToken, input.currentPassword, input.client ?? null);
+    const { account, signIn, start } = await this.withVerifiedPassword(input.sessionToken, input.currentPassword, input.client ?? null);
     const hash = await this.hasher.hash(input.newPassword);
     return this.o.store.transact((s) => {
       const v = s.accounts[account.discordUserId]!;
@@ -781,7 +1038,7 @@ export class DiscordAccountService {
       v.password = hash;
       v.version += 1;
       for (const [key, se] of Object.entries(s.sessions)) if (se.discordUserId === v.discordUserId) delete s.sessions[key];
-      return { sessionToken: this.newSession(s, v, signIn) };
+      return { sessionToken: this.newSession(s, v, signIn, start) };
     });
   }
 
@@ -790,12 +1047,12 @@ export class DiscordAccountService {
    * use). The session is replaced by a new one, whose creation time marks this entry.
    */
   async reauthenticate(input: { sessionToken: string; password: string; client?: string | null }): Promise<{ sessionToken: string }> {
-    const { account, sessionHash, signIn } = await this.withVerifiedPassword(input.sessionToken, input.password, input.client ?? null);
+    const { account, sessionHash, signIn, start } = await this.withVerifiedPassword(input.sessionToken, input.password, input.client ?? null);
     return this.o.store.transact((s) => {
       const v = s.accounts[account.discordUserId]!;
       if (v.version !== account.version || v.status !== 'active' || !s.sessions[sessionHash]) reject();
       delete s.sessions[sessionHash];
-      return { sessionToken: this.newSession(s, v, signIn) };
+      return { sessionToken: this.newSession(s, v, signIn, start) };
     });
   }
 

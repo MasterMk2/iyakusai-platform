@@ -41,6 +41,8 @@ export interface ParsedMail {
   listIds: string[];
   /** Delivered-To and X-Original-To headers. */
   deliveredTo: string[];
+  /** The login code mail's mark (X-Iyakusai-Login-Code, 2026-11-30): the ingest does not store such mail. */
+  loginCode?: boolean;
   attachments: ParsedAttachment[];
 }
 
@@ -106,6 +108,7 @@ export async function parseRawMail(raw: Buffer): Promise<ParsedMail> {
     originalFrom: header('x-original-from').flatMap((v) => flatten(addressParser(v)))[0] ?? null,
     listIds: header('list-id').slice(0, 10),
     deliveredTo: [...header('delivered-to'), ...header('x-original-to')].map((v) => v.replace(/^<|>$/g, '').toLowerCase()).slice(0, 20),
+    loginCode: header('x-iyakusai-login-code').length > 0,
     attachments: email.attachments.map((a, i) => ({
       filename: safeFilename(a.filename, i, a.mimeType),
       contentType: /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(a.mimeType) ? a.mimeType : 'application/octet-stream',

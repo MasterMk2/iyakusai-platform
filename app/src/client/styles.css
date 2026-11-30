@@ -712,9 +712,22 @@ button.quiet.minutes-fix { min-height: 28px; padding: 0 6px; font-size: 13px; }
 .rental-access-history li strong, .rental-access-history li span { display: block; }
 .access-managers-confirm { grid-column: 1 / -1; margin: 0; }
 .access-managers-confirm p { margin: 0 0 8px; }
+/* Login e-mail addresses (2026-11-30): the roster box, the check, and one row per member. */
+.login-emails-import { max-width: 680px; }
+.login-emails-import textarea { width: 100%; min-height: 8em; resize: vertical; line-height: 1.5; }
+.login-emails-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.login-emails-results { max-width: 680px; margin-top: 12px; }
+.login-emails-results .rows li { gap: 2px; overflow-wrap: anywhere; }
+.login-emails-problem-text { color: var(--red); font-weight: 700; font-size: 14px; }
+.login-emails-people { max-width: 680px; }
+.login-emails-people li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 4px 16px; align-items: center; padding: 10px 0; }
+.login-emails-person, .login-emails-address { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.login-emails-email { font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) {
   .rental-access-people .rental-access-person { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
   .rental-access-person-name { grid-column: 1 / -1; }
+  .login-emails-people li { grid-template-columns: minmax(0, 1fr) auto; }
+  .login-emails-person { grid-column: 1 / -1; }
   .rental-access-policy { padding: 12px; }
 }
 

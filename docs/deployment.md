@@ -92,6 +92,7 @@ services:
 | `SMM_RENTAL_DRIVE_SYNC_KEY_FILE` | 物品の記録を Google ドライブへ複製する GAS の鍵（§6）。無ければ複製しない |
 | `SMM_MAIL_DIR`・`SMM_MAIL_CONFIG` | 委員会のメールの保存先と設定（[mail.md](mail.md)）。2 つ一緒に設定する。連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板の保存ファイル（`*.sqlite3`、起動のときに作る）も `SMM_MAIL_DIR` に置く |
 | `SMM_BOT_DATASOURCE_KEY_FILE` | Bot のデータソースの鍵（[contracts/bot-datasource.md](contracts/bot-datasource.md)）。無ければその口は無い |
+| `SMM_EMAIL_LOGIN_FROM` | メールでのログイン（[app/docs/email-login.md](../app/docs/email-login.md)）。ログインコードを送る受信箱の `id`（`mailbox.json` の `send.mailboxes` にあるもの）。無ければメールでのログインは無効（アドレスの登録だけはできる）。有効にする前に、収集の GAS（`gas/mail/collect_mail.gs`）を 2026-11-30 以降の版に入れ替える |
 | `SMM_CALENDAR_ICAL` | 予定の取り込み用 URL（iCal）。`on`・`off` のどちらかで、未設定なら demo だけ `on`、ほかは `off`。それ以外の値では起動しない。`on` にするときは、前段のプロキシで `/api/calendar/ical/<トークン>.ics` をブラウザ向けの認証の外で統合アプリへ通し、URL にトークンが入るので、プロキシのアクセスログの保存期間と見られる人を決める |
 | `SMM_ASSISTANT_MODE` | `on` で Bot タブを使う（[contracts/bot-front.md](contracts/bot-front.md)）。既定 `off` |
 | `SMM_TEMPORARY_STAFF_RANGE` | 当日だけの臨時スタッフの番号の範囲（`先頭-末尾`、8 桁ずつ、両端を含む）。実在の学籍番号と重ならない範囲を選ぶ。**アカウントのファイルに臨時スタッフがいるのに設定しないと、起動しない** |

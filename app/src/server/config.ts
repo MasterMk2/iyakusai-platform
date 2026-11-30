@@ -107,6 +107,11 @@ export interface ServerConfig {
   discord: DiscordAuthConfig | null;
   /** Discord login only: the committee mailbox (SMM_MAIL_DIR + SMM_MAIL_CONFIG), or null. */
   mailbox: MailboxConfig | null;
+  /**
+   * Discord login only: login by e-mail (2026-11-30) and the mailbox whose address sends the codes
+   * (SMM_EMAIL_LOGIN_FROM, a mailbox the server sends from). Unset: off.
+   */
+  emailLogin: { mailboxId: string } | null;
   /** Discord login only: key of the Bot's read-only data source (SMM_BOT_DATASOURCE_KEY_FILE), or null for no such route. */
   botDatasourceKey: Buffer | null;
   /** Account production only: a missing mail data file may be seeded with the synthetic sample. */
@@ -290,6 +295,19 @@ export function parseRentalConfig(env: NodeJS.ProcessEnv, mode: ReturnType<typeo
 }
 
 const DIRECT_VARS = ['SMM_DIRECTORY_TOKEN_FILE', 'SMM_IDENTITY_REGISTRY_FILE', 'SMM_AUTH_DM_TRANSPORT', 'SMM_DIRECTORY_CACHE_MS'] as const;
+/**
+ * Login by e-mail (2026-11-30): SMM_EMAIL_LOGIN_FROM names the committee mailbox whose address sends the login codes.
+ * It must be one the server sends from (the mailbox configuration's send.mailboxes), since the codes go out through the
+ * same Gmail account. Unset turns login by e-mail off.
+ */
+function parseEmailLogin(value: string | undefined, mailbox: MailboxConfig | null): { mailboxId: string } | null {
+  if (value === undefined) return null;
+  const id = value.trim();
+  if (!mailbox?.send) throw new ConfigError('SMM_EMAIL_LOGIN_FROM には、委員会の受信箱（SMM_MAIL_DIR・SMM_MAIL_CONFIG）と送信の設定（send）が必要です。');
+  if (!mailbox.send.mailboxIds.includes(id)) throw new ConfigError('SMM_EMAIL_LOGIN_FROM は、送信の設定（send.mailboxes）にある受信箱の ID で指定してください。');
+  return { mailboxId: id };
+}
+
 const ACCOUNT_VARS = [
   'SMM_AUTH_PEPPER_FILE',
   'SMM_AUTH_STORE_FILE',
@@ -399,6 +417,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
   };
   if (mode !== 'discord' && env.SMM_DISCORD_AUTH_CONFIG !== undefined) throw new ConfigError('SMM_DISCORD_AUTH_CONFIG は SMM_AUTH_MODE=discord でのみ指定できます。');
   if (mode !== 'discord' && env.SMM_BOT_DATASOURCE_KEY_FILE !== undefined) throw new ConfigError('SMM_BOT_DATASOURCE_KEY_FILE は SMM_AUTH_MODE=discord でのみ指定できます。');
+  if (mode !== 'discord' && env.SMM_EMAIL_LOGIN_FROM !== undefined) throw new ConfigError('SMM_EMAIL_LOGIN_FROM は SMM_AUTH_MODE=discord でのみ指定できます。');
   const mailbox = parseMailboxConfig(env, mode === 'discord');
   if (mode !== 'account') {
     const stray = ACCOUNT_VARS.filter((name) => env[name] !== undefined);
@@ -422,6 +441,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
       account: mode === 'demo' ? null : { composition: 'mock' },
       discord: null,
       mailbox,
+      emailLogin: null,
       botDatasourceKey: null,
       allowSampleSeed: true,
     };
@@ -449,6 +469,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
       account: null,
       discord,
       mailbox,
+      emailLogin: parseEmailLogin(env.SMM_EMAIL_LOGIN_FROM, mailbox),
       botDatasourceKey: parseBotDatasourceKey(env, [discord.pepper, discord.bridgeKey, tasks.mode === 'on' ? tasks.key : null, mailbox?.ingestKey, rental.mode === 'on' ? rental.driveSyncKey : null]),
       allowSampleSeed: false,
     };
@@ -469,6 +490,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
       account,
       discord: null,
       mailbox,
+      emailLogin: null,
       botDatasourceKey: null,
       allowSampleSeed: seed === 'synthetic-trial',
     };
@@ -493,6 +515,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
     account: null,
     discord: null,
     mailbox,
+    emailLogin: null,
     botDatasourceKey: null,
     allowSampleSeed: true,
   };
