@@ -53,6 +53,7 @@ import type { RolloverStore } from '../rollover/store.js';
 import { registerSystemStatusRoutes, type SystemStatus } from '../ops/system-status.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
+import { registerGatchanRoutes } from '../gatchan/routes.js';
 
 export const SESSION_COOKIE = 'smm_demo_persona';
 
@@ -60,6 +61,8 @@ export interface AppOptions {
   store: StateStore;
   clock?: () => string;
   staticDir?: string | null;
+  /** GATCHAN, the poster tool (印刷 tab, 2026-11-30): its built files. Absent or missing: /gatchan/ explains it is not here. */
+  gatchanDir?: string | null;
   /** Port the server listens on; the Host header must name a loopback host with exactly this port. */
   listenPort: number;
   /** Test seam: replaces the explicit mock connector (e.g. with a delayed one). */
@@ -895,6 +898,23 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
 
   app.all('/api/*', async (_request, reply) => sendNotFoundForUnknownApi(reply));
+
+  // GATCHAN (印刷, 2026-11-30): committee members as for the notice board (no temporary staff, a Discord account).
+  // Behind the trusted proxy a page request carries no identity here (checkProxyRequest), so it is refused there.
+  registerGatchanRoutes(app, {
+    dir: options.gatchanDir ?? null,
+    access: (request) => {
+      const user = currentUser(request);
+      if (!user) return 'signed_out';
+      if (user.disabled || isTemporaryPerson(user, request)) return 'not_member';
+      if (discordApi) {
+        const session = discordApi.currentSession(request);
+        if (!session) return 'signed_out';
+        if (discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return 'not_member';
+      }
+      return 'member';
+    },
+  });
 
   if (options.staticDir && existsSync(options.staticDir)) {
     await app.register(fastifyStatic, { root: options.staticDir, index: 'index.html' });

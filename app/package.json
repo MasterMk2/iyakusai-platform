@@ -23,7 +23,7 @@
     }
   },
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.server.json && node scripts/copy-rental-web.mjs",
+    "build": "vite build && tsc -p tsconfig.server.json && node scripts/copy-rental-web.mjs && node scripts/copy-gatchan.mjs",
     "start": "node dist/server/main.js",
     "dev:server": "tsx watch src/server/main.ts",
     "dev:client": "vite",

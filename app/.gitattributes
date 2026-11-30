@@ -6,3 +6,5 @@
 *.pdf binary
 *.sqlite3 binary
 tests/rental/fixtures/python-ledger/** binary
+# GATCHAN のビルド済み一式（2026-11-30）：公開中の版とバイト単位で同じに保つ（改行を変えない）。
+vendor/gatchan/** -text -diff

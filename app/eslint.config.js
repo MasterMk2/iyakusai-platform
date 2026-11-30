@@ -5,7 +5,7 @@ import globals from 'globals';
 
 export default tseslint.config(
   // reference/ is the frozen Python source; src/rental-web/ is the field-tested phone screen served as is.
-  { ignores: ['dist/**', 'node_modules/**', '.tmp/**', 'data/**', '.ai/**', 'reference/**', 'src/rental-web/**'] },
+  { ignores: ['dist/**', 'node_modules/**', '.tmp/**', 'data/**', '.ai/**', 'reference/**', 'src/rental-web/**', 'vendor/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
