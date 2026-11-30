@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { LoginAudit } from '../../src/server/discord-auth/audit.js';
 import type { DiscordAuthConfig } from '../../src/server/discord-auth/config.js';
-import { DiscordAccountService, type MemberObservation, type RegistrationEnvelope } from '../../src/server/discord-auth/service.js';
+import { DiscordAccountService, type EmailCodeSender, type MemberObservation, type RegistrationEnvelope } from '../../src/server/discord-auth/service.js';
 import { AccountStore } from '../../src/server/discord-auth/store.js';
 import { LOW_COST_TEST_ONLY, PasswordHasher } from '../../src/server/login/password.js';
 
@@ -73,9 +73,27 @@ export class FakeBotHost {
   }
 }
 
-export function setup(options: { config?: Partial<DiscordAuthConfig>; store?: AccountStore; hasher?: PasswordHasher; roster?: Record<string, string> } = {}) {
+/** Test double of the code mail: keeps what would have gone out (synthetic addresses only). */
+export class FakeMailOut {
+  sent: { to: string; code: string; minutes: number }[] = [];
+  down = false;
+
+  send: EmailCodeSender = async (message) => {
+    if (this.down) throw new Error('smtp unreachable');
+    this.sent.push(message);
+  };
+
+  lastCode(to?: string): string {
+    const found = [...this.sent].reverse().find((m) => to === undefined || m.to === to);
+    if (!found) throw new Error('no code mail');
+    return found.code;
+  }
+}
+
+export function setup(options: { config?: Partial<DiscordAuthConfig>; store?: AccountStore; hasher?: PasswordHasher; roster?: Record<string, string>; emailLogin?: boolean } = {}) {
   const clock = { now: 1_760_000_000_000 };
   const host = new FakeBotHost(() => clock.now);
+  const mail = new FakeMailOut();
   const config = testConfig(options.config);
   const store = options.store ?? AccountStore.memory();
   const audit = new LoginAudit(null);
@@ -88,8 +106,9 @@ export function setup(options: { config?: Partial<DiscordAuthConfig>; store?: Ac
     now: () => clock.now,
     rosterStudentId: (uid) => options.roster?.[uid] ?? null,
     audit,
+    emailCode: options.emailLogin ? mail.send : null,
   });
-  return { clock, host, config, store, service, audit };
+  return { clock, host, config, store, service, audit, mail };
 }
 
 /** Registers `uid` end to end and returns the session token of the first sign-in. */

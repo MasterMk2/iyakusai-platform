@@ -101,6 +101,13 @@ describe('the signed ingest route', () => {
     expect(mail.ingestSummary().messages).toBe(2);
   });
 
+  it("never stores the app's own login code mail, and the mark does not hide other mail (2026-11-30)", async () => {
+    const code = rawMail({ from: `"医薬祭実行委員会" <${CONTACT}>`, to: 'member@example.invalid', subject: '医薬祭 統合システムのログインコード', headers: ['X-Iyakusai-Login-Code: 1'] });
+    expect((await put(code, { id: 'lc-1' })).json).toEqual({ status: 'skipped', mailboxes: [] });
+    const marked = rawMail({ to: SPONSOR, subject: '協賛のお問い合わせ', headers: ['X-Iyakusai-Login-Code: 1'] });
+    expect((await put(marked, { id: 'lc-2' })).json).toEqual({ status: 'stored', mailboxes: ['sponsorship', 'adm'] });
+  });
+
   it('rejects unsigned, altered, replayed, stale and browser requests alike', async () => {
     const raw = rawMail({ to: CONTACT });
     const at = Date.parse('2026-10-13T01:00:00.000Z');

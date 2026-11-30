@@ -92,6 +92,9 @@ export function attachMailIngest(app: FastifyInstance, rt: IngestRuntime): void 
         if (err instanceof MailParseError) return reply.code(422).send({ error: 'unparseable', message: 'メールを解析できませんでした。' });
         throw err;
       }
+      // A login code mail this app sent (2026-11-30): the account's own copy is never stored, so no member reads the
+      // code in the sent box. Only from a mailbox's own address, so other mail cannot hide itself with the mark.
+      if (parsed.loginCode && rt.addresses.ofAddress(parsed.from.address)) return { status: 'skipped', mailboxes: [] };
       const mailboxes = routeMailboxes(rt.addresses, rt.config, source, parsed);
       if (mailboxes.length === 0) return { status: 'skipped', mailboxes: [] };
       const nowIso = new Date(now()).toISOString();

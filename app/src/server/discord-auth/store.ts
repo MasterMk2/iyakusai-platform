@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { normalizeLoginEmail } from '../../shared/login-email.js';
 import { writeFileDurable } from '../durable-file.js';
 import type { PasswordHash } from '../login/password.js';
 import { validateCardAuth, type CardAuthState } from './cards.js';
@@ -51,9 +52,25 @@ export interface Account {
   failedSinceLogin?: number;
   /** Times of wrong passwords in the last 24 hours, for the daily limit. */
   dailyFailures?: number[];
+  // Login by e-mail (added 2026-11-30; absent in older files, read as none, and kept as they are by older versions).
+  /** The address an access administrator registered from the roster (normalized), unique among accounts not retired. */
+  loginEmail?: string | null;
+  /** When and by whom (Discord user ID) the address was last set or removed. */
+  loginEmailSetAt?: number | null;
+  loginEmailSetBy?: string | null;
 }
 
+/** How a session started when not with the login ID: a code sent to the login e-mail, or that address and the password. */
+export type SessionVia = 'email_code' | 'email_password';
+
 export interface Session {
+  /**
+   * Set for sessions started by e-mail (2026-11-30). They keep working on the stored membership when the Bot host
+   * cannot be reached, and end once the account's login e-mail no longer matches `emailRef`.
+   */
+  via?: SessionVia;
+  /** Digest of the login e-mail the session started with (only with `via`). */
+  emailRef?: string;
   cardId?: string;
   deviceId?: string;
   /** Absent in existing password sessions. Card sessions start with zero. */
@@ -124,6 +141,7 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
   if (s.cardAuth && Object.values(s.cardAuth.cards).some(c => !s.accounts[c.discordUserId])) fail();
   const loginIds = new Set<string>();
   const studentIds = new Set<string>();
+  const loginEmails = new Set<string>();
   for (const [uid, a] of Object.entries(s.accounts)) {
     if (!(SNOWFLAKE.test(uid) || isTemporaryStaffAccount(a)) || (isTemporaryStaffId(uid) && !isTemporaryStaffAccount(a)) || (!isTemporaryStaffId(uid) && a.accountType !== undefined) || a.discordUserId !== uid || !/^iy-\d{8}$/.test(a.initialLoginId) || loginIds.has(a.initialLoginId)) fail();
     if (!['pending', 'active', 'retired'].includes(a.status) || !Number.isSafeInteger(a.version) || a.version < 1) fail();
@@ -135,10 +153,22 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     if (a.lastLoginAt !== undefined && a.lastLoginAt !== null && !Number.isSafeInteger(a.lastLoginAt)) fail();
     if (a.failedSinceLogin !== undefined && (!Number.isSafeInteger(a.failedSinceLogin) || a.failedSinceLogin < 0)) fail();
     if (a.dailyFailures !== undefined && (!Array.isArray(a.dailyFailures) || a.dailyFailures.some((t) => !Number.isSafeInteger(t)))) fail();
+    if (a.loginEmail !== undefined && a.loginEmail !== null) {
+      if (typeof a.loginEmail !== 'string' || normalizeLoginEmail(a.loginEmail) !== a.loginEmail || isTemporaryStaffAccount(a)) fail();
+      // Retired accounts may keep theirs (older versions retire without clearing it); they are never looked up by it.
+      if (a.status !== 'retired') {
+        if (loginEmails.has(a.loginEmail)) fail();
+        loginEmails.add(a.loginEmail);
+      }
+    }
+    if (a.loginEmailSetAt !== undefined && a.loginEmailSetAt !== null && !Number.isSafeInteger(a.loginEmailSetAt)) fail();
+    if (a.loginEmailSetBy !== undefined && a.loginEmailSetBy !== null && !SNOWFLAKE.test(a.loginEmailSetBy)) fail();
     loginIds.add(a.initialLoginId);
     if (a.studentId) studentIds.add(a.studentId);
   }
   for (const [hash, session] of Object.entries(s.sessions)) {
+    if (session.via !== undefined && (!['email_code', 'email_password'].includes(session.via) || !DIGEST.test(session.emailRef ?? '') || session.cardId !== undefined)) fail();
+    if (session.via === undefined && session.emailRef !== undefined) fail();
     if (session.passwordAt !== undefined && (!Number.isSafeInteger(session.passwordAt) || session.passwordAt < 0)) fail();
     if ((session.cardId !== undefined || session.deviceId !== undefined) && (!/^[a-f0-9]{32}$/.test(session.cardId ?? '') || !/^[a-f0-9]{32}$/.test(session.deviceId ?? ''))) fail();
     if (!DIGEST.test(hash) || !(SNOWFLAKE.test(session.discordUserId) || (isTemporaryStaffId(session.discordUserId) && isTemporaryStaffAccount(s.accounts[session.discordUserId]))) || !Number.isSafeInteger(session.expiresAt) || !Number.isSafeInteger(session.version)) fail();

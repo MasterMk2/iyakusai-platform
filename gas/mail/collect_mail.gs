@@ -152,9 +152,15 @@ function collect_(query, maxThreads, linesByMonth) {
   return { count: count, oldest: oldest };
 }
 
+/** 統合アプリが送るログインコードのメールの印(2026-11-30)。共有ドライブは委員が読めるので、本文(コード)を残さない。 */
+const LOGIN_CODE_HEADER = 'X-Iyakusai-Login-Code';
+const LOGIN_CODE_BODY = '(統合システムのログインコードのメールのため、本文は保存していません)';
+
 /** 1メッセージ → JSONL 1行。 */
 function toJsonl_(m, threadId, labels) {
-  let body = m.getPlainBody() || '';
+  let loginCode = false;
+  try { loginCode = !!m.getHeader(LOGIN_CODE_HEADER); } catch (e) {}
+  let body = loginCode ? LOGIN_CODE_BODY : (m.getPlainBody() || '');
   body = body.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
   if (body.length > CONFIG.MAX_BODY_CHARS) body = body.slice(0, CONFIG.MAX_BODY_CHARS) + ' …(truncated)';
   let attachments = [];

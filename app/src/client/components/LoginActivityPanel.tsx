@@ -14,6 +14,10 @@ const KIND: Record<LoginEventKind, string> = {
   register_blocked: '登録制限',
   code_issued: '登録コード発行（/register）',
   code_bulk_issued: '登録コード一斉発行',
+  email_code_issued: 'メールのログインコード送信',
+  email_code_failed: 'メールのログインコードの失敗',
+  email_login_ok: 'メールでログイン成功',
+  login_email_changed: 'ログイン用メールの変更',
 };
 
 const REASON: Record<string, string> = {
@@ -22,13 +26,19 @@ const REASON: Record<string, string> = {
   not_active: '登録が済んでいない',
   account_limit: 'アカウントの試行回数の上限',
   client_limit: '接続元の失敗回数の上限',
-  wrong_code: '登録コードの誤り',
-  no_code: '有効な登録コードなし',
+  wrong_code: 'コードの誤り',
+  no_code: '有効なコードなし',
+  unknown_email: '登録のないメールアドレス',
+  send_failed: 'メールを送れなかった',
+  email_code: 'メールのコード',
+  email_password: 'メールアドレスとパスワード',
+  set: '登録',
+  cleared: '外した',
 };
 
 const STATUS: Record<LoginActivityResponse['accounts'][number]['status'], string> = { active: '登録済み', pending: '登録待ち', retired: '退会' };
 
-const FAILURE_KINDS = new Set<LoginEventKind>(['login_failed', 'login_blocked', 'password_failed', 'register_failed', 'register_blocked']);
+const FAILURE_KINDS = new Set<LoginEventKind>(['login_failed', 'login_blocked', 'password_failed', 'register_failed', 'register_blocked', 'email_code_failed']);
 
 /** Access administrators: each account's sign-in record and the sign-in log, to look into failed sign-ins. */
 export function LoginActivityPanel() {

@@ -36,6 +36,7 @@ import type { RentalRuntime } from './rental/routes.js';
 import { RentalStore } from './rental/store.js';
 import { LoginAudit } from './discord-auth/audit.js';
 import { createBotHostClients } from './discord-auth/bot-host.js';
+import { emailCodeSender } from './discord-auth/email-code.js';
 import type { DiscordAuthRuntime } from './discord-auth/http.js';
 import { NameRoster, StudentIdRoster } from './discord-auth/names.js';
 import { DiscordAccountService, normalizeStudentId } from './discord-auth/service.js';
@@ -44,6 +45,7 @@ import { seedRentalDemo } from './rental/seed.js';
 import { CommitteeAddresses } from './mailbox/addresses.js';
 import type { MailboxRuntime } from './mailbox/routes.js';
 import { MailboxStore } from './mailbox/store.js';
+import { smtpTransport } from './mailbox/smtp.js';
 import { BulletinStore } from './bulletin/store.js';
 import { seedBulletinDemo } from './bulletin/seed.js';
 import { VaultCipher } from './vault/cipher.js';
@@ -164,7 +166,15 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     const studentIds = new StudentIdRoster(d.studentIdsFile, normalizeStudentId);
     // Sign-in log next to the account file (appended; read by access administrators).
     const audit = new LoginAudit(path.join(path.dirname(d.stateFile), 'login-events.jsonl'));
-    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit });
+    // Login by e-mail (2026-11-30): codes go out from a committee mailbox through the same Gmail account as the mail
+    // the app sends (config.ts checked that the mailbox is one the server sends from).
+    const send = config.mailbox?.send;
+    const fromMailbox = config.emailLogin ? config.mailbox?.mailboxes.find((m) => m.id === config.emailLogin!.mailboxId) : undefined;
+    const emailCode =
+      send && fromMailbox
+        ? emailCodeSender({ transport: smtpTransport({ ...send.smtp, ehloHost: config.auth.publicHost }), from: { name: send.fromName, address: fromMailbox.address } })
+        : null;
+    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode });
     discord = { service, store: accountStore, config: d, names: new NameRoster(d.namesFile), audit, publicOrigin: config.auth.publicOrigin, publicHost: config.auth.publicHost, trustedProxies: config.auth.trustedProxies };
   }
 

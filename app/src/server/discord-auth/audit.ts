@@ -14,9 +14,29 @@ export type LoginEventKind =
   | 'register_failed'
   | 'register_blocked'
   | 'code_issued'
-  | 'code_bulk_issued';
+  | 'code_bulk_issued'
+  // Login by e-mail (2026-11-30). Older versions skip these kinds when they read the log.
+  | 'email_code_issued'
+  | 'email_code_failed'
+  | 'email_login_ok'
+  | 'login_email_changed';
 
-export type LoginEventReason = 'unknown_id' | 'wrong_password' | 'not_active' | 'account_limit' | 'client_limit' | 'wrong_code' | 'no_code' | 'student_id';
+export type LoginEventReason =
+  | 'unknown_id'
+  | 'wrong_password'
+  | 'not_active'
+  | 'account_limit'
+  | 'client_limit'
+  | 'wrong_code'
+  | 'no_code'
+  | 'student_id'
+  // Login by e-mail (2026-11-30).
+  | 'unknown_email'
+  | 'send_failed'
+  | 'email_code'
+  | 'email_password'
+  | 'set'
+  | 'cleared';
 
 export interface LoginEvent {
   at: number;
@@ -29,7 +49,21 @@ export interface LoginEvent {
   reason?: LoginEventReason;
 }
 
-const KINDS = new Set<string>(['login_ok', 'login_failed', 'login_blocked', 'password_failed', 'register_ok', 'register_failed', 'register_blocked', 'code_issued', 'code_bulk_issued']);
+const KINDS = new Set<string>([
+  'login_ok',
+  'login_failed',
+  'login_blocked',
+  'password_failed',
+  'register_ok',
+  'register_failed',
+  'register_blocked',
+  'code_issued',
+  'code_bulk_issued',
+  'email_code_issued',
+  'email_code_failed',
+  'email_login_ok',
+  'login_email_changed',
+]);
 /** The newest part of the file that is read back (older lines stay in the file). */
 const READ_TAIL_BYTES = 4 * 1024 * 1024;
 
