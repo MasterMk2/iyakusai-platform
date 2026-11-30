@@ -154,6 +154,8 @@ export interface LoginEmailEntry {
   email: string | null;
   setAt: number | null;
   setBy: string | null;
+  /** An access administrator (a master, a setter or one by the configuration): changed by masters only. */
+  admin: boolean;
 }
 
 /** What a sign-in tells the person about the sign-ins before it. */
@@ -961,6 +963,7 @@ export class DiscordAccountService {
           email: a.loginEmail ?? null,
           setAt: a.loginEmailSetAt ?? null,
           setBy: a.loginEmailSetBy ?? null,
+          admin: this.isAdmin(s, a.discordUserId, a.existingRoleIds),
         })),
     );
   }
@@ -969,7 +972,8 @@ export class DiscordAccountService {
    * Registers login e-mail addresses from the committee roster (access administrators only). Each entry names an
    * active committee account by its login ID (student ID or iy- ID) and gives an address, or '' to remove it. Lines
    * with a problem are left out and the others are applied together; `apply` false only says what would happen.
-   * Removing or changing an address ends the sessions that were opened with the old one.
+   * Removing or changing an address ends the sessions that were opened with the old one. The address of another
+   * access administrator is changed by masters only.
    */
   setLoginEmails(actor: string, entries: { loginId: string; email: string }[], apply: boolean): LoginEmailChange[] {
     const run = (s: AccountState): LoginEmailChange[] => {
@@ -984,6 +988,9 @@ export class DiscordAccountService {
         const base = { line: i + 1, loginId: e.loginId.trim(), email: typed };
         if (!target || target.status !== 'active' || isTemporaryStaffAccount(target)) return { ...base, account: null, discordUserId: null, outcome: 'unknown_account' };
         const found = { ...base, account: target.initialLoginId, discordUserId: target.discordUserId };
+        // Whoever sets an address can sign in as that account: another access administrator's (a master's too) is
+        // changed by a master only, so a setter cannot become a master this way.
+        if (target.discordUserId !== actor && this.isAdmin(s, target.discordUserId, target.existingRoleIds) && !this.isMaster(s, actor)) return { ...found, outcome: 'protected' };
         const email = typed === '' ? null : normalizeLoginEmail(typed);
         if (typed !== '' && !email) return { ...found, outcome: 'invalid_email' };
         if (accounts.has(target.discordUserId) || (email !== null && emails.has(email))) return { ...found, outcome: 'duplicate_in_input' };

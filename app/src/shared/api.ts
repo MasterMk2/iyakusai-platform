@@ -102,10 +102,12 @@ export interface LoginEmailsResponse {
     email: string | null;
     setAt: string | null;
     setByName: string | null;
+    /** The viewer may change it: another access administrator's address is changed by masters only. */
+    editable: boolean;
   }[];
 }
 
-export type LoginEmailOutcome = 'set' | 'cleared' | 'unchanged' | 'unknown_account' | 'invalid_email' | 'taken' | 'duplicate_in_input';
+export type LoginEmailOutcome = 'set' | 'cleared' | 'unchanged' | 'unknown_account' | 'invalid_email' | 'taken' | 'duplicate_in_input' | 'protected';
 
 /** One line of a registration from the roster: what it would do (preview) or did. */
 export interface LoginEmailResult {

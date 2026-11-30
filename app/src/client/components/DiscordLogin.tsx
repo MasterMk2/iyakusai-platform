@@ -1,6 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, EmailCodeResponse } from '../../shared/api';
-import { looksLikeEmail } from '../../shared/login-email';
+import { looksLikeEmail, normalizeLoginEmail } from '../../shared/login-email';
+
+/** The server sends an account at most one code mail a minute: asking again sooner would only replace the code. */
+const RESEND_GAP_MS = 60_000;
 import { api, toFailure } from '../api';
 import { CardReaderLogin } from './CardLogin';
 
@@ -174,9 +177,19 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
 function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: string; onBack: () => void; onLoggedIn: () => void }) {
   const [email, setEmail] = useState(initialEmail);
   const [challenge, setChallenge] = useState<{ id: string; email: string; until: number } | null>(null);
+  // The last code asked for. Within a minute the server sends no new mail, and a new request would end the code already
+  // on its way (the browser keeps one request): the screen goes back to that code instead.
+  const [last, setLast] = useState<{ id: string; email: string; at: number; until: number } | null>(null);
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const wait = last ? Math.max(0, Math.ceil((last.at + RESEND_GAP_MS - now) / 1000)) : 0;
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), 1000);
+    return () => window.clearTimeout(timer);
+  }, [wait, now]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -192,10 +205,20 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
 
   const send = (e?: FormEvent) => {
     e?.preventDefault();
+    const sentTo = email.trim();
+    const same = last && normalizeLoginEmail(sentTo) !== null && normalizeLoginEmail(sentTo) === normalizeLoginEmail(last.email);
+    if (same && Date.now() - last.at < RESEND_GAP_MS && last.until > Date.now()) {
+      setError(null);
+      setChallenge({ id: last.id, email: last.email, until: last.until });
+      return;
+    }
     void run(async () => {
-      const sentTo = email.trim();
       const answer = await api<EmailCodeResponse>('POST', '/api/auth/email/code', { email: sentTo });
-      setChallenge({ id: answer.challengeId, email: sentTo, until: Date.now() + answer.expiresInSeconds * 1000 });
+      const at = Date.now();
+      const until = at + answer.expiresInSeconds * 1000;
+      setLast({ id: answer.challengeId, email: sentTo, at, until });
+      setNow(at);
+      setChallenge({ id: answer.challengeId, email: sentTo, until });
       setCode('');
     });
   };
@@ -252,9 +275,9 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
               {error}
             </p>
           )}
-          <p className="hint">届かないときは、迷惑メールのフォルダも見てください。送り直せるのは 1 分ごとです。</p>
-          <button type="button" className="secondary" disabled={busy} onClick={() => send()}>
-            コードを送り直す
+          <p className="hint">届かないときは、迷惑メールのフォルダも見てください。送り直せるのは 1 分ごと、1 時間に 5 回までです。送り直すと、前のコードは使えなくなります。</p>
+          <button type="button" className="secondary" disabled={busy || wait > 0} onClick={() => send()}>
+            {wait > 0 ? `コードを送り直す（あと ${wait} 秒）` : 'コードを送り直す'}
           </button>
           <button
             type="button"

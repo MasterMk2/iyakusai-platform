@@ -13,6 +13,7 @@ const OUTCOME: Record<LoginEmailOutcome, { preview: string; applied: string; pro
   invalid_email: { preview: 'メールアドレスの形が正しくありません', applied: '登録していません：アドレスの形が正しくありません', problem: true },
   taken: { preview: 'ほかの委員が使っているアドレスです', applied: '登録していません：ほかの委員が使っています', problem: true },
   duplicate_in_input: { preview: '同じ人か同じアドレスが前の行にあります', applied: '登録していません：前の行と重複しています', problem: true },
+  protected: { preview: '権限設定者・マスター管理者のアドレスは、マスター管理者だけが変えられます', applied: '登録していません：マスター管理者だけが変えられます', problem: true },
 };
 
 /** Most lines one registration takes (the server's limit). */
@@ -106,7 +107,9 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
     try {
       const answer = await api<LoginEmailsUpdateResponse>('POST', '/api/auth/admin/login-emails', { entries: [{ loginId: person.account, email: '' }], apply: true });
       setSaved(answer);
-      setMessage({ text: `${person.name} さんのアドレスを外しました。そのアドレスで入っていた端末もログアウトします。`, error: false });
+      const outcome = answer.results[0]?.outcome;
+      if (outcome === 'cleared' || outcome === 'unchanged') setMessage({ text: `${person.name} さんのアドレスを外しました。そのアドレスで入っていた端末もログアウトします。`, error: false });
+      else setMessage({ text: `${person.name} さんのアドレスを外せませんでした：${outcome ? OUTCOME[outcome].preview : '理由が分かりません'}`, error: true });
     } catch (error) {
       setMessage({ text: toFailure(error).message, error: true });
     } finally {
@@ -125,7 +128,9 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
         登録した委員は、そのアドレスに届くコード、またはそのアドレスとパスワードでログインできます。Discord や Bot が止まっていても入れます（Discord
         でまだ在籍を確かめられないあいだは、最後に確かめた登録のまま入れます）。
       </p>
-      <p className="hint">アドレスを登録できる人は、その委員として入れることになります。委員会の名簿で確かめたアドレスだけを入れ、やめた人のアドレスはすぐに外してください。</p>
+      <p className="hint">
+        アドレスを登録できる人は、その委員として入れることになります。委員会の名簿で確かめたアドレスだけを入れ、やめた人のアドレスはすぐに外してください。権限設定者・マスター管理者のアドレスは、マスター管理者だけが変えられます。
+      </p>
       <LoadStatus loader={loaded} what="ログイン用メール" compact />
       {data && !data.enabled && (
         <p className="status warning" role="status">
@@ -209,11 +214,12 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
                     {p.email ? <span className="login-emails-email">{p.email}</span> : <span className="hint">未登録</span>}
                     {p.setAt && <span className="hint">{`${fmtDate(p.setAt)}${p.setByName ? `・${p.setByName}` : ''}`}</span>}
                   </div>
-                  {p.email && (
+                  {p.email && p.editable && (
                     <button type="button" className="secondary" disabled={busy !== null} onClick={() => void remove(p)} aria-label={`${p.name} さんのアドレスを外す`}>
                       {busy === p.account ? '外しています…' : '外す'}
                     </button>
                   )}
+                  {!p.editable && <span className="hint">マスター管理者だけが変えられます</span>}
                 </li>
               ))}
             </ul>

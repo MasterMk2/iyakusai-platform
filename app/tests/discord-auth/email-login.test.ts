@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AccessManagerError, AccountError, EMAIL_CODE_MS, EMAIL_SEND_GAP_MS } from '../../src/server/discord-auth/service.js';
 import { AccountStore, validateAccountState, type AccountState } from '../../src/server/discord-auth/store.js';
 import { normalizeLoginEmail } from '../../src/shared/login-email.js';
-import { CHAIR, MEMBER, OTHER, PASSWORD, register, setup } from './helpers.js';
+import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
 
 // Login by e-mail (2026-11-30): addresses registered by access administrators from the roster, a one-time code sent to
 // the address or the address with the password, and both working on the stored account while the Bot host is down.
@@ -79,6 +79,26 @@ describe('addresses', () => {
     expect(again.map((r) => r.outcome)).toEqual(['unchanged', 'set', 'duplicate_in_input', 'duplicate_in_input']);
     expect(ctx.service.setLoginEmails(CHAIR, [{ loginId: 'iy-00000001', email: MEMBER_MAIL }], true)[0]!.outcome).toBe('taken');
     expect(ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: '' }], true)[0]!.outcome).toBe('cleared');
+  });
+
+  it("of another access administrator are changed by masters only, so a setter cannot take a master's account", async () => {
+    const { ctx } = await ready();
+    // OTHER is an access administrator by a configured role (a setter), not a master.
+    await register(ctx, OTHER, '21110003', [ROLE_GENERAL_AFFAIRS]);
+    const byOther = ctx.service.setLoginEmails(
+      OTHER,
+      [
+        { loginId: '21110001', email: 'setter@example.invalid' },
+        { loginId: '21110002', email: 'member-new@example.invalid' },
+        { loginId: '21110003', email: OTHER_MAIL },
+      ],
+      true,
+    );
+    expect(byOther.map((r) => r.outcome)).toEqual(['protected', 'set', 'set']);
+    expect(ctx.service.loginEmails().find((p) => p.discordUserId === CHAIR)).toMatchObject({ email: null, admin: true });
+    // The master changes anyone's, the setter's too.
+    expect(ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110003', email: '' }], true)[0]!.outcome).toBe('cleared');
+    expect(ctx.service.setLoginEmails(OTHER, [{ loginId: '21110001', email: '' }], false)[0]!.outcome).toBe('protected');
   });
 
   it('cannot be set by a member who is not an access administrator', async () => {

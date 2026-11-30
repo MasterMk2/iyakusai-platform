@@ -27,8 +27,11 @@ export const SESSION_COOKIE = '__Host-iy_session';
 export const CARD_DEVICE_COOKIE = '__Host-iy_card_device';
 /** Ties a sign-in by e-mail code to the browser that asked for the code (2026-11-30). */
 export const EMAIL_LOGIN_COOKIE = '__Host-iy_email_login';
-/** Code requests per client address in a 15-minute window (each may send a mail). */
-export const EMAIL_CODE_REQUESTS = 10;
+/**
+ * Code requests per client address in a 15-minute window. Generous: when the Bot host is down everyone on the campus
+ * network may come this way through one address; the mails themselves are limited per account.
+ */
+export const EMAIL_CODE_REQUESTS = 60;
 const CSRF_HEADER = 'x-smm-csrf';
 const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'strict' } as const;
 /** Failed sign-ins, and failed registrations, per client address in a 15-minute window. */
@@ -646,8 +649,9 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
   });
 
   // Login e-mail addresses (2026-11-30): access administrators register them from the committee roster.
-  const loginEmailsView = (): LoginEmailsResponse => {
+  const loginEmailsView = (viewer: string): LoginEmailsResponse => {
     const people = rt.service.loginEmails();
+    const master = rt.service.isMasterAccount(viewer);
     const label = (p: { discordUserId: string; studentId: string | null; initialLoginId: string }) => rt.names.nameOf(p.discordUserId) ?? p.studentId ?? p.initialLoginId;
     const byUid = new Map(people.map((p) => [p.discordUserId, label(p)]));
     return {
@@ -661,6 +665,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
           email: p.email,
           setAt: iso(p.setAt),
           setByName: p.setBy ? (byUid.get(p.setBy) ?? rt.names.nameOf(p.setBy) ?? '（登録のない委員）') : null,
+          editable: master || !p.admin || p.discordUserId === viewer,
         }))
         .sort((x, y) => x.name.localeCompare(y.name, 'ja')),
     };
@@ -670,7 +675,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const current = users.get(request);
     if (!current) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
     if (!current.identity.admin) return reply.code(403).send(fail('forbidden', 'ログイン用のメールアドレスは権限管理者だけが扱えます。'));
-    return loginEmailsView();
+    return loginEmailsView(current.identity.discordUserId);
   });
 
   app.post('/api/auth/admin/login-emails', async (request, reply) => {
@@ -687,7 +692,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       throw err;
     }
     const response: LoginEmailsUpdateResponse = {
-      ...loginEmailsView(),
+      ...loginEmailsView(current.identity.discordUserId),
       applied: body.data.apply,
       results: changes.map((c) => ({
         line: c.line,

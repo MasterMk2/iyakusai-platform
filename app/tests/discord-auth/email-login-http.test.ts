@@ -10,7 +10,7 @@ import { buildApp } from '../../src/server/http/app.js';
 import { parseRawMail } from '../../src/server/mailbox/parse.js';
 import { isSignInMail } from '../../src/server/mailbox/restricted.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
-import { CHAIR, MEMBER, PASSWORD, register, setup } from './helpers.js';
+import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
 
 // Login by e-mail over HTTP on loopback (2026-11-30). Synthetic addresses only.
 
@@ -113,6 +113,32 @@ describe('login by e-mail over HTTP', () => {
     const session = cookieOf((login.headers['set-cookie'] as string[]).find((c) => c.startsWith('__Host-iy_session=')));
     expect((login.headers['set-cookie'] as string[]).some((c) => c.startsWith('__Host-iy_email_login=;'))).toBe(true);
     expect((await call('GET', '/api/session', { cookie: session })).json.user.displayName).toBe('合成 太郎');
+  });
+
+  it('keeps the code on its way when the same browser asks again within a minute (no new mail goes out)', async () => {
+    await build(true);
+    await people();
+    ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: MEMBER_MAIL }], true);
+    const first = await call('POST', '/api/auth/email/code', { body: { email: MEMBER_MAIL } });
+    await ctx.service.settleEmailCodes();
+    const code = ctx.mail.lastCode(MEMBER_MAIL);
+    const again = await call('POST', '/api/auth/email/code', { body: { email: MEMBER_MAIL } });
+    await ctx.service.settleEmailCodes();
+    expect(again.status).toBe(202);
+    expect(ctx.mail.sent).toHaveLength(1);
+    // The second request replaced the browser's cookie: the screen keeps the first request instead (DiscordLogin.tsx).
+    expect((await call('POST', '/api/auth/email/login', { cookie: cookieOf(again.headers['set-cookie']), body: { challengeId: first.json.challengeId, code } })).status).toBe(401);
+    expect((await call('POST', '/api/auth/email/login', { cookie: cookieOf(first.headers['set-cookie']), body: { challengeId: first.json.challengeId, code } })).status).toBe(200);
+  });
+
+  it('shows setters which addresses only a master may change', async () => {
+    await build(true);
+    const { chairCookie } = await people();
+    const setter = await register(ctx, OTHER, '21110003', [ROLE_GENERAL_AFFAIRS]);
+    const setterCookie = `__Host-iy_session=${setter.sessionToken}`;
+    const editable = (r: { json: { people: { account: string; editable: boolean }[] } }) => Object.fromEntries(r.json.people.map((p) => [p.account, p.editable]));
+    expect(editable(await call('GET', '/api/auth/admin/login-emails', { cookie: setterCookie }))).toEqual({ 'iy-00000001': false, 'iy-00000002': true, 'iy-00000003': true });
+    expect(editable(await call('GET', '/api/auth/admin/login-emails', { cookie: chairCookie }))).toEqual({ 'iy-00000001': true, 'iy-00000002': true, 'iy-00000003': true });
   });
 
   it('answers an unknown address the same, and takes the address with the password as a login ID', async () => {
