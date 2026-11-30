@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AccessManagersResponse, DiscordSessionResponse, LoginActivityResponse, SessionUser, SignInSummary } from '../../shared/api.js';
 import { SITE_EDITOR_PREFIX } from '../../shared/site-editor.js';
+import { GATCHAN_PREFIX } from '../gatchan/routes.js';
 import { normalizeAddress } from '../auth.js';
 import type { User } from '../domain/types.js';
 import { KdfBusyError, PASSWORD_POLICY } from '../login/password.js';
@@ -273,15 +274,17 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
   // ---- session resolution (server-side only)
   app.addHook('preHandler', async (request, reply) => {
     // The matched route, so the temporary staff allow-list below compares route patterns, not raw URLs. The website
-    // editor (2026-11-23) lives outside /api/ (its own requests carry no X-SMM-CSRF) and needs the person too.
+    // editor (2026-11-23) lives outside /api/ (its own requests carry no X-SMM-CSRF) and needs the person too, as does
+    // GATCHAN (2026-11-30, members only: its route answers temporary staff itself, with a page).
     const route = request.routeOptions.url ?? '';
-    if (!route.startsWith('/api/') && !route.startsWith(`${SITE_EDITOR_PREFIX}/`)) return;
+    const gatchan = route.startsWith(`${GATCHAN_PREFIX}/`);
+    if (!route.startsWith('/api/') && !route.startsWith(`${SITE_EDITOR_PREFIX}/`) && !gatchan) return;
     const token = singleCookie(request, SESSION_COOKIE);
     if (!token) return;
     try {
       const identity = await rt.service.authenticate(token);
       users.set(request, { user: toUser(identity), identity });
-      if (identity.temporaryStaff && !staffRouteAllowed(request.method, request.routeOptions.url)) {
+      if (identity.temporaryStaff && !gatchan && !staffRouteAllowed(request.method, request.routeOptions.url)) {
         return reply.code(403).header('Cache-Control', 'no-store').send(fail('forbidden', 'このアカウントは物品の貸出・返却・随時チェック専用です。'));
       }
     } catch (err) {

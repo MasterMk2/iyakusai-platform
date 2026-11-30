@@ -55,18 +55,23 @@ afterEach(async () => {
 describe('GATCHAN over HTTP', () => {
   it('shows nothing, not even whether a file exists, to someone who is not signed in or is temporary staff', async () => {
     await build();
-    for (const who of [null, TEMP]) {
-      const page = await get(who, '/gatchan/');
-      expect(page.statusCode).toBe(401);
+    const cases = [
+      { who: null, status: 401, page: 'ログインしてから、印刷タブの', file: 'ログインしてください。' },
+      // Signed in but not a member: told so, not asked to sign in again.
+      { who: TEMP, status: 403, page: 'このアカウントでは使えません。', file: 'このアカウントでは使えません。' },
+    ];
+    for (const c of cases) {
+      const page = await get(c.who, '/gatchan/');
+      expect(page.statusCode).toBe(c.status);
       expect(page.headers['content-type']).toMatch(/^text\/html/);
       expect(page.headers['cache-control']).toBe('no-store');
-      expect(page.body).toContain('ログインした委員だけが使えます');
+      expect(page.body).toContain(c.page);
       expect(page.body).toContain('href="/#/print"');
       expect(page.body).not.toContain('GATCHAN</title><script');
       for (const url of ['/gatchan/assets/index-abc123.js', '/gatchan/pdfjs/wasm/openjpeg.wasm', '/gatchan/no-such-file.js']) {
-        const res = await get(who, url);
-        expect(res.statusCode, url).toBe(401);
-        expect(res.body, url).toBe('ログインしてください。');
+        const res = await get(c.who, url);
+        expect(res.statusCode, url).toBe(c.status);
+        expect(res.body, url).toBe(c.file);
       }
     }
   });

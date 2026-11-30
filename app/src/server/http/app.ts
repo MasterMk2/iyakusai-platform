@@ -903,14 +903,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // Behind the trusted proxy a page request carries no identity here (checkProxyRequest), so it is refused there.
   registerGatchanRoutes(app, {
     dir: options.gatchanDir ?? null,
-    member: (request) => {
+    access: (request) => {
       const user = currentUser(request);
-      if (!user || user.disabled || isTemporaryPerson(user, request)) return null;
+      if (!user) return 'signed_out';
+      if (user.disabled || isTemporaryPerson(user, request)) return 'not_member';
       if (discordApi) {
         const session = discordApi.currentSession(request);
-        if (!session || discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
+        if (!session) return 'signed_out';
+        if (discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return 'not_member';
       }
-      return user;
+      return 'member';
     },
   });
 
