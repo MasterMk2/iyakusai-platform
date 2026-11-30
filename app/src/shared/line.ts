@@ -189,7 +189,10 @@ export interface LineConversationDetail {
   sending: LineSending;
   /** Status, assignee and labels can be changed (committee: every reader; notes still need `access: 'edit'`). */
   canTriage: boolean;
+  /** The admin screen's name for the person when known (2026-11-30), else LINE's display name. */
   title: string;
+  /** LINE's own display name when `title` is another name (the admin screen's); null or absent otherwise. */
+  lineName?: string | null;
   origin: 'legacy_export' | 'event_feed';
   target: LineTargetView;
   messages: LineMessageView[];

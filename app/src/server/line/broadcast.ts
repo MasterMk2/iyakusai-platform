@@ -5,6 +5,7 @@ import { canReadLine, canReplyLine } from './access.js';
 import { MULTICAST_MAX } from './connector.js';
 import { markFilesSent, sentFileView } from './files.js';
 import { extendMedia } from './media.js';
+import { shownTitle } from './names.js';
 import { sha256 } from './normalize.js';
 import { messagesOf } from './queries.js';
 import {
@@ -71,7 +72,7 @@ export function broadcastOptions(state: LineState, user: User, accountId: string
     account: { id: a.id, name: a.name },
     recipients: broadcastTargets(state, a.id).map((c) => ({
       conversationId: c.id,
-      title: c.title,
+      title: shownTitle(state, c),
       maskedId: masked(c),
       friend: c.eligibility.relation === 'friend',
       latestAt: messagesOf(state, c).at(-1)?.sentAt ?? null,
@@ -165,7 +166,7 @@ export function previewBroadcast(state: LineState, user: User, accountId: string
     consentId: token,
     expiresAt,
     account: { id: a.id, name: a.name },
-    recipients: list.map((c) => ({ conversationId: c.id, title: c.title, maskedId: masked(c) })),
+    recipients: list.map((c) => ({ conversationId: c.id, title: shownTitle(state, c), maskedId: masked(c) })),
     count: list.length,
     body: text,
     image: imageView(images[0]),

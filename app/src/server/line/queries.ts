@@ -7,6 +7,7 @@ import { shadowedHistory } from './history.js';
 import { isInboundImage } from './inbound-media.js';
 import { fileView } from './files.js';
 import { MEDIA_PATH } from './media.js';
+import { lineNameBeside, shownTitle } from './names.js';
 import { draftFileIds, draftImageIds, evaluateTarget, outboxView, targetView } from './reply.js';
 import type { LineAccount, LineConversation, LineMessage, LineState } from './types.js';
 
@@ -114,7 +115,8 @@ export function collectLineItems(state: LineState, names: NameOf, user: User, q:
     if (!triageMatches(conv, user, q)) continue;
     const messages = messagesOf(state, conv);
     const account = accountOf(state, conv.accountId);
-    const head = normalizeForSearch(`${conv.title}\n${account.name}`);
+    // Both names find the conversation: the admin screen's (shown) and LINE's own.
+    const head = normalizeForSearch(`${shownTitle(state, conv)}\n${conv.title}\n${account.name}`);
     const matched = terms.length === 0
       ? messages
       : messages.filter((m) => {
@@ -129,7 +131,7 @@ export function collectLineItems(state: LineState, names: NameOf, user: User, q:
       source: 'line',
       conversationId: conv.id,
       account: { id: account.id, name: account.name, kind: account.kind },
-      title: conv.title,
+      title: shownTitle(state, conv),
       targetType: targetView(conv).type,
       latestAt: latest?.sentAt ?? conv.eligibility.relationAt ?? '1970-01-01T00:00:00.000Z',
       messageCount: messages.length,
@@ -232,7 +234,8 @@ export function lineConversationDetail(
     access: lineGrant(state, user, conv.accountId).level as 'read' | 'edit',
     sending: sendingOf(account),
     canTriage: canTriageLine(state, user, conv.accountId),
-    title: conv.title,
+    title: shownTitle(state, conv),
+    lineName: lineNameBeside(state, conv),
     origin: conv.origin,
     target: targetView(conv),
     messages: messagesOf(state, conv).map((m) => messageView(m, inboundImages)),
