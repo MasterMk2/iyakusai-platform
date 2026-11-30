@@ -45,7 +45,8 @@ export interface TaskRoute {
 }
 
 const EMPTY_REQS: Requirements = { purpose: '', deliverable: '', completionCriteria: '', openQuestions: '' };
-// The status filter (2026-10-24): several statuses can be shown at once, e.g. everything but done.
+// The status filter (2026-10-24): several statuses can be shown at once. Since 2026-12-01 the list starts with
+// everything but done; ticking 完了 shows done tasks too and does not count as narrowing the list.
 const OPEN_STATUSES: TaskStatus[] = TASK_STATUSES.filter((s) => s !== 'done');
 
 /**
@@ -128,16 +129,22 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
     return r === 'editor' || r === 'admin';
   };
 
-  const [statuses, setStatuses] = useState<TaskStatus[]>(() => (route.remaining || route.focus ? [...OPEN_STATUSES] : [...TASK_STATUSES]));
+  const [statuses, setStatuses] = useState<TaskStatus[]>(() => [...OPEN_STATUSES]);
+  // Tasks completed in this list stay on it (with their reopen button) while done is not shown, so a row does
+  // not vanish under the pointer; changing the status filter lets the boxes decide again.
+  const [keptDone, setKeptDone] = useState<ReadonlySet<string>>(() => new Set());
+  const keepDone = (id: string) => setKeptDone((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
   const [assignee, setAssignee] = useState<AssigneeFilter>(() => (route.focus === 'mine' ? 'me' : ''));
   const [deadline, setDeadline] = useState<DeadlineFilter>(() => (route.focus === 'overdue' ? 'overdue' : route.focus === 'today' ? 'today' : ''));
   const [sort, setSort] = useState<SortKey>('deadline');
   // Phones fold the filters under one button (the list comes first there); wider screens always show them.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const toggleStatus = (status: TaskStatus, on: boolean) =>
+  const toggleStatus = (status: TaskStatus, on: boolean) => {
     // Keep the statuses' own order.
     setStatuses((prev) => TASK_STATUSES.filter((s) => (s === status ? on : prev.includes(s))));
+    setKeptDone(new Set());
+  };
   // Which list is loaded: every department ("*", read once whatever is chosen) or one department.
   const listKey = multi ? '*' : workspaceId;
   const loadTasks = useCallback(
@@ -235,6 +242,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
     void run(task, status, async () => {
       try {
         const updated = await write(task, 'status', status);
+        if (status === 'done') keepDone(task.id);
         // Completing a project leaves its open children as they are; say so (an officer was not asked first).
         const children = status === 'done' && openChildren > 0 ? openChildrenText(openChildren) : '';
         setNotice({ kind: 'ok', text: `「${task.title}」を${TASK_STATUS_LABELS[status]}にしました。${children}`, ...(status === 'done' && canReopen ? { undo: { task: updated, previous: task.status } } : {}) });
@@ -353,11 +361,14 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
   const people = members.data ?? [];
   const otherPerson = assignee !== '' && assignee !== 'me' && assignee !== 'none' ? assignee : '';
   // Each group's counts leave that group's own choice out, so a count says what choosing it would show.
-  const forDepartments = multi ? searchedAll.filter((t) => statuses.includes(t.status) && matchesAssignee(t, assignee, userId) && matchesDeadline(t, deadline, today)) : [];
+  const statusShown = (t: TaskView) => statuses.includes(t.status) || keptDone.has(t.id);
+  const forDepartments = multi ? searchedAll.filter((t) => statusShown(t) && matchesAssignee(t, assignee, userId) && matchesDeadline(t, deadline, today)) : [];
   const departmentCount = (key: string) => (loaded ? forDepartments.filter((t) => covers(coveredKeys([key], departments), t)).length : null);
   const forStatus = searched.filter((t) => matchesAssignee(t, assignee, userId) && matchesDeadline(t, deadline, today));
-  const forChips = searched.filter((t) => statuses.includes(t.status));
-  const list = forStatus.filter((t) => statuses.includes(t.status));
+  const forChips = searched.filter(statusShown);
+  const list = forStatus.filter(statusShown);
+  // Done tasks the other filters would show but the status boxes leave out.
+  const hiddenDone = loaded && !statuses.includes('done') ? forStatus.filter((t) => t.status === 'done' && !keptDone.has(t.id)).length : 0;
   if (sort === 'deadline') list.sort(byDeadline);
   else if (sort === 'updated') list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   // Each child right under its parent; a parent outside the filters is shown (dimmed) for its children.
@@ -382,14 +393,18 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
       : null;
   const tree = treeMode ? departmentTree(list, byId, departments, covered) : [];
   const allFolded = tree.filter((n) => n.tasks.length > 0).every((n) => foldedDepartments.has(n.key));
-  const filtered = searchText !== '' || statuses.length !== TASK_STATUSES.length || assignee !== '' || deadline !== '';
-  const activeFilters = Number(statuses.length !== TASK_STATUSES.length) + Number(assignee !== '') + Number(deadline !== '');
+  // Only leaving out a status that is not done narrows the list; whether done is shown is kept by clearing.
+  const statusNarrowed = OPEN_STATUSES.some((s) => !statuses.includes(s));
+  const filtered = searchText !== '' || statusNarrowed || assignee !== '' || deadline !== '';
+  const activeFilters = Number(statusNarrowed) + Number(assignee !== '') + Number(deadline !== '');
   const clearAll = () => {
     setSearch('');
-    setStatuses([...TASK_STATUSES]);
+    setStatuses((prev) => (prev.includes('done') ? [...TASK_STATUSES] : [...OPEN_STATUSES]));
+    setKeptDone(new Set());
     setAssignee('');
     setDeadline('');
   };
+  const showDone = () => toggleStatus('done', true);
   const departmentName = multi ? selectionLabel(selection, departments) : (memberships.find((m) => m.workspace.id === workspaceId)?.workspace.name ?? '');
   // A row's department names leave out the one department being viewed (it would be on every row).
   const ownKey = multi ? (selection.length === 1 ? selection[0]! : null) : workspaceId ? departmentKey(workspaceId) : null;
@@ -703,6 +718,11 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
               絞り込みを解除
             </button>
           )}
+          {!peopleMode && hiddenDone > 0 && list.length > 0 && (
+            <button type="button" className="quiet" onClick={showDone}>
+              完了 {hiddenDone} 件も表示
+            </button>
+          )}
           {treeMode && list.length > 0 && (
             <button
               type="button"
@@ -753,6 +773,13 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
                 <p>条件に合うタスクはありません。検索や絞り込みを変えてください。</p>
                 <button type="button" className="secondary" onClick={clearAll}>
                   絞り込みを解除
+                </button>
+              </>
+            ) : hiddenDone > 0 ? (
+              <>
+                <p>未完了のタスクはありません。</p>
+                <button type="button" className="secondary" onClick={showDone}>
+                  完了 {hiddenDone} 件も表示
                 </button>
               </>
             ) : (
@@ -861,6 +888,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
               // A saved task replaces its row at once; the list is fetched again only after a reload or a change
               // of departments or parent (the task may leave this department's list or move under a project).
               if (task) setSaved((prev) => ({ ...prev, [task.id]: task }));
+              if (task && task.status === 'done' && byId.get(task.id)?.status !== 'done') keepDone(task.id);
               if (!task || listChanged) setLocalRefresh((n) => n + 1);
             }}
             family={
@@ -882,6 +910,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
             onFilter={(f) => {
               setSearch('');
               setStatuses([...OPEN_STATUSES]);
+              setKeptDone(new Set());
               setAssignee(f.assignee ?? '');
               setDeadline(f.deadline ?? '');
             }}
