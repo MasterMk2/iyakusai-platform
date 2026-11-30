@@ -243,36 +243,51 @@ for (const width of [375, 1440]) {
     const pane = page.getByRole('region', { name: 'タスク一覧', exact: true });
     const statuses = pane.getByRole('group', { name: '表示する状態' });
     const rows = pane.locator('[data-task-id]');
-    const all = ['未着手', '進行中', '保留', '完了'];
-    await expect(rows).toHaveCount(4);
+    const open = ['未着手', '進行中', '保留'];
+    const all = [...open, '完了'];
+    // Since 2026-12-01 the list starts without done tasks, and says how many are left out.
+    await expect(rows).toHaveCount(3);
+    await expect(pane.locator('[data-task-id="UX-004"]')).toHaveCount(0);
+    await expect(pane.locator('.task-list-summary .count')).toHaveText('3 件');
+    await expect(pane.locator('.task-list-summary').getByRole('button', { name: '完了 1 件も表示' })).toBeVisible();
     // Phones fold the filters under one button; wider screens show them.
     const toggle = pane.locator('.filters-toggle');
     if (await toggle.isVisible()) {
+      await expect(toggle).toHaveText('絞り込み');
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     }
-    for (const name of all) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
+    for (const name of open) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
+    await expect(statuses.getByRole('checkbox', { name: '完了', exact: true })).not.toBeChecked();
     await expect(pane.getByRole('button', { name: '絞り込みを解除' })).toHaveCount(0);
     const fetched = listRequests.length;
-    // Everything but done is one tap on its label.
+    // Done is one tap on its label, and showing it does not count as narrowing the list.
+    await statuses.getByText('完了', { exact: true }).click();
+    await expect(rows).toHaveCount(4);
+    for (const name of all) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
+    await expect(pane.locator('.task-list-summary .count')).toHaveText('4 件');
+    await expect(pane.getByRole('button', { name: '絞り込みを解除' })).toHaveCount(0);
     await statuses.getByText('完了', { exact: true }).click();
     await expect(rows).toHaveCount(3);
-    await expect(pane.locator('[data-task-id="UX-004"]')).toHaveCount(0);
-    await expect(pane.locator('.task-list-summary .count')).toHaveText('3 件を表示');
     // Two statuses at once: to-do and on hold.
     await statuses.getByText('進行中', { exact: true }).click();
     await expect(rows).toHaveCount(2);
     await expect(pane.locator('[data-task-id="UX-002"]')).toBeVisible();
     await expect(pane.locator('[data-task-id="UX-003"]')).toBeVisible();
+    await expect(pane.locator('.task-list-summary .count')).toHaveText('2 件を表示');
     await shot(page, `task-status-filter-${width}`);
-    // With nothing chosen the list says why it is empty, and clearing brings every status back.
+    // With nothing chosen the list says why it is empty, and clearing brings back every status but done.
     await statuses.getByText('未着手', { exact: true }).click();
     await statuses.getByText('保留', { exact: true }).click();
     await expect(rows).toHaveCount(0);
     await expect(pane.getByText('表示する状態が選ばれていません。見たい状態にチェックを入れてください。')).toBeVisible();
     await pane.getByRole('button', { name: '絞り込みを解除' }).click();
+    await expect(rows).toHaveCount(3);
+    for (const name of open) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
+    await expect(statuses.getByRole('checkbox', { name: '完了', exact: true })).not.toBeChecked();
+    // Showing done again; clearing the other filters below keeps it.
+    await pane.locator('.task-list-summary').getByRole('button', { name: '完了 1 件も表示' }).click();
     await expect(rows).toHaveCount(4);
-    for (const name of all) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
     // Statuses are applied to the fetched list: no new request, and the status never reaches the Task service.
     expect(listRequests).toHaveLength(fetched);
     // Assignee and deadline (2026-10-25) work the same way: the unassigned task only, still no request.
@@ -303,7 +318,8 @@ for (const width of [375, 1440]) {
     const lists = listRequests(page);
     await page.goto(`/#/tasks?ws=${WORKSPACE}`);
     const pane = page.getByRole('region', { name: 'タスク一覧', exact: true });
-    await expect(pane.locator('[data-task-id]')).toHaveCount(4);
+    // Done tasks are left out at first (2026-12-01).
+    await expect(pane.locator('[data-task-id]')).toHaveCount(3);
     const fetched = lists.length;
     // One click saves.
     await rowButtons(page, 'UX-002').getByRole('button', { name: '進行中', exact: true }).click();
@@ -320,8 +336,12 @@ for (const width of [375, 1440]) {
     await page.evaluate(() => window.scrollTo(0, 0));
     mkdirSync('.tmp', { recursive: true });
     await page.screenshot({ path: `.tmp/ux-task-row-status-${width}.png`, fullPage: true, animations: 'disabled' });
-    // A done row offers a member reopening.
+    // The row just completed stays, and a done row offers a member reopening.
     await expect(rowButtons(page, 'UX-003').getByRole('button')).toHaveText(['再開する（未着手に戻す）']);
+    await expect(pane.locator('[data-task-id]')).toHaveCount(3);
+    // The task that was done before is shown with one press.
+    await pane.locator('.task-list-summary').getByRole('button', { name: '完了 1 件も表示' }).click();
+    await expect(pane.locator('[data-task-id]')).toHaveCount(4);
     await rowButtons(page, 'UX-004').getByRole('button', { name: '再開する（未着手に戻す）' }).click();
     await expect(pane.getByRole('status').filter({ hasText: '「委員向け案内文を共有する」を再開しました（未着手）。' })).toBeVisible();
     expect(lists).toHaveLength(fetched);
@@ -353,7 +373,8 @@ test('an officer completes without a prompt, undoes to the previous status, and 
   await expect(pane.getByRole('status').filter({ hasText: '「備品搬入の受付手順を確認する」を進行中に戻しました。' })).toBeVisible();
   await expect(rowButtons(page, FIRST_TASK).getByRole('button', { name: '進行中', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(detail.getByTestId('task-version')).toHaveText('4');
-  // A task that was already done reopens to to-do.
+  // A task that was already done reopens to to-do; done tasks are shown first (left out at first since 2026-12-01).
+  await pane.locator('.task-list-summary').getByRole('button', { name: '完了 1 件も表示' }).click();
   await rowButtons(page, 'UX-004').getByRole('button', { name: '再開する（未着手に戻す）' }).click();
   await expect(pane.getByRole('status').filter({ hasText: '「委員向け案内文を共有する」を再開しました（未着手）。' })).toBeVisible();
   await expect(rowButtons(page, 'UX-004').getByRole('button', { name: '未着手', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -367,7 +388,7 @@ test('a read-only member sees no status buttons on the rows', async ({ page }) =
   const state = await syntheticWorkspace(page, { role: 'viewer' });
   await page.goto(`/#/tasks?ws=${WORKSPACE}`);
   const pane = page.getByRole('region', { name: 'タスク一覧', exact: true });
-  await expect(pane.locator('[data-task-id]')).toHaveCount(4);
+  await expect(pane.locator('[data-task-id]')).toHaveCount(3);
   await expect(pane.getByRole('group', { name: /」の状態$/ })).toHaveCount(0);
   expect(state.taskWrites).toEqual([]);
   expect(state.unexpected).toEqual([]);
@@ -379,7 +400,7 @@ test('a conflicting status change is reported and the list is fetched once to sh
   const lists = listRequests(page);
   await page.goto(`/#/tasks?ws=${WORKSPACE}`);
   const pane = page.getByRole('region', { name: 'タスク一覧', exact: true });
-  await expect(pane.locator('[data-task-id]')).toHaveCount(4);
+  await expect(pane.locator('[data-task-id]')).toHaveCount(3);
   const fetched = lists.length;
   await rowButtons(page, 'UX-002').getByRole('button', { name: '保留', exact: true }).click();
   await expect(pane.getByRole('alert').filter({ hasText: '変更できませんでした: 他の委員が更新しました。' })).toBeVisible();
@@ -404,6 +425,37 @@ test('the home remaining link opens the list with everything but done', async ({
   await expect(statuses.getByRole('checkbox', { name: '完了', exact: true })).not.toBeChecked();
   await statuses.getByText('完了', { exact: true }).click();
   await expect(pane.locator('[data-task-id]')).toHaveCount(4);
+  expect(state.unexpected).toEqual([]);
+});
+
+// 2026-12-01: the list starts without done tasks. A task completed on the list stays (with its reopen button) until
+// the status filter changes, and a list with nothing open says so and shows the done tasks with one press.
+test('tasks completed on the list stay until the status filter changes, and a list with nothing open says so', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const state = await syntheticWorkspace(page);
+  const lists = listRequests(page);
+  await page.goto(`/#/tasks?ws=${WORKSPACE}`);
+  const pane = page.getByRole('region', { name: 'タスク一覧', exact: true });
+  const statuses = pane.getByRole('group', { name: '表示する状態' });
+  const rows = pane.locator('[data-task-id]');
+  await expect(rows).toHaveCount(3);
+  const fetched = lists.length;
+  for (const id of ['UX-001', 'UX-002', 'UX-003']) {
+    await rowButtons(page, id).getByRole('button', { name: '完了', exact: true }).click();
+    await expect(rowButtons(page, id).getByRole('button')).toHaveText(['再開する（未着手に戻す）']);
+  }
+  await expect(rows).toHaveCount(3);
+  await expect(statuses.getByRole('checkbox', { name: '完了', exact: true })).not.toBeChecked();
+  // Changing the status filter lets the boxes decide again.
+  await statuses.getByText('保留', { exact: true }).click();
+  await statuses.getByText('保留', { exact: true }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(pane.getByText('未完了のタスクはありません。')).toBeVisible();
+  await expect(pane.getByText(/タスクはまだありません/)).toHaveCount(0);
+  await pane.locator('.list-empty').getByRole('button', { name: '完了 4 件も表示' }).click();
+  await expect(rows).toHaveCount(4);
+  await expect(statuses.getByRole('checkbox', { name: '完了', exact: true })).toBeChecked();
+  expect(lists).toHaveLength(fetched);
   expect(state.unexpected).toEqual([]);
 });
 
@@ -446,7 +498,7 @@ test('a slow status save waits only on its row, shows the pressed button at once
   const lists = listRequests(page);
   await page.goto(`/#/tasks?ws=${WORKSPACE}`);
   const pane = page.getByRole('region', { name: 'タスク一覧', exact: true });
-  await expect(pane.locator('[data-task-id]')).toHaveCount(4);
+  await expect(pane.locator('[data-task-id]')).toHaveCount(3);
   const fetched = lists.length;
   await rowButtons(page, 'UX-002').getByRole('button', { name: '進行中', exact: true }).click();
   await expect(rowButtons(page, 'UX-002').getByRole('button', { name: '進行中', exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 300 });

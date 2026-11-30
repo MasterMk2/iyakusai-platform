@@ -7,6 +7,8 @@ import { installWorld, TODAY } from './redesign-world.js';
 // scale: 18 mailboxes, about 60 threads, about 50 tasks. Every request is answered in the browser.
 
 const taskList = (page: Page) => page.getByRole('region', { name: 'タスク一覧', exact: true });
+// The list leaves done tasks out at first (2026-12-01); a test about the whole list shows them with the one-press button.
+const showDoneTasks = (page: Page) => taskList(page).locator('.task-list-summary').getByRole('button', { name: /^完了 \d+ 件も表示$/ }).click();
 const threadList = (page: Page) => page.getByRole('region', { name: 'スレッド一覧', exact: true });
 // Reads of a task list: every department at once (2026-10-25) or one department (an older Task API).
 const TASK_LISTS = /^\/api\/tasks\/(all|workspaces\/[^/]+\/tasks)$/;
@@ -78,6 +80,7 @@ test('tasks: one press for my own, counts beside every filter, and no request to
   await page.goto('/#/tasks?ws=dept-gaimu');
   const pane = taskList(page);
   const rows = pane.locator('[data-task-id]');
+  await showDoneTasks(page);
   await expect(rows.first()).toBeVisible();
   const fetched = lists.length;
   expect(fetched).toBeGreaterThan(0);
@@ -321,6 +324,7 @@ test('tasks: several departments at once, chosen over the list, with no further 
   await page.goto('/#/tasks?ws=dept-gaimu');
   const pane = taskList(page);
   const rows = pane.locator('[data-task-id]');
+  await showDoneTasks(page);
   const toggle = pane.getByRole('button', { name: /^表示する部局/ });
   await expect(toggle.locator('.department-filter-label')).toHaveText('外務部');
   await expect(rows).toHaveCount(world.tasks.filter(tagged(GAIMU)).length);
@@ -385,7 +389,8 @@ test('tasks: several departments at once, chosen over the list, with no further 
   await page.goto('/#/home');
   await page.goto('/#/tasks');
   await expect(toggle.locator('.department-filter-label')).toHaveText('役員会');
-  await expect(rows).toHaveCount(world.tasks.filter(tagged(['yakuin'])).length);
+  // A new visit starts without done tasks again (2026-12-01).
+  await expect(rows).toHaveCount(world.tasks.filter(tagged(['yakuin'])).filter((t) => t.status !== 'done').length);
 });
 
 test('on a phone the department choice fits the screen and one press shows a department alone', async ({ page }) => {
@@ -393,6 +398,7 @@ test('on a phone the department choice fits the screen and one press shows a dep
   const world = await installWorld(page);
   await page.goto('/#/tasks');
   const pane = taskList(page);
+  await showDoneTasks(page);
   const toggle = pane.getByRole('button', { name: /^表示する部局/ });
   // A member here sees 外務部 and its sections; with nothing chosen before, all of them (外務部 covers both).
   await expect(toggle.locator('.department-filter-label')).toHaveText('外務部');
@@ -461,6 +467,7 @@ test('parent tasks: children sit under their project, fold away, and a project o
   const lists = requests(page, TASK_LISTS);
   await page.goto('/#/tasks?ws=dept-gaimu');
   const pane = taskList(page);
+  await showDoneTasks(page);
   await expect(pane.locator('[data-task-id="T-101"]')).toBeVisible();
   await page.waitForLoadState('networkidle');
   const fetched = lists.length;
@@ -498,6 +505,7 @@ test('parent tasks in the detail: a project lists its children, a child links ba
   await page.setViewportSize({ width: 1440, height: 900 });
   const world = await installWorld(page, { nested: true });
   await page.goto('/#/tasks?ws=dept-gaimu&task=T-101');
+  await showDoneTasks(page);
   const detail = page.getByRole('region', { name: 'タスク詳細', exact: true });
   const kids = detail.getByRole('region', { name: '子タスク' });
   await expect(kids.locator('li')).toHaveCount(3);
@@ -709,6 +717,7 @@ test('by department: each department heads its own tasks, sections sit inside th
   const lists = requests(page, TASK_LISTS);
   await page.goto('/#/tasks');
   const pane = taskList(page);
+  await showDoneTasks(page);
   await expect(pane.locator('[data-task-id]').first()).toBeVisible();
   await page.waitForLoadState('networkidle');
   const fetched = lists.length;
@@ -777,6 +786,7 @@ test('by department: the filters and the department choice shape the tree, and a
   const world = await installWorld(page, { persona: 'officer', nested: true });
   await page.goto('/#/tasks?ws=dept-gaimu');
   const pane = taskList(page);
+  await showDoneTasks(page);
   await pane.getByRole('button', { name: '部局ごと', exact: true }).click();
   // Only the chosen departments: 外務部 with its two sections.
   await expect(tree(page).locator(':scope > li')).toHaveCount(1);
@@ -846,6 +856,7 @@ test('connections: parts, sections and assignees on the left, tasks in the middl
   const lists = requests(page, TASK_LISTS);
   await page.goto('/#/tasks');
   const pane = taskList(page);
+  await showDoneTasks(page);
   await expect(pane.locator('[data-task-id]').first()).toBeVisible();
   await page.waitForLoadState('networkidle');
   const fetched = lists.length;
@@ -921,7 +932,8 @@ test('connections: parts, sections and assignees on the left, tasks in the middl
   await page.reload();
   await expect(view).toHaveAttribute('aria-pressed', 'true');
   await pane.getByRole('searchbox', { name: 'タスクを検索' }).fill('お礼状');
-  const matching = world.tasks.filter((x) => x.title.includes('お礼状'));
+  // The reload starts without done tasks again (2026-12-01).
+  const matching = world.tasks.filter((x) => x.title.includes('お礼状') && x.status !== 'done');
   await expect(pane.locator('.task-list-summary .count')).toHaveText(`${matching.length} 件を表示`);
   await expect(bowtie(page).locator('[data-task-id]')).toHaveCount(new Set([...matching.map((x) => x.id), ...matching.flatMap((x) => (x.parentId ? [x.parentId] : []))]).size);
   await pane.getByRole('button', { name: '一覧', exact: true }).click();
