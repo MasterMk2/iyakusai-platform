@@ -75,7 +75,7 @@ export class FakeBotHost {
 
 /** Test double of the code mail: keeps what would have gone out (synthetic addresses only). */
 export class FakeMailOut {
-  sent: { to: string; code: string; minutes: number }[] = [];
+  sent: Parameters<EmailCodeSender>[0][] = [];
   down = false;
 
   send: EmailCodeSender = async (message) => {
