@@ -65,7 +65,7 @@ test('a group’s tab opens the module opened last in it, and the group’s modu
   await expect(ops).toHaveAttribute('href', '#/books');
   await ops.click();
   await expect(page).toHaveURL(/#\/books$/);
-  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '物品貸出', 'パスワード帳']);
+  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '物品貸出', 'パスワード帳', '印刷']);
   await page.getByTestId('nav-vault').click();
   await expect(page).toHaveURL(/#\/vault$/);
   await page.getByTestId('nav-home').click();
@@ -157,7 +157,7 @@ for (const width of [375, 320]) {
     expect(Math.round(sub.width)).toBe(width);
     expect(Math.round(sub.height)).toBe(49);
     const links = await page.getByTestId('nav-sub').locator('a').evaluateAll((els) => els.map((el) => [el.getBoundingClientRect().height, el.getBoundingClientRect().right, parseFloat(getComputedStyle(el).fontSize)]));
-    expect(links).toHaveLength(3);
+    expect(links).toHaveLength(4);
     for (const [height, right, font] of links) {
       expect(height).toBeGreaterThanOrEqual(48);
       expect(right).toBeLessThanOrEqual(width);
@@ -170,17 +170,19 @@ for (const width of [375, 320]) {
   });
 }
 
-test('rental stopped and no password book: 会計 stands alone in the 運営 group’s place', async ({ page }) => {
+// 会計 stood alone in the 運営 group's place until 印刷 (2026-11-30), which is for everyone: a group of one is now
+// only reached without 会計 (tests/unit/nav-consistency.test.ts).
+test('rental stopped and no password book: 運営 keeps 会計 and 印刷', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await start(page, { vault: false, rentalStopped: true });
   await page.goto('/#/home');
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '会計', 'Bot', '設定']);
-  await expect(page.getByTestId('nav-group-ops')).toHaveCount(0);
-  await page.getByTestId('nav-books').click();
+  await expect.poll(() => tabRow(page)).toEqual(TOP);
+  await page.getByTestId('nav-group-ops').click();
   await expect(page).toHaveURL(/#\/books$/);
-  await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
-  // A module that stands alone has no row under the tabs.
-  await expect(page.getByTestId('nav-sub')).toHaveCount(0);
+  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '印刷']);
+  await page.getByTestId('nav-print').click();
+  await expect(page).toHaveURL(/#\/print$/);
+  await expect(page.getByTestId('nav-print')).toHaveAttribute('aria-current', 'page');
 });
 
 // The rental screens are plain HTML with their own CSS and nav.js. This test server does not serve them, so the
@@ -212,9 +214,9 @@ test('the rental screen: its group’s modules sit under the tabs, and 連絡 go
   await rental.setViewportSize({ width: 1280, height: 800 });
   expect(await tabRow(rental)).toEqual(TOP);
   const nav = rental.getByRole('navigation', { name: '機能' });
-  // The row of tabs, then this screen's group: 会計 and 物品貸出 (パスワード帳 waits for the server's word).
-  await expect(nav.getByRole('link')).toHaveText([/^ホーム$/, /^タスク$/, /^メール$/, /^連絡/, /^運営/, /^会計$/, /^物品貸出$/, /^Bot$/, /^設定$/]);
-  await expect(rental.getByRole('list', { name: '運営' }).getByRole('link')).toHaveText(['会計', '物品貸出']);
+  // The row of tabs, then this screen's group: 会計, 物品貸出 and 印刷 (パスワード帳 waits for the server's word).
+  await expect(nav.getByRole('link')).toHaveText([/^ホーム$/, /^タスク$/, /^メール$/, /^連絡/, /^運営/, /^会計$/, /^物品貸出$/, /^印刷$/, /^Bot$/, /^設定$/]);
+  await expect(rental.getByRole('list', { name: '運営' }).getByRole('link')).toHaveText(['会計', '物品貸出', '印刷']);
   await expect(rental.locator('#nav-menu-ops a[aria-current="page"]')).toHaveText('物品貸出');
   await expect(rental.locator('#nav-menu-contact')).toBeHidden();
   const tabs = (await nav.boundingBox())!;
@@ -236,7 +238,8 @@ test('the rental screen: its group’s modules sit under the tabs, and 連絡 go
   // A phone: the same row, as wide as the screen, 14px, nothing sideways.
   await rental.setViewportSize({ width: 320, height: 760 });
   const phone = await rental.locator('#nav-menu-ops > li:not([hidden]) > a').evaluateAll((els) => els.map((el) => [el.getBoundingClientRect().height, el.getBoundingClientRect().right, parseFloat(getComputedStyle(el).fontSize)]));
-  expect(phone).toHaveLength(2);
+  // 会計, 物品貸出 and 印刷 (パスワード帳 waits for the server's word).
+  expect(phone).toHaveLength(3);
   for (const [height, right, font] of phone) {
     expect(height).toBeGreaterThanOrEqual(48);
     expect(right).toBeLessThanOrEqual(320);

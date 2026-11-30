@@ -32,6 +32,7 @@ import { BulletinView } from './components/bulletin/BulletinView';
 import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import { VaultView } from './components/vault/VaultView';
+import { PrintView } from './components/print/PrintView';
 import { SITE_HREF, type SiteEditorMetaResponse } from '../shared/site-editor';
 import { SiteView } from './components/site-editor/SiteView';
 import { DecisionsView } from './components/decisions/DecisionsView';
@@ -46,7 +47,7 @@ const PROXY_ERRORS = new Set(['untrusted_proxy', 'unauthenticated', 'invalid_ide
 
 export interface Route {
   /** `line` is the official LINE tab (2026-11-03), apart from the mail tab. */
-  view: 'home' | 'mail' | 'line' | 'admin' | 'tasks' | 'bot' | 'settings' | 'contacts' | 'decisions' | 'books' | 'board' | 'vault' | 'site';
+  view: 'home' | 'mail' | 'line' | 'admin' | 'tasks' | 'bot' | 'settings' | 'contacts' | 'decisions' | 'books' | 'board' | 'vault' | 'site' | 'print';
   mailboxId: string | null;
   lineAccountId: string | null;
   /** Selected email thread (`thread=`) or LINE conversation (`conv=`); at most one is set. */
@@ -140,6 +141,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'vault' || (parts[0] === 'settings' && parts[1] === 'vault')) return { ...EMPTY_ROUTE, view: 'vault' };
   // Webサイト has its own tab too; its first address under the settings (2026-11-23) opens the tab.
   if (parts[0] === 'site' || (parts[0] === 'settings' && parts[1] === 'site')) return { ...EMPTY_ROUTE, view: 'site' };
+  if (parts[0] === 'print') return { ...EMPTY_ROUTE, view: 'print' };
   if (parts[0] === 'settings') return { ...EMPTY_ROUTE, view: 'settings', settingsSection: parseSettingsSection(parts[1]) };
   if (parts[0] === 'contacts') {
     const contactId = params.get('c');
@@ -182,6 +184,7 @@ export function toHash(route: Route): string {
   if (route.view === 'admin') return '#/admin';
   if (route.view === 'vault') return VAULT_HREF;
   if (route.view === 'site') return SITE_HREF;
+  if (route.view === 'print') return '#/print';
   if (route.view === 'settings') return route.settingsSection ? `#/settings/${route.settingsSection}` : '#/settings';
   if (route.view === 'contacts') {
     const q = new URLSearchParams();
@@ -516,7 +519,7 @@ export function App() {
           : null;
 
   useEffect(() => {
-    const names: Record<Route['view'], string> = { home: 'ホーム', tasks: 'タスク', bot: 'Bot', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', board: '掲示板', vault: 'パスワード帳', site: 'Webサイト' };
+    const names: Record<Route['view'], string> = { home: 'ホーム', tasks: 'タスク', bot: 'Bot', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', board: '掲示板', vault: 'パスワード帳', site: 'Webサイト', print: '印刷' };
     document.title = user ? `${names[route.view]}｜医薬祭 委員会アプリ` : '医薬祭 委員会アプリ';
   }, [route.view, user]);
 
@@ -561,11 +564,13 @@ export function App() {
     vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
     // Only for the people who may write and the access administrators (see siteTab).
     site: siteTab ? { href: SITE_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'site' }) } : null,
+    // For everyone: the PDF is cut in this browser, and nothing goes to the server.
+    print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
     bot: { href: '#/bot', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: 'ask' }) },
     settings: { href: '#/settings', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'settings' }) },
   });
   // The decision register has no tab of its own (the tabs stay as they are): it is reached from home, so home stays marked.
-  const currentNav: NavKey = route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'board' ? 'board' : route.view === 'tasks' ? 'tasks' : route.view === 'bot' ? 'bot' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'vault' ? 'vault' : route.view === 'site' ? 'site' : 'settings';
+  const currentNav: NavKey = route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'board' ? 'board' : route.view === 'tasks' ? 'tasks' : route.view === 'bot' ? 'bot' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'vault' ? 'vault' : route.view === 'site' ? 'site' : route.view === 'print' ? 'print' : 'settings';
   // Contacts exist with the committee mailbox (Discord login), for every committee member.
   const contactsEnabled = !!committeeMail;
   const topNav = <GlobalNav entries={navEntries} current={currentNav} />;
@@ -760,6 +765,16 @@ export function App() {
         {bar}
         {topNav}
         <SiteView />
+      </div>
+    );
+  }
+
+  if (route.view === 'print') {
+    return (
+      <div className="app">
+        {bar}
+        {topNav}
+        <PrintView />
       </div>
     );
   }

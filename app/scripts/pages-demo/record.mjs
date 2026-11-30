@@ -42,6 +42,7 @@ const SEED_ROUTES = [
   '#/decisions',
   '#/decisions?new=1',
   '#/vault',
+  '#/print',
   '#/books',
   ...BOOKS_SECTIONS.map((s) => `#/books/${s}`),
   ...BOT_SECTIONS.map((s) => `#/bot/${s}`),

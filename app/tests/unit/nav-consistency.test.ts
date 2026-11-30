@@ -24,6 +24,7 @@ const RENTAL_HREF: Record<NavKey, string> = {
   books: '/#/books',
   rental: '/rental',
   vault: '/#/vault',
+  print: '/#/print',
   bot: '/#/bot',
   site: '/#/site',
   settings: '/#/settings',
@@ -97,7 +98,7 @@ const layoutShape = (): Shape[] =>
 describe('module tabs on every screen', () => {
   it('the tabs used every day are tabs, the rest sit in the 連絡 and 運営 groups (2026-11-23)', () => {
     const names = NAV_LAYOUT.map((entry) => (isNavGroup(entry) ? `${entry.label}: ${entry.items.map((i) => i.label).join('・')}` : entry.label));
-    expect(names).toEqual(['ホーム', 'タスク', 'メール', '連絡: 公式LINE・連絡先・掲示板・Webサイト', '運営: 会計・物品貸出・パスワード帳', 'Bot', '設定']);
+    expect(names).toEqual(['ホーム', 'タスク', 'メール', '連絡: 公式LINE・連絡先・掲示板・Webサイト', '運営: 会計・物品貸出・パスワード帳・印刷', 'Bot', '設定']);
     // Every module appears once.
     const keys = NAV_LAYOUT.flatMap((entry) => (isNavGroup(entry) ? entry.items.map((i) => i.key) : [entry.key]));
     expect(new Set(keys).size).toBe(keys.length);
@@ -150,9 +151,11 @@ describe('module tabs on every screen', () => {
     expect(shown(all)).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '運営▾', 'Bot', '設定']);
     // Rental stopped: the group stays (会計 and パスワード帳).
     expect(shown({ ...all, rental: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '運営▾', 'Bot', '設定']);
-    // Rental stopped and no password book: 会計 alone, as a tab in the group's place.
-    expect(shown({ ...all, rental: null, vault: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '会計', 'Bot', '設定']);
-    expect(shown({ ...all, books: null, rental: null, vault: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', 'Bot', '設定']);
+    // Rental stopped and no password book: 会計 and 印刷 (印刷 is for everyone, 2026-11-30).
+    expect(shown({ ...all, rental: null, vault: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '運営▾', 'Bot', '設定']);
+    // One link left: 印刷 alone, as a tab in the group's place.
+    expect(shown({ ...all, books: null, rental: null, vault: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '印刷', 'Bot', '設定']);
+    expect(shown({ ...all, books: null, rental: null, vault: null, print: null })).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', 'Bot', '設定']);
   });
 
   it('the パスワード帳 link is hidden on the rental screens until the server says the person can open it', () => {
@@ -210,6 +213,7 @@ describe('module tabs on every screen', () => {
       'iyakusai-rental-shell-20261124-v28-nav-menus',
       // The column on the left (on main for a day, 2026-11-29 to 30; not released).
       'iyakusai-rental-shell-20261129-v29-nav-side',
+      'iyakusai-rental-shell-20261130-v30-nav-row',
     ]).not.toContain(cache);
   });
 });

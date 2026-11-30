@@ -10,7 +10,7 @@
  * preferred the row.)
  */
 
-export type NavKey = 'home' | 'board' | 'tasks' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'bot' | 'site' | 'vault' | 'settings';
+export type NavKey = 'home' | 'board' | 'tasks' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'bot' | 'site' | 'vault' | 'print' | 'settings';
 export type NavGroupKey = 'contact' | 'ops';
 
 /**
@@ -65,6 +65,8 @@ export const NAV_LAYOUT: readonly NavLayoutEntry[] = [
       { key: 'rental', label: '物品貸出', labelBreaks: ['物品', '貸出'] },
       // パスワード帳 (2026-11-23): only for the people who can open it.
       { key: 'vault', label: 'パスワード帳', labelBreaks: ['パス', 'ワード帳'] },
+      // 印刷 (2026-11-30): a long PDF in small jobs, and the poster tool. For everyone; the PDF stays in the browser.
+      { key: 'print', label: '印刷' },
     ],
   },
   { key: 'bot', label: 'Bot' },
