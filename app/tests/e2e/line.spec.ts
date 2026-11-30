@@ -147,6 +147,47 @@ test('read-only viewer cannot reply, legacy history is read-only, and users with
   await expect(page.locator('.thread-detail')).toHaveCount(0);
 });
 
+test('an editor names a conversation and shows a history conversation inside a 1:1 conversation, then undoes both', async ({ page }) => {
+  await loginAs(page, 'u-editor-c');
+  await openLine(page, 'line-oa-support', '顧客サンプルL1');
+  const detail = page.locator('.thread-detail');
+  await detail.getByTestId('line-rename-open').click();
+  await detail.getByTestId('line-rename-input').fill('合成の団体　顧客サンプルL1');
+  await detail.getByTestId('line-rename-save').click();
+  await expect(page.locator('.thread-title')).toContainText('合成の団体　顧客サンプルL1');
+  await expect(detail.getByTestId('line-own-name')).toContainText('LINE の名前: 顧客サンプルL1');
+  await expect(lineItem(page, '合成の団体　顧客サンプルL1')).toHaveCount(1);
+
+  await openLine(page, 'line-legacy', '旧履歴の会話サンプル');
+  await detail.getByTestId('line-merge-open').click();
+  await detail.getByTestId('line-merge-search').fill('合成の団体');
+  await detail.getByTestId('line-merge-targets').getByText('合成の団体　顧客サンプルL1').click();
+  await expect(detail.getByTestId('line-merge-confirm')).toContainText('旧履歴「旧履歴の会話サンプル」');
+  await expect(detail.getByTestId('line-merge-confirm')).toContainText('LINE の名前: 顧客サンプルL1');
+  await detail.getByTestId('line-merge-confirm-button').click();
+  await expect(detail.getByTestId('line-merged-into')).toContainText('「合成の団体　顧客サンプルL1」の会話にまとめて表示しています');
+  // Still read-only where it is opened directly.
+  await expect(page.getByTestId('line-reply-unavailable')).toContainText('旧履歴の会話は');
+  await expect(lineItem(page, '旧履歴の会話サンプル')).toHaveCount(0);
+
+  await detail.getByTestId('line-merged-into').getByRole('link', { name: '合成の団体　顧客サンプルL1' }).click();
+  await expect(page.locator('.thread-title')).toContainText('合成の団体　顧客サンプルL1');
+  await expect(detail.getByTestId('line-merged-from')).toContainText('旧履歴「旧履歴の会話サンプル」');
+  await expect(detail).toContainText('以前のやり取りのサンプルです（旧履歴・合成）。');
+  await detail.getByTestId('line-merged-from').getByTestId('line-unmerge').click();
+  await expect(detail.getByTestId('line-merged-from')).toHaveCount(0);
+  await expect(detail).not.toContainText('以前のやり取りのサンプルです（旧履歴・合成）。');
+
+  await detail.getByTestId('line-rename-open').click();
+  await detail.getByTestId('line-rename-reset').click();
+  await expect(page.locator('.thread-title')).toContainText('顧客サンプルL1');
+  await expect(page.locator('.thread-title')).not.toContainText('合成の団体');
+  await expect(detail.getByTestId('line-own-name')).toHaveCount(0);
+  await detail.locator('details.history summary').click();
+  await expect(detail.locator('details.history')).toContainText('旧履歴のまとめをやめた');
+  await expect(detail.locator('details.history')).toContainText('名前の変更');
+});
+
 test('administrator manages LINE grants and releases synthetic events without reading contents; unsend hides the text', async ({ page }) => {
   await loginAs(page, 'u-admin');
   await expect(page.getByRole('heading', { name: 'LINE アカウントごとの権限' })).toBeVisible();
