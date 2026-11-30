@@ -486,6 +486,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     store,
     staticDir: config.staticDir,
     gatchanDir: config.gatchanDir,
+    envelopeDir: config.envelopeDir,
     listenPort: config.port,
     auth: config.auth,
     tasks,

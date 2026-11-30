@@ -8,6 +8,7 @@ import { PASSWORD_POLICY, type PasswordPolicyError } from '../login/password.js'
 import { CHALLENGE_ID_PATTERN, type LoginService } from '../login/service.js';
 import type { MockAccountProviders } from './mock-providers.js';
 import { GATCHAN_PREFIX } from '../gatchan/routes.js';
+import { ENVELOPE_PREFIX } from '../envelope/routes.js';
 
 // Account authentication for the common Web entry (SMM_AUTH_MODE=account / account-mock).
 //  - First use and recovery: email -> DM code to the verified Discord binding -> one-time grant ->
@@ -138,8 +139,10 @@ export function installAccount(app: FastifyInstance, rt: AccountRuntime, deps: A
 
   // ---- session resolution (server-side only)
   app.addHook('preHandler', async (request) => {
-    // GATCHAN (2026-11-30) is a page outside /api/ that needs the person too (gatchan/routes.ts).
-    if (!isApi(request) && !(request.routeOptions.url ?? '').startsWith(`${GATCHAN_PREFIX}/`)) return;
+    // GATCHAN and the envelope tool (2026-11-30) are pages outside /api/ that need the person too (gatchan/routes.ts,
+    // envelope/routes.ts).
+    const route = request.routeOptions.url ?? '';
+    if (!isApi(request) && !route.startsWith(`${GATCHAN_PREFIX}/`) && !route.startsWith(`${ENVELOPE_PREFIX}/`)) return;
     const token = singleCookie(request, ACCOUNT_COOKIES.session);
     if (!token) return;
     const session = await service.authenticate(token);

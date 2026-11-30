@@ -87,6 +87,7 @@ services:
 | `SMM_RENTAL_ITEM_ORIGIN` | 物品のカード・QR に書く URL のオリジン（`<オリジン>/i/<個体コード>`）。一度カードを作ったら変えない |
 | `SMM_RENTAL_WEB_DIR` | 物品画面のファイル（`dist/rental-web`） |
 | `SMM_GATCHAN_DIR` | GATCHAN（印刷タブの大判ポスターの分割）のファイル。既定は作業ディレクトリからの `dist/gatchan`（イメージでは `/app/dist/gatchan`）。無ければ `/gatchan/` は「入っていない」と答える（[app/docs/print.md](../app/docs/print.md)） |
+| `SMM_ENVELOPE_DIR` | 封筒印刷ツール（印刷タブの封筒の宛名印刷）のファイル。既定は作業ディレクトリからの `dist/envelope`（イメージでは `/app/dist/envelope`）。無ければ `/envelope/` は「入っていない」と答える（[app/docs/print.md](../app/docs/print.md)） |
 | `SMM_RENTAL_ALL_MEMBERS_ADMIN` | `true` で、委員全員に物品の管理の権限を付ける（既定 `false`） |
 | `SMM_RENTAL_DRIVE_SYNC_KEY_FILE` | 物品の記録を Google ドライブへ複製する GAS の鍵（§6）。無ければ複製しない |
 | `SMM_MAIL_DIR`・`SMM_MAIL_CONFIG` | 委員会のメールの保存先と設定（[mail.md](mail.md)）。2 つ一緒に設定する。連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板の保存ファイル（`*.sqlite3`、起動のときに作る）も `SMM_MAIL_DIR` に置く |

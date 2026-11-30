@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>封筒印刷ツール — 医薬祭実行委員会</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<header class="bar">
+  <h1>封筒印刷ツール</h1>
+  <label>封筒
+    <select id="envelopeSelect"></select>
+  </label>
+  <label>倍率
+    <input id="zoom" type="range" min="1.5" max="6" step="0.1" value="3">
+  </label>
+  <label class="chk"><input id="showGuides" type="checkbox" checked> ガイドを表示</label>
+  <span class="spacer"></span>
+  <button id="warnBadge" class="warn-badge" hidden></button>
+  <button id="btnAddText" class="sub">テキストを追加</button>
+  <button id="btnAddExpress" class="sub">速達の赤線</button>
+  <button id="btnSaveTpl" class="sub">配置を保存</button>
+  <button id="btnLoadTpl" class="sub">配置を読込</button>
+  <button id="btnCalib" class="sub">校正ページ</button>
+  <button id="btnPrint" class="sub">印刷用に開く</button>
+  <button id="btnPdf" class="primary">PDFを作る</button>
+  <input id="fileTpl" type="file" accept=".json,application/json" hidden>
+</header>
+
+<main>
+  <section id="canvasArea">
+    <div id="canvasWrap"><!-- SVGをここに描く --></div>
+    <div id="recordNav" hidden>
+      <button id="btnPrevRec" class="sub">◀ 前</button>
+      <span id="recLabel" class="muted"></span>
+      <button id="btnNextRec" class="sub">次 ▶</button>
+    </div>
+    <p id="hint" class="hint">要素をドラッグすると動きます。細かい位置は右のパネルに mm で入れてください。</p>
+  </section>
+
+  <aside id="side">
+    <div class="panel" id="dataPanel">
+      <h2>差し込みデータ</h2>
+      <div class="row">
+        <button id="btnLoadData" class="sub">CSV / Excel を読む</button>
+        <button id="btnPasteData" class="sub">貼り付けて読む</button>
+        <button id="btnClearData" class="sub" hidden>読み込みをやめる</button>
+      </div>
+      <input id="fileData" type="file" accept=".csv,.xlsx,.xls" hidden>
+
+      <div id="pasteBox" hidden>
+        <p class="muted small" style="margin:8px 0 4px">
+          Googleスプレッドシートで<b>見出し行ごと</b>範囲を選んでコピー（Ctrl+C）し、ここに貼り付けてください。
+        </p>
+        <textarea id="pasteArea" rows="4" placeholder="〒	住所	会社名	…（1行目は見出し）"></textarea>
+        <div class="row" style="margin-top:6px">
+          <button id="btnPasteGo" class="sub">これを読む</button>
+          <button id="btnPasteCancel" class="sub">閉じる</button>
+        </div>
+        <p class="muted small" style="margin:10px 0 4px">
+          または「ウェブに公開」したスプレッドシートのURLから：
+        </p>
+        <div class="row">
+          <input id="sheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/..." style="flex:1;min-width:0">
+          <button id="btnUrlGo" class="sub">URLから読む</button>
+        </div>
+      </div>
+      <p id="dataInfo" class="muted small">文字の中に <code>{{会社名}}</code> のように書いておくと、1件ずつ置き換わります。</p>
+      <div id="sheetRow" class="field" hidden></div>
+      <div id="columnChips" class="chips"></div>
+      <div class="row" id="dataButtons" hidden>
+        <button id="btnSelectAll" class="sub">全選択</button>
+        <button id="btnSelectNone" class="sub">全解除</button>
+      </div>
+      <ul id="recordList"></ul>
+    </div>
+
+    <div class="panel">
+      <h2>要素</h2>
+      <ul id="elementList"></ul>
+    </div>
+
+    <div class="panel" id="propPanel">
+      <h2>選択中の要素</h2>
+      <div id="propBody"><p class="muted">要素を選ぶとここで編集できます。</p></div>
+    </div>
+
+    <div class="panel">
+      <h2>ズレの補正</h2>
+      <p class="muted small">
+        実物とズレていたら、ズレた向きと量を入れてください（マイナスも可）。全部の要素がまとめて動きます。<br>
+        測り方が分からないときは、上の<b>「校正ページ」</b>を封筒に1枚刷ってください。使い方もその紙に書いてあります。
+      </p>
+      <div class="row">
+        <label>右へ <input id="offDx" type="number" step="0.5" value="0"> mm</label>
+        <label>下へ <input id="offDy" type="number" step="0.5" value="0"> mm</label>
+      </div>
+      <div class="field" style="margin-top:8px">
+        <label>この値を測ったプリンタ（メモ）</label>
+        <input id="offPrinter" type="text" style="width:100%" placeholder="例: Brother MFC-J7300CDW 手差しトレイ">
+      </div>
+    </div>
+
+    <div class="panel" id="underlayPanel">
+      <h2>下敷き（実物のスキャン）</h2>
+      <p class="muted small">実物の封筒をスキャンした画像を薄く重ねて、ツールの想定（窓・差出人）と実物を見比べられます。画像は画面だけで、PDFには入りません。</p>
+      <div class="row">
+        <button id="btnLoadUnder" class="sub">画像を読む</button>
+        <button id="btnFitUnder" class="sub" hidden>封筒に合わせる</button>
+        <button id="btnClearUnder" class="sub" hidden>消す</button>
+      </div>
+      <input id="fileUnder" type="file" accept="image/*" hidden>
+      <div id="underControls" hidden>
+        <div class="field" style="margin-top:8px">
+          <label>濃さ</label>
+          <input id="underOpacity" type="range" min="0.05" max="1" step="0.05" value="0.35" style="width:100%">
+        </div>
+        <div class="row">
+          <label>左から <input id="underX" type="number" step="0.5"> mm</label>
+          <label>上から <input id="underY" type="number" step="0.5"> mm</label>
+          <label>幅 <input id="underW" type="number" step="0.5"> mm</label>
+        </div>
+        <label class="chk small" style="margin-top:6px;display:flex;gap:6px;align-items:center">
+          <input id="underAdjust" type="checkbox"> 下敷きをドラッグして動かす
+        </label>
+      </div>
+    </div>
+
+    <div class="panel" id="checkPanel">
+      <h2>点検</h2>
+      <ul id="checkList"><li class="muted">—</li></ul>
+    </div>
+  </aside>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+
+<!-- 外部ライブラリ(vendor/ に同梱。ネットに取りに行かない) -->
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/fontkit.umd.min.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
+
+<!-- アプリ本体 -->
+<script src="js/registry.js"></script>
+<script src="js/units.js"></script>
+<script src="js/fonts.js"></script>
+<script src="js/data.js"></script>
+<script src="js/underlay.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/state.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/pdfout.js"></script>
+<script src="js/calib.js"></script>
+
+<!-- 封筒定義。封筒を増やすときはここに1行足す -->
+<script src="data/envelopes/naga3-mado.js"></script>
+<script src="data/envelopes/kaku2.js"></script>
+
+<!-- 初期テンプレート(最初に開いたときの配置) -->
+<script src="data/templates/naga3-atena.js"></script>
+<script src="data/templates/kaku2-atena.js"></script>
+
+<script src="js/app.js"></script>
+</body>
+</html>

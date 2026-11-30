@@ -3,7 +3,7 @@
 .print-tool { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .print-tool h3 { margin: 0; }
 .print-tool .hint { margin: 0; }
-/* The poster tool is a link to its own site: one line beside its button on a wide screen. */
+/* The poster and envelope tools open in their own tab: one line beside the button on a wide screen. */
 .print-poster { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
 .print-poster-text { display: grid; gap: 2px; min-width: 0; }
 .print-external { white-space: nowrap; text-decoration: none; }

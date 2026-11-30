@@ -15,6 +15,8 @@ deploy/proxy-mode.env
 deploy/user-map.json
 deploy/auth-proxy.nginx.conf
 data/
+# 封筒印刷ツールの封筒の実測値と最初の配置（2026-11-30）は配る中身。運用データではない。
+!vendor/envelope/data/
 backups/
 logs/
 *.log
