@@ -154,12 +154,35 @@ describe('login by e-mail over HTTP', () => {
     expect((await call('POST', '/api/auth/login', { body: { loginId: MEMBER_MAIL, password: PASSWORD } })).status).toBe(200);
   });
 
+  it("lets a member set their own address: the password, then the code sent to it, in the same session", async () => {
+    await build(true);
+    const { memberCookie, chairCookie } = await people();
+    expect((await call('POST', '/api/auth/login-email/code', { body: { email: MEMBER_MAIL, password: PASSWORD } })).status).toBe(401);
+    expect((await call('POST', '/api/auth/login-email/code', { cookie: memberCookie, body: { email: 'not an address', password: PASSWORD } })).status).toBe(400);
+    expect((await call('POST', '/api/auth/login-email/code', { cookie: memberCookie, body: { email: MEMBER_MAIL, password: PASSWORD }, csrf: false })).status).toBe(403);
+    const asked = await call('POST', '/api/auth/login-email/code', { cookie: memberCookie, body: { email: MEMBER_MAIL, password: PASSWORD } });
+    expect(asked.status).toBe(202);
+    expect(asked.json.challengeId).toMatch(/^oc_[a-f0-9]{32}$/);
+    const code = ctx.mail.lastCode(MEMBER_MAIL);
+    expect(ctx.mail.sent.at(-1)!.purpose).toBe('confirm');
+    // Another account's session cannot use it.
+    expect((await call('POST', '/api/auth/login-email/confirm', { cookie: chairCookie, body: { challengeId: asked.json.challengeId, code } })).status).toBe(400);
+    const confirmed = await call('POST', '/api/auth/login-email/confirm', { cookie: memberCookie, body: { challengeId: asked.json.challengeId, code } });
+    expect(confirmed.json).toEqual({ loginEmail: MEMBER_MAIL });
+    expect((await call('GET', '/api/session', { cookie: memberCookie })).json.account.loginEmail).toBe(MEMBER_MAIL);
+    const again = await call('POST', '/api/auth/login-email/code', { cookie: chairCookie, body: { email: MEMBER_MAIL, password: PASSWORD } });
+    expect(again.status).toBe(409);
+    expect(again.json.message).toContain('ほかの委員');
+  });
+
   it('is not there when no mailbox sends the codes', async () => {
     await build(false);
     await people();
     expect((await call('GET', '/api/session')).json.emailLogin).toBe(false);
     expect((await call('POST', '/api/auth/email/code', { body: { email: MEMBER_MAIL } })).status).toBe(404);
     expect((await call('POST', '/api/auth/email/login', { body: { challengeId: 'ec_' + '0'.repeat(32), code: '12345678' } })).status).toBe(404);
+    const memberCookie = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110002', password: PASSWORD })).sessionToken}`;
+    expect((await call('POST', '/api/auth/login-email/code', { cookie: memberCookie, body: { email: MEMBER_MAIL, password: PASSWORD } })).status).toBe(404);
   });
 });
 
@@ -180,5 +203,13 @@ describe('the code mail', () => {
     expect(parsed.loginCode).toBe(true);
     expect(parsed.text).toContain('12345678');
     expect(isSignInMail(parsed.subject, parsed.from.address, parsed.text, [])).toBe(true);
+
+    // The code that confirms a member's own address carries the same mark and is a sign-in mail as well.
+    await send({ to: MEMBER_MAIL, code: '87654321', minutes: 10, purpose: 'confirm' });
+    const confirm = await parseRawMail(sent[1]!.raw);
+    expect(confirm.subject).toBe('医薬祭 統合システムのメールアドレスの確認コード');
+    expect(confirm.loginCode).toBe(true);
+    expect(confirm.text).toContain('確認コード: 87654321');
+    expect(isSignInMail(confirm.subject, confirm.from.address, confirm.text, [])).toBe(true);
   });
 });

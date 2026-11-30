@@ -34,6 +34,8 @@ const REASON: Record<string, string> = {
   email_password: 'メールアドレスとパスワード',
   set: '登録',
   cleared: '外した',
+  self_set: '本人が変更',
+  own_email: '本人のアドレスの確認',
 };
 
 const STATUS: Record<LoginActivityResponse['accounts'][number]['status'], string> = { active: '登録済み', pending: '登録待ち', retired: '退会' };

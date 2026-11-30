@@ -120,8 +120,29 @@ export interface AccountServiceOptions {
   emailCode?: EmailCodeSender | null;
 }
 
-/** Sends one login code by e-mail; resolves once the mail server has taken the message. */
-export type EmailCodeSender = (message: { to: string; code: string; minutes: number }) => Promise<void>;
+/**
+ * Sends one code by e-mail; resolves once the mail server has taken the message. `purpose` 'confirm' is the code that
+ * confirms an address a member sets for themselves (2026-12-01); otherwise a login code.
+ */
+export type EmailCodeSender = (message: { to: string; code: string; minutes: number; purpose?: 'login' | 'confirm' }) => Promise<void>;
+
+/** Why a member's change of their own login e-mail was refused (2026-12-01). */
+export class OwnEmailError extends Error {
+  constructor(readonly code: 'unchanged' | 'taken' | 'send_failed' | 'wrong_code') {
+    super(code);
+  }
+}
+
+/** A member's own address waiting for its code (memory only), tied to the session that asked. */
+interface OwnEmailChallenge {
+  sessionHash: string;
+  uid: string;
+  version: number;
+  email: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+}
 
 /** A sign-in by e-mail code in progress (memory only). */
 interface EmailChallenge {
@@ -261,6 +282,8 @@ export class DiscordAccountService {
   private readonly emailSends = new Map<string, number[]>();
   /** Code mails on their way (tests wait for them). */
   private readonly emailDeliveries = new Set<Promise<void>>();
+  /** challenge ID -> a member's own address waiting for its code. */
+  private readonly ownEmailChallenges = new Map<string, OwnEmailChallenge>();
 
   constructor(private readonly o: AccountServiceOptions) {
     this.config = o.config;
@@ -733,6 +756,75 @@ export class DiscordAccountService {
     this.emailDeliveries.add(delivery);
     void delivery.finally(() => this.emailDeliveries.delete(delivery));
     return { challengeId, binding, expiresInSeconds: EMAIL_CODE_MS / 1000 };
+  }
+
+  /**
+   * A member sets or changes their own login e-mail (2026-12-01): the password typed again, then a code sent to the new
+   * address proves it is theirs (no typo, nobody else's). The code works only in the session that asked, for 10 minutes
+   * and 5 tries; mails share the per-account limits of the login codes.
+   */
+  async requestOwnEmailCode(input: { sessionToken: string; password: string; email: string; client?: string | null }): Promise<{ challengeId: string; expiresInSeconds: number }> {
+    const email = this.emailLoginEnabled ? normalizeLoginEmail(input.email) : null;
+    if (!email) reject();
+    const client = input.client ?? null;
+    const { account, sessionHash } = await this.withVerifiedPassword(input.sessionToken, input.password, client);
+    if (isTemporaryStaffAccount(account)) reject();
+    const uid = account.discordUserId;
+    const state = this.o.store.read((s) => ({ current: s.accounts[uid]?.loginEmail ?? null, taken: !!this.findByEmail(s, email!) && this.findByEmail(s, email!)!.discordUserId !== uid }));
+    if (state.current === email) throw new OwnEmailError('unchanged');
+    if (state.taken) throw new OwnEmailError('taken');
+    const now = this.now();
+    const sends = (this.emailSends.get(uid) ?? []).filter((t) => t > now - 3_600_000 && t <= now);
+    if (sends.length >= EMAIL_SENDS_PER_HOUR || sends.some((t) => now - t < EMAIL_SEND_GAP_MS)) throw new AccountError('RATE_LIMITED');
+    this.emailSends.set(uid, [...sends, now]);
+    for (const [id, c] of this.ownEmailChallenges) if (c.expiresAt <= now || c.uid === uid) this.ownEmailChallenges.delete(id);
+    if (this.ownEmailChallenges.size >= EMAIL_CHALLENGES_MAX) throw new AccountError('RATE_LIMITED');
+    const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
+    try {
+      await this.o.emailCode!({ to: email!, code, minutes: EMAIL_CODE_MS / 60_000, purpose: 'confirm' });
+    } catch {
+      this.log('email_code_failed', { account: account.initialLoginId, client, reason: 'send_failed' });
+      throw new OwnEmailError('send_failed');
+    }
+    const challengeId = `oc_${randomBytes(16).toString('hex')}`;
+    this.ownEmailChallenges.set(challengeId, { sessionHash, uid, version: account.version, email: email!, codeHash: this.digest('own-email-code', challengeId, uid, email!, code), expiresAt: this.now() + EMAIL_CODE_MS, attempts: 0 });
+    this.log('email_code_issued', { account: account.initialLoginId, client, reason: 'own_email' });
+    return { challengeId, expiresInSeconds: EMAIL_CODE_MS / 1000 };
+  }
+
+  /**
+   * The code from the mail to the new address, in the session that asked: the address becomes the login e-mail. Sessions
+   * opened with the old address end, except this one, which goes on with the new address.
+   */
+  async confirmOwnEmail(input: { sessionToken: string; challengeId: string; code: string; client?: string | null }): Promise<{ loginEmail: string }> {
+    const client = input.client ?? null;
+    const identity = await this.authenticate(input.sessionToken);
+    const sessionHash = this.digest('session', input.sessionToken);
+    const c = /^oc_[a-f0-9]{32}$/.test(input.challengeId) ? this.ownEmailChallenges.get(input.challengeId) : undefined;
+    if (!c || c.sessionHash !== sessionHash || c.uid !== identity.discordUserId || c.expiresAt <= this.now() || c.attempts >= EMAIL_CODE_TRIES) {
+      this.log('email_code_failed', { account: identity.initialLoginId, client, reason: 'no_code' });
+      throw new OwnEmailError('wrong_code');
+    }
+    if (!/^\d{8}$/.test(input.code) || !same(c.codeHash, this.digest('own-email-code', input.challengeId, c.uid, c.email, input.code))) {
+      c.attempts += 1;
+      if (c.attempts >= EMAIL_CODE_TRIES) this.ownEmailChallenges.delete(input.challengeId);
+      this.log('email_code_failed', { account: identity.initialLoginId, client, reason: 'wrong_code' });
+      throw new OwnEmailError('wrong_code');
+    }
+    this.ownEmailChallenges.delete(input.challengeId);
+    this.o.store.transact((s) => {
+      const a = s.accounts[c.uid];
+      if (!a || a.status !== 'active' || a.version !== c.version || isTemporaryStaffAccount(a)) reject();
+      if (Object.values(s.accounts).some((o) => o.discordUserId !== c.uid && o.status !== 'retired' && o.loginEmail === c.email)) throw new OwnEmailError('taken');
+      a!.loginEmail = c.email;
+      a!.loginEmailSetAt = this.now();
+      a!.loginEmailSetBy = c.uid;
+      // This device stays signed in with the new address; the others opened with the old one end (emailRef no longer matches).
+      const session = s.sessions[sessionHash];
+      if (session?.via) session.emailRef = this.emailRef(c.email);
+    });
+    this.log('login_email_changed', { account: identity.initialLoginId, client, reason: 'self_set' });
+    return { loginEmail: c.email };
   }
 
   /** Waits for the code mails on their way (tests). */

@@ -193,3 +193,46 @@ test('the own account shows the registered address; a server that is off says so
   await page.goto('/#/settings/loginmail');
   await expect(page.getByTestId('login-emails').getByRole('status')).toContainText('まだ有効になっていません');
 });
+
+test('a member changes their own address: password, then the code sent to the new address (phone width)', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let loginEmail: string | null = 'member@example.invalid';
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  await serve(page, {
+    session: () => signedIn(false, loginEmail),
+    posts: async (path, body, route) => {
+      posts.push({ path, body });
+      if (path === '/api/auth/login-email/code') {
+        if (body.password !== 'synthetic-password-0001') return route.fulfill({ status: 401, json: { error: 'unauthenticated', message: 'パスワードが正しくありません。' } });
+        return route.fulfill({ status: 202, json: { ok: true, challengeId: 'oc_' + '3'.repeat(32), expiresInSeconds: 600 } });
+      }
+      if (path === '/api/auth/login-email/confirm') {
+        if (body.code !== '24681357') return route.fulfill({ status: 400, json: { error: 'validation', message: '確認コードが正しくないか、期限が切れています。' } });
+        loginEmail = 'member-new@example.invalid';
+        return route.fulfill({ json: { loginEmail } });
+      }
+      return route.fulfill({ status: 404, json: { error: 'not_found' } });
+    },
+  });
+  await page.goto('/#/settings/account');
+  const own = page.getByTestId('own-login-email');
+  await expect(own).toContainText('いまのアドレス：member@example.invalid');
+
+  await own.getByLabel('新しいメールアドレス').fill('member-new@example.invalid');
+  await own.getByLabel('パスワード（確認のため）').fill('wrong-password');
+  await own.getByRole('button', { name: '確認コードを送る' }).click();
+  await expect(own.getByRole('alert')).toContainText('パスワードが正しくありません');
+  // The address stays for the next try.
+  await expect(own.getByLabel('新しいメールアドレス')).toHaveValue('member-new@example.invalid');
+
+  await own.getByLabel('パスワード（確認のため）').fill('synthetic-password-0001');
+  await own.getByRole('button', { name: '確認コードを送る' }).click();
+  await expect(own.getByRole('status')).toContainText('member-new@example.invalid に確認コードを送りました');
+  await own.getByLabel('確認コード（8 桁）').fill('24681357');
+  await own.getByRole('button', { name: '変更する' }).click();
+  await expect(page.getByTestId('own-login-email-message')).toContainText('member-new@example.invalid にしました');
+  await expect(own).toContainText('いまのアドレス：member-new@example.invalid');
+  await expect(page.locator('.pay-facts')).toContainText('member-new@example.invalid');
+  expect(posts.map((p) => p.path)).toEqual(['/api/auth/login-email/code', '/api/auth/login-email/code', '/api/auth/login-email/confirm']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});

@@ -116,7 +116,7 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
               <button type="button" className="secondary" onClick={() => switchTo('email')} data-testid="email-login-open">
                 メールでログイン
               </button>
-              <p className="hint">Discord や Bot が止まっていて入れないときは、ログイン用に登録したメールアドレスに届くコードで入れます（アドレスの登録は委員会の権限管理者が名簿から行います）。</p>
+              <p className="hint">Discord や Bot が止まっていて入れないときは、ログイン用に登録したメールアドレスに届くコードで入れます（アドレスは、ログインしてから 設定 › アカウント で登録できます。委員会の権限管理者が名簿から登録することもあります）。</p>
             </>
           )}
           <p className="hint">
@@ -252,7 +252,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
               {error}
             </p>
           )}
-          <p className="hint">アドレスが登録されていないときは、何も届きません。登録は委員会の権限管理者に頼んでください。</p>
+          <p className="hint">アドレスが登録されていないときは、何も届きません。登録は、ログインしてから 設定 › アカウント で行うか、委員会の権限管理者に頼んでください。</p>
           <button type="button" className="secondary" onClick={onBack}>
             ログインへ戻る
           </button>

@@ -12,6 +12,8 @@ export const LOGIN_CODE_HEADER = 'X-Iyakusai-Login-Code';
 
 /** Matched by the sign-in mail rule (restricted.ts) as well, so only access administrators would see it in any case. */
 export const LOGIN_CODE_SUBJECT = '医薬祭 統合システムのログインコード';
+/** The code that confirms an address a member sets for themselves (2026-12-01); also a sign-in mail for restricted.ts. */
+export const CONFIRM_CODE_SUBJECT = '医薬祭 統合システムのメールアドレスの確認コード';
 
 export function loginCodeText(code: string, minutes: number): string {
   return [
@@ -27,16 +29,29 @@ export function loginCodeText(code: string, minutes: number): string {
   ].join('\n');
 }
 
+export function confirmCodeText(code: string, minutes: number): string {
+  return [
+    '医薬祭 統合システムで、このアドレスをログイン用のメールアドレスにする手続きがありました。',
+    '',
+    `確認コード: ${code}`,
+    '',
+    `このコードを、手続きを始めた画面に ${minutes} 分以内に入れると、このアドレスでログインできるようになります。`,
+    'コードはだれにも教えないでください。委員会からコードを聞くことはありません。',
+    '',
+    '心当たりがないときは、このメールを捨ててください。コードを入れなければ何も変わりません。',
+  ].join('\n');
+}
+
 /** Sends codes from `from` (a committee mailbox the server sends from) to the registered address. */
 export function emailCodeSender(options: { transport: MailTransport; from: { name: string; address: string }; now?: () => Date }): EmailCodeSender {
   const now = options.now ?? (() => new Date());
-  return async ({ to, code, minutes }) => {
+  return async ({ to, code, minutes, purpose }) => {
     const raw = buildRawMail({
       from: { name: options.from.name, address: options.from.address },
       to: [{ name: null, address: to }],
       cc: [],
-      subject: LOGIN_CODE_SUBJECT,
-      text: loginCodeText(code, minutes),
+      subject: purpose === 'confirm' ? CONFIRM_CODE_SUBJECT : LOGIN_CODE_SUBJECT,
+      text: purpose === 'confirm' ? confirmCodeText(code, minutes) : loginCodeText(code, minutes),
       messageId: newMessageId(options.from.address),
       inReplyTo: null,
       references: [],
