@@ -7,7 +7,8 @@ export const test = base.extend<{ external: string[]; dialogs: string[] }>({
     const external: string[] = [];
     const isLocal = (url: string) => {
       const u = new URL(url);
-      return u.protocol === 'data:' || u.protocol === 'about:' || u.protocol === 'blob:' || u.hostname === '127.0.0.1';
+      // chrome: and chrome-extension: are the browser's own PDF viewer (印刷, print.spec.ts), not the network.
+      return u.protocol === 'data:' || u.protocol === 'about:' || u.protocol === 'blob:' || u.protocol === 'chrome:' || u.protocol === 'chrome-extension:' || u.hostname === '127.0.0.1';
     };
     context.on('request', (req) => {
       if (!isLocal(req.url())) external.push(req.url());
@@ -30,7 +31,7 @@ export const test = base.extend<{ external: string[]; dialogs: string[] }>({
 export { expect };
 
 // The group each grouped module sits in (src/client/navLayout.ts).
-const GROUP_OF: Record<string, string> = { line: 'contact', contacts: 'contact', board: 'contact', site: 'contact', books: 'ops', rental: 'ops', vault: 'ops' };
+const GROUP_OF: Record<string, string> = { line: 'contact', contacts: 'contact', board: 'contact', site: 'contact', books: 'ops', rental: 'ops', vault: 'ops', print: 'ops' };
 
 /**
  * Opens a module from the tabs. A module of a group (連絡・運営) is shown only in the row under the tabs, while its

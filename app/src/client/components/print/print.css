@@ -1,0 +1,41 @@
+/* 印刷 (2026-11-30): its own tab in 運営. The app's own parts (buttons, fields, status lines); no new colours. */
+.main.print-main { width: 100%; max-width: 1020px; margin: 0 auto; display: grid; gap: 14px; align-content: start; }
+.print-tool { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.print-tool h3 { margin: 0; }
+.print-tool .hint { margin: 0; }
+/* The poster tool is a link to its own site: one line beside its button on a wide screen. */
+.print-poster { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
+.print-poster-text { display: grid; gap: 2px; min-width: 0; }
+.print-external { white-space: nowrap; text-decoration: none; }
+.print-file { display: grid; gap: 4px; max-width: 640px; }
+.print-file label { font-size: 14px; font-weight: 700; }
+.print-file-name { margin: 0; overflow-wrap: anywhere; }
+.print-settings { display: grid; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.print-settings > legend { font-weight: 700; padding: 0 4px; }
+.print-settings .field-row input { width: 9em; }
+.print-settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.print-settings fieldset legend { font-size: 14px; font-weight: 700; padding: 0; }
+.print-summary { margin: 0; font-variant-numeric: tabular-nums; }
+.print-dialog-note { margin: 0; }
+.print-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.print-next .status { margin: 0; }
+.print-next-what { font-size: 14px; }
+.print-jobs { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.print-job { display: grid; grid-template-columns: 3.5em minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.print-job.is-next { background: var(--selected); }
+.print-job-no { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+.print-job-what { min-width: 0; overflow-wrap: anywhere; }
+.print-job-state { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.print-job-state.is-done { color: var(--green); }
+.print-job-actions { display: flex; gap: 6px; padding-right: 4px; }
+/* Out of sight but loaded: the browser's PDF viewer prints from it. */
+.print-frame { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
+
+@media (max-width: 700px) {
+  .print-poster { grid-template-columns: 1fr; }
+  .print-poster .print-external { justify-self: start; }
+  .print-job { grid-template-columns: 2.5em minmax(0, 1fr); }
+  .print-job-state { grid-column: 2; }
+  .print-job-actions { grid-column: 2; }
+  .print-job-actions button.small { min-height: 44px; }
+}
