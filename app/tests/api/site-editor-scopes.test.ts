@@ -11,7 +11,8 @@ import type { SiteEditorConfig } from '../../src/server/site-editor/config.js';
 import { ADMIN, seedState, TEST_HOST } from '../helpers.js';
 
 // Splitting the editing by kind of thing (2026-11-30, 編集の分担 G8) over HTTP, with a stand-in for WebGenEngine's
-// server. Synthetic people, departments and pages only.
+// server. site-editor.json turns the split on (`scopes: true`); the last part has it off. Synthetic people,
+// departments and pages only.
 
 const WRITER = 'u-scope-writer'; // the whole site's writer (合成丙課)
 const PUBLISHER = 'u-scope-publisher'; // the whole site's publisher, by name
@@ -26,6 +27,7 @@ const CONFIG: SiteEditorConfig = {
   siteUrl: 'https://site.example.invalid/',
   editors: { everyone: false, departments: ['合成丙課'], userIds: [] },
   publishers: { departments: [], userIds: [PUBLISHER] },
+  scopes: true,
 };
 const rule = (writers: string[], publishers: string[] = []): SiteEditorScopeRule => ({ editors: { everyone: false, departments: writers, userIds: [] }, publishers: { departments: publishers, userIds: [] } });
 
@@ -54,7 +56,7 @@ let dir: string;
 let app: FastifyInstance;
 let store: SiteEditorAccessStore;
 
-async function build() {
+async function build(config: SiteEditorConfig = CONFIG) {
   const seed = await seedState();
   seed.users.push(
     { id: WRITER, displayName: '合成 書く', roleLabel: '合成丙課', email: 'writer@example.invalid', canManageAccess: false },
@@ -63,7 +65,7 @@ async function build() {
     { id: LIAISON, displayName: '合成 乙', roleLabel: '合成乙課', email: 'liaison@example.invalid', canManageAccess: false },
     { id: OUTSIDER, displayName: '合成 外', roleLabel: '合成丁部', email: 'outsider@example.invalid', canManageAccess: false },
   );
-  app = await buildApp({ store: new StateStore(seed, null), listenPort: 5178, clock: () => new Date(NOW).toISOString(), siteEditor: { config: CONFIG, fetch: fakeFetch, access: store } });
+  app = await buildApp({ store: new StateStore(seed, null), listenPort: 5178, clock: () => new Date(NOW).toISOString(), siteEditor: { config, fetch: fakeFetch, access: store } });
 }
 
 /** A saved choice with these kinds of their own (the whole site's rule as in site-editor.json). */
@@ -294,5 +296,50 @@ describe('a kept file with a kind that is not in its shape', () => {
     expect((await post(ADMIN, '/site-editor/api/pages/top/load', {})).status).toBe(200);
     expect((await post(WRITER, '/site-editor/api/pages/part-header/load', {})).status).toBe(200);
     expect(Object.keys((await call(ADMIN, 'GET', '/api/site-editor/access')).json.access.scopes)).toEqual(['pages']);
+  });
+});
+
+describe('with the split off in site-editor.json (no `scopes`, or false)', () => {
+  const OFF: SiteEditorConfig = { ...CONFIG, scopes: false };
+  const kept = { 'type:exhibitor': { ...rule(['合成甲部'], ['合成甲部']), label: '合成の出展' }, pages: rule(['合成甲部']) };
+  const whole = { editors: CONFIG.editors, publishers: CONFIG.publishers };
+
+  it("lets kinds kept in the file do nothing: the whole site's rule for everything, asking nothing more", async () => {
+    save(kept);
+    const absent: SiteEditorConfig = { upstream: CONFIG.upstream, key: CONFIG.key, siteUrl: CONFIG.siteUrl, editors: CONFIG.editors, publishers: CONFIG.publishers };
+    for (const config of [OFF, absent]) {
+      await app?.close();
+      seen = [];
+      await build(config);
+      expect((await post(PLANNER, '/site-editor/api/pages/data-exhibitor-a/draft')).json.message).toBe('Webサイトを編集する権限がありません。権限管理者に依頼してください。');
+      expect((await post(WRITER, '/site-editor/api/pages/data-exhibitor-a/draft')).status).toBe(200);
+      expect((await post(WRITER, '/site-editor/api/pages/about/draft')).status).toBe(200);
+      expect((await post(PLANNER, '/site-editor/api/pages/about/draft')).status).toBe(403);
+      expect(lists()).toEqual([]);
+      expect((await call(PLANNER, 'GET', '/api/site-editor/meta')).json).toEqual({ enabled: true, canEdit: false, canPublish: false, canAdminister: false, editorUrl: null, siteUrl: null });
+      expect((await call(WRITER, 'GET', '/api/site-editor/meta')).json).toEqual({ enabled: true, canEdit: true, canPublish: false, canAdminister: false, editorUrl: '/site-editor/editor/posts.html', siteUrl: 'https://site.example.invalid/' });
+      const access = (await call(ADMIN, 'GET', '/api/site-editor/access')).json;
+      expect(Object.keys(access).sort()).toEqual(['access', 'choices']);
+      expect(Object.keys(access.access).sort()).toEqual(['editors', 'publishers', 'updatedAt', 'updatedByName', 'version']);
+    }
+  });
+
+  it('refuses a save with kinds (409), keeps the kinds in the file on a save without them, and they apply once it is on', async () => {
+    save(kept);
+    await build(OFF);
+    const refused = await call(ADMIN, 'PUT', '/api/site-editor/access', { ...whole, scopes: {}, expectedVersion: 2 });
+    expect(refused.status).toBe(409);
+    expect(refused.json.message).toContain('このサーバーでは、範囲ごとに分けられません');
+    const saved = await call(ADMIN, 'PUT', '/api/site-editor/access', { ...whole, editors: { everyone: true, departments: [], userIds: [] }, expectedVersion: 2 });
+    expect(saved.status).toBe(200);
+    expect(saved.json.access.scopes).toBeUndefined();
+    expect(JSON.parse(readFileSync(path.join(dir, 'site-editor-access.json'), 'utf8')).scopes).toEqual(kept);
+    // Turned on: the kinds kept apply, and the screen is told it may split.
+    await app.close();
+    await build();
+    expect((await post(PLANNER, '/site-editor/api/pages/data-exhibitor-a/draft')).status).toBe(200);
+    const access = (await call(ADMIN, 'GET', '/api/site-editor/access')).json;
+    expect(access.scopesEnabled).toBe(true);
+    expect(Object.keys(access.access.scopes).sort()).toEqual(['pages', 'type:exhibitor']);
   });
 });

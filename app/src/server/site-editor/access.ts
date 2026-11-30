@@ -85,7 +85,8 @@ export class SiteEditorAccessStore {
 
 /**
  * The lists that apply now: the saved choice, else the configuration's (which has no kinds of its own). `scopes` is
- * there only when some kind has a rule of its own, so the answer without them is the one before 2026-11-30.
+ * there only when some kind has a rule of its own and site-editor.json turns the split on (`scopes: true`); without
+ * them the answer is the one before 2026-11-30. Kinds kept while it is off stay in the file, unused.
  */
 export function effectiveAccess(config: SiteEditorConfig, store: SiteEditorAccessStore | null, nameOf: (userId: string) => string): SiteEditorAccess {
   const saved = store?.read() ?? null;
@@ -93,7 +94,7 @@ export function effectiveAccess(config: SiteEditorConfig, store: SiteEditorAcces
     return {
       editors: saved.editors,
       publishers: saved.publishers,
-      ...(Object.keys(saved.scopes).length > 0 ? { scopes: saved.scopes } : {}),
+      ...(config.scopes === true && Object.keys(saved.scopes).length > 0 ? { scopes: saved.scopes } : {}),
       version: saved.version,
       updatedAt: saved.updatedAt || null,
       updatedByName: saved.updatedBy ? nameOf(saved.updatedBy) : null,

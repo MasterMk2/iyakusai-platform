@@ -181,6 +181,8 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
     const people = deps.members();
     return {
       access: accessNow(),
+      // The split by kind of thing is offered only where site-editor.json turns it on (config.ts).
+      ...(config.scopes === true ? { scopesEnabled: true as const } : {}),
       choices: {
         departments: [...new Set(people.flatMap((p) => p.departments))].sort(compareDepartments),
         people: [...people].sort((a, b) => a.name.localeCompare(b.name, 'ja')),
@@ -198,12 +200,14 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
     const b = deps.parse(accessBody, request.body);
     const store = runtime.access;
     if (!store) throw new DomainError('conflict', 'このサーバーでは、書ける人・公開できる人を画面から変えられません（site-editor.json で決めています）。');
+    if (b.scopes !== undefined && config.scopes !== true) throw new DomainError('conflict', 'このサーバーでは、範囲ごとに分けられません（site-editor.json で有効になっていません）。全体の書ける人・公開できる人だけを保存してください。');
     const current = accessNow();
     if (current.version !== b.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に変更しました。読み込み直してから、もう一度選んでください。');
     // A new choice names today's members and their departments; a name already chosen may stay (someone who left, a
     // department whose role was renamed), so a save never fails over it. The same for every kind's own rule.
     const people = deps.members();
-    const currentScopes = current.scopes ?? {};
+    // The kinds as kept, also while the split is off (they stay for when it is turned on again).
+    const currentScopes = store.read()?.scopes ?? {};
     const nextScopes = b.scopes ?? currentScopes;
     const rulesNow = [current, ...Object.values(currentScopes)];
     const rulesNext = [b, ...Object.values(nextScopes)];

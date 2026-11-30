@@ -25,6 +25,10 @@ import { parseKeyMaterial } from '../tasks/signing.js';
 //   a user ID is the account's ID (iy-…, the 「ログインID」 of the account screen), not the student ID. These are the
 //   first lists only: once the access administrators choose on the settings screen, site-editor-access.json applies
 //   (access.ts).
+// - scopes (2026-11-30, 編集の分担 G8): true lets the access administrators split the editing by kind of thing
+//   (scopes.ts). Absent or false: the screen offers no split and a split kept in site-editor-access.json does not
+//   apply, so everything is as before. Turn it on only with an editor's server that shows the app's refusal of
+//   opening a page (docs/site-editor.md §3.1): an older one falls back to saving in the browser instead.
 
 export const SITE_EDITOR_CONFIG_FILE = 'site-editor.json';
 
@@ -40,9 +44,11 @@ export interface SiteEditorConfig {
   siteUrl: string | null;
   editors: SiteEditorPeople & { everyone: boolean };
   publishers: SiteEditorPeople;
+  /** The editing may be split by kind of thing (2026-11-30); absent or false: it may not. */
+  scopes?: boolean;
 }
 
-const KNOWN = new Set(['version', 'upstream', 'keyFile', 'siteUrl', 'editors', 'publishers']);
+const KNOWN = new Set(['version', 'upstream', 'keyFile', 'siteUrl', 'editors', 'publishers', 'scopes']);
 const PEOPLE_KNOWN = new Set(['departments', 'userIds']);
 const EDITORS_KNOWN = new Set(['everyone', 'departments', 'userIds']);
 // eslint-disable-next-line no-control-regex
@@ -115,6 +121,7 @@ export function validateSiteEditorConfig(raw: unknown, key: Buffer): SiteEditorC
   const unknown = Object.keys(o).filter((k) => !KNOWN.has(k));
   if (unknown.length > 0) throw new ConfigError(`${SITE_EDITOR_CONFIG_FILE} に知らない項目があります: ${unknown.join(', ')}`);
   if (o.version !== 1) throw new ConfigError(`${SITE_EDITOR_CONFIG_FILE} の version は 1 にしてください。`);
+  if (o.scopes !== undefined && typeof o.scopes !== 'boolean') throw new ConfigError(`${SITE_EDITOR_CONFIG_FILE} の scopes は true か false にしてください。`);
   const editors = peopleOf(o.editors, 'editors', EDITORS_KNOWN);
   return {
     upstream: upstreamOf(o.upstream),
@@ -122,6 +129,7 @@ export function validateSiteEditorConfig(raw: unknown, key: Buffer): SiteEditorC
     siteUrl: siteUrlOf(o.siteUrl),
     editors: { everyone: editors.everyone ?? false, departments: editors.departments, userIds: editors.userIds },
     publishers: peopleOf(o.publishers, 'publishers'),
+    ...(o.scopes === true ? { scopes: true } : {}),
   };
 }
 

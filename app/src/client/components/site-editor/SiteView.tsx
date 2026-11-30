@@ -304,8 +304,14 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
     [refresh],
   );
   const loaded = useLoader(load);
-  // The data types, as the editor's server declares them (a server without them, or an older one, has none).
-  const loadTypes = useCallback((signal: AbortSignal) => api<{ ok?: boolean; types?: { id: string; label: string }[] }>('GET', `${SITE_EDITOR_PREFIX}/api/ping`, undefined, signal), []);
+  // The split by kind of thing, where the server turns it on (site-editor.json `scopes`); else the screen is as before.
+  const scopesOn = loaded.data?.scopesEnabled === true;
+  // The data types, as the editor's server declares them (a server without them, or an older one, has none). Asked
+  // only where the split is on.
+  const loadTypes = useCallback(
+    (signal: AbortSignal) => (scopesOn ? api<{ ok?: boolean; types?: { id: string; label: string }[] }>('GET', `${SITE_EDITOR_PREFIX}/api/ping`, undefined, signal) : Promise.resolve(null)),
+    [scopesOn],
+  );
   const ping = useLoader(loadTypes);
   const types: TypesState = ping.error
     ? { state: 'error', retry: ping.retry }
@@ -344,7 +350,7 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
       }),
     );
     try {
-      await api<SiteEditorAccessResponse>('PUT', '/api/site-editor/access', { editors: draft.editors, publishers: draft.publishers, scopes, expectedVersion: data.access.version });
+      await api<SiteEditorAccessResponse>('PUT', '/api/site-editor/access', { editors: draft.editors, publishers: draft.publishers, ...(scopesOn ? { scopes } : {}), expectedVersion: data.access.version });
       setMessage({ text: '保存しました。次に開いたときから効きます。', ok: true });
       setRefresh((n) => n + 1);
       onSaved();
@@ -380,7 +386,7 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
         <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="名前や部局で絞り込む" />
       </label>
 
-      <ScopeRules scopes={draft.scopes} onChange={(scopes) => setDraft({ ...draft, scopes })} whole={draft} types={types} choices={choices} />
+      {scopesOn && <ScopeRules scopes={draft.scopes} onChange={(scopes) => setDraft({ ...draft, scopes })} whole={draft} types={types} choices={choices} />}
 
       <div className="site-access-actions">
         <button type="button" onClick={() => void save()} disabled={!changed || saving} data-testid="site-access-save">

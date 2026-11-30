@@ -72,6 +72,11 @@ export interface SiteEditorAccess extends SiteEditorRule {
 
 export interface SiteEditorAccessResponse {
   access: SiteEditorAccess;
+  /**
+   * The editing may be split by kind of thing on this server (site-editor.json `scopes: true`, 2026-11-30); absent: the
+   * screen offers no split.
+   */
+  scopesEnabled?: true;
   choices: {
     departments: string[];
     people: { id: string; name: string; departments: string[] }[];

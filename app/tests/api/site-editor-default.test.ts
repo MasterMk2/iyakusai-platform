@@ -11,8 +11,9 @@ import { ADMIN, seedState, TEST_HOST } from '../helpers.js';
 
 // The website editor's relay without kinds of their own (2026-11-30, 編集の分担 G8): every path for every kind of
 // person gives the answer it gave before the split, and the editor's server is asked exactly what it was asked before
-// (one request per request let through, none for one refused). Three ways to have no kinds: no saved choice, a saved
-// choice from before (no `scopes`), and a saved choice with `scopes: {}`. Synthetic people and pages only.
+// (one request per request let through, none for one refused). Four ways to have no kinds that apply: no saved choice,
+// a saved choice from before (no `scopes`), a saved choice with `scopes: {}`, and kinds kept in the file while
+// site-editor.json does not turn the split on. Synthetic people and pages only.
 // MATRIX_OUT=<file> writes the table, so the same file run on an older version can be compared with it.
 
 const WRITER = 'u-default-writer';
@@ -113,10 +114,14 @@ beforeAll(async () => {
   const saved = { editors: CONFIG.editors, publishers: CONFIG.publishers, updatedAt: '2026-11-29T00:00:00.000Z', updatedBy: ADMIN };
   writeFileSync(path.join(dir, 'before.json'), JSON.stringify({ ...saved, version: 3 }));
   writeFileSync(path.join(dir, 'empty.json'), JSON.stringify({ ...saved, scopes: {}, version: 3 }));
+  // Kinds of their own kept in the file, but site-editor.json does not turn the split on (CONFIG has no `scopes`).
+  const kinds = { editors: { everyone: false, departments: ['合成丁部'], userIds: [] }, publishers: { departments: ['合成丁部'], userIds: [] } };
+  writeFileSync(path.join(dir, 'kept.json'), JSON.stringify({ ...saved, scopes: { posts: kinds, pages: kinds, parts: kinds, 'type:exhibitor': kinds }, version: 3 }));
   for (const [name, store] of [
     ['none', null],
     ['saved before the split', new SiteEditorAccessStore(path.join(dir, 'before.json'))],
     ['saved with no kinds', new SiteEditorAccessStore(path.join(dir, 'empty.json'))],
+    ['kinds kept with the split off', new SiteEditorAccessStore(path.join(dir, 'kept.json'))],
   ] as const) {
     const app = await build(store);
     tables[name] = await table(app);
@@ -127,9 +132,10 @@ beforeAll(async () => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('the relay without kinds of their own (2026-11-30)', () => {
-  it('answers the same whether there is no saved choice, one from before, or one with no kinds', () => {
+  it('answers the same whether there is no saved choice, one from before, one with no kinds, or kinds kept with the split off', () => {
     expect(tables['saved before the split']).toEqual(tables.none);
     expect(tables['saved with no kinds']).toEqual(tables.none);
+    expect(tables['kinds kept with the split off']).toEqual(tables.none);
   });
 
   it('lets each kind of person do what the whole site\'s rule says, on every path, and asks the editor\'s server once per request let through', () => {

@@ -4,17 +4,20 @@ import { expect, test } from './fixtures.js';
 
 // 範囲ごとに分ける on the Webサイト tab (2026-11-30, 編集の分担 G8). The server is a stand-in (page.route): the Discord
 // login's answers, the editor's meta and lists, its ping (with the data types, or without), and who may write and
-// publish. Every name and ID is synthetic.
+// publish, on a server that turns the split on (scopesEnabled) or not. Every name and ID is synthetic.
 
 const NOBODY = { departments: [], userIds: [] };
 
-async function open(page: Page, o: { types?: { id: string; label: string }[] | 'down'; scopes?: SiteEditorAccess['scopes']; meta?: Partial<SiteEditorMetaResponse> } = {}) {
+async function open(page: Page, o: { types?: { id: string; label: string }[] | 'down'; scopes?: SiteEditorAccess['scopes']; meta?: Partial<SiteEditorMetaResponse>; off?: boolean } = {}) {
   const puts: unknown[] = [];
+  const calls: string[] = [];
+  const on = o.off ? {} : { scopesEnabled: true as const };
   let access: SiteEditorAccess = { editors: { everyone: true, departments: [], userIds: [] }, publishers: NOBODY, ...(o.scopes ? { scopes: o.scopes } : {}), version: 3, updatedAt: null, updatedByName: null };
   await page.route(/\/(api|site-editor)\//, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const respond = (json: unknown, status = 200) => route.fulfill({ status, json });
+    calls.push(`${request.method()} ${path}`);
     const admin = !o.meta;
     switch (`${request.method()} ${path}`) {
       case 'GET /api/session':
@@ -39,6 +42,7 @@ async function open(page: Page, o: { types?: { id: string; label: string }[] | '
       case 'GET /api/site-editor/access':
         return respond({
           access,
+          ...on,
           choices: { departments: ['合成甲部', '合成乙課', '合成丙課'], people: [{ id: 'iy-000009', name: '合成 次郎', departments: ['合成甲部'] }] },
         } satisfies SiteEditorAccessResponse);
       case 'PUT /api/site-editor/access': {
@@ -46,15 +50,27 @@ async function open(page: Page, o: { types?: { id: string; label: string }[] | '
         puts.push(body);
         access = { ...access, editors: body.editors, publishers: body.publishers, scopes: body.scopes, version: access.version + 1, updatedAt: '2026-11-30T10:00:00.000Z', updatedByName: '合成 次郎' };
         if (Object.keys(access.scopes ?? {}).length === 0) delete access.scopes;
-        return respond({ access, choices: { departments: ['合成甲部', '合成乙課', '合成丙課'], people: [{ id: 'iy-000009', name: '合成 次郎', departments: ['合成甲部'] }] } });
+        return respond({ access, ...on, choices: { departments: ['合成甲部', '合成乙課', '合成丙課'], people: [{ id: 'iy-000009', name: '合成 次郎', departments: ['合成甲部'] }] } });
       }
       default:
         return respond({ error: 'not_found' }, 404);
     }
   });
   await page.goto('/#/site');
-  return { puts };
+  return { puts, calls };
 }
+
+test('on a server that does not turn the split on, the screen is as before: no kinds, no ping, a save without them', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { puts, calls } = await open(page, { off: true, types: [{ id: 'exhibitor', label: '合成の出展' }] });
+  await expect(page.getByTestId('site-access')).toBeVisible();
+  await expect(page.getByTestId('site-scopes')).toHaveCount(0);
+  await page.getByRole('radio', { name: '選んだ部局と人だけ' }).check();
+  await page.getByTestId('site-access-save').click();
+  await expect(page.getByText('保存しました。次に開いたときから効きます。')).toBeVisible();
+  expect(puts).toEqual([{ editors: { everyone: false, departments: [], userIds: [] }, publishers: NOBODY, expectedVersion: 3 }]);
+  expect(calls).not.toContain('GET /site-editor/api/ping');
+});
 
 test('an access administrator splits a data type off for a department, and takes a kind back to the whole site\'s rule', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
