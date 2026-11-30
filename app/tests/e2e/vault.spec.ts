@@ -107,11 +107,12 @@ test('a member opens the tab after typing the password again, copies a password,
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page, { fresh: false });
-  // The book is the last link of the row under the tabs (運営's modules, 2026-11-29), marked while it is shown;
-  // 運営 is marked too.
+  // The book is in the row under the tabs (運営's modules, 2026-11-29), just before 印刷 (2026-11-30), marked while
+  // it is shown; 運営 is marked too.
   const tab = page.getByTestId('nav-vault');
   await expect(tab).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#nav-menu-ops a').last()).toHaveAttribute('data-testid', 'nav-vault');
+  await expect(page.locator('#nav-menu-ops a').nth(-2)).toHaveAttribute('data-testid', 'nav-vault');
+  await expect(page.locator('#nav-menu-ops a').last()).toHaveAttribute('data-testid', 'nav-print');
   await expect(page.getByTestId('nav-sub').getByTestId('nav-vault')).toBeVisible();
   await expect(page.locator('.nav-group[data-group="ops"]')).toHaveClass(/is-current/);
   // Past the window: the password first, and no list is asked for until it is typed.
@@ -310,9 +311,12 @@ for (const width of [375, 320]) {
     await expect(page.getByTestId('vault-entry')).toHaveCount(1);
     expect((await page.getByTestId('vault-copy').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // The book is shown, so 運営 is marked and its modules are the row under the tabs: the book's link is the last.
+    // The book is shown, so 運営 is marked and its modules are the row under the tabs: the book's link, then 印刷.
     await expect(page.locator('.nav-group[data-group="ops"]')).toHaveClass(/is-current/);
-    await expect(page.getByTestId('nav-sub').locator('a').last()).toHaveAttribute('data-testid', 'nav-vault');
+    await expect(page.getByTestId('nav-sub').locator('a').nth(-2)).toHaveAttribute('data-testid', 'nav-vault');
+    await expect(page.getByTestId('nav-sub').locator('a').last()).toHaveAttribute('data-testid', 'nav-print');
+    const print = await page.getByTestId('nav-print').boundingBox();
+    expect(print!.x + print!.width).toBeLessThanOrEqual(width);
     const tab = await page.getByTestId('nav-vault').boundingBox();
     expect(tab!.x + tab!.width).toBeLessThanOrEqual(width);
   });

@@ -167,6 +167,9 @@ function SplitPrint() {
 
   const printJob = async (job: PrintJob) => {
     if (!loaded || busy !== null) return;
+    // The button pressed keeps the focus, so that Enter prints the next job (the frame is out of sight). The buttons
+    // are not disabled while a job is made (a disabled button drops the focus); a press meanwhile does nothing.
+    const pressed = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setBusy(job.number);
     setPrintError(null);
     try {
@@ -187,9 +190,9 @@ function SplitPrint() {
         el.onload = null;
         if (previous) URL.revokeObjectURL(previous);
         try {
-          el.contentWindow!.focus();
           el.contentWindow!.print();
           record(job, forKey);
+          pressed?.focus();
         } catch {
           setPrintError('このブラウザでは印刷画面を出せませんでした。「保存」したPDFを開いて印刷するか、Chrome か Edge で開いてください。');
         }
@@ -331,7 +334,7 @@ function SplitPrint() {
               <div className="print-next">
                 {nextJob ? (
                   <>
-                    <button type="button" onClick={() => void printJob(nextJob)} disabled={busy !== null} data-testid="print-next">
+                    <button type="button" onClick={() => void printJob(nextJob)} aria-disabled={busy !== null} data-testid="print-next">
                       {busy === nextJob.number ? '用意しています…' : `ジョブ ${nextJob.number} を印刷`}
                     </button>
                     <span className="print-next-what">
@@ -372,7 +375,7 @@ function SplitPrint() {
                       <span className="print-job-what">{describeJob(job)}</span>
                       <span className={`print-job-state${done ? ' is-done' : ''}`}>{done ? '印刷画面を出した' : job.number === next ? '次' : ''}</span>
                       <span className="print-job-actions">
-                        <button type="button" className="secondary small" onClick={() => void printJob(job)} disabled={busy !== null} aria-label={`ジョブ ${job.number} を印刷`}>
+                        <button type="button" className="secondary small" onClick={() => void printJob(job)} aria-disabled={busy !== null} aria-label={`ジョブ ${job.number} を印刷`}>
                           印刷
                         </button>
                         <button type="button" className="secondary small" onClick={() => void saveJob(job)} aria-label={`ジョブ ${job.number} をPDFで保存`}>

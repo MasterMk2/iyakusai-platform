@@ -36,20 +36,23 @@ async function open(page: Page, hash: string) {
 
 // Rental sits in the 運営 group (2026-11-23), whose modules show in the row under the tabs only while one of them
 // is shown (2026-11-29). In use: the group is there and its row, seen from 会計, offers 物品貸出; the settings are then
-// opened again. (Here the group holds 会計 and 物品貸出: this person has no password book.)
+// opened again. (Here the group holds 会計, 物品貸出 and 印刷: this person has no password book.)
 async function expectRentalOffered(page: Page) {
   await page.getByTestId('nav-group-ops').click();
   await expect(page).toHaveURL(/#\/books$/);
-  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '物品貸出']);
+  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '物品貸出', '印刷']);
   await page.goto('/#/settings/features');
   await expect(page.getByTestId('features')).toBeVisible();
 }
 
-// Stopped: 会計 is left alone, so it stands as a tab of its own; there is no 運営 group and no link to rental.
+// Stopped: no link to rental. 運営 keeps 会計 and 印刷 (2026-11-30; until then 会計 was left alone, as a tab of its own).
 async function expectRentalGone(page: Page) {
-  await expect(page.getByTestId('nav-group-ops')).toHaveCount(0);
-  await expect(page.getByTestId('nav-books')).toBeVisible();
   await expect(page.getByTestId('nav-rental')).toHaveCount(0);
+  const back = page.url();
+  await page.getByTestId('nav-group-ops').click();
+  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '印刷']);
+  await expect(page.getByTestId('nav-rental')).toHaveCount(0);
+  await page.goto(back);
 }
 
 test('stopping asks once with what is out, takes the tab away, and starting again brings it back', async ({ page }) => {

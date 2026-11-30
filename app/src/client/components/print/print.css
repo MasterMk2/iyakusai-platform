@@ -28,6 +28,8 @@
 .print-job-state { font-size: 14px; color: var(--muted); white-space: nowrap; }
 .print-job-state.is-done { color: var(--green); }
 .print-job-actions { display: flex; gap: 6px; padding-right: 4px; }
+/* While a job is made: the buttons keep the focus (Enter goes on to the next job), so they are not disabled. */
+.print-tool button[aria-disabled='true'] { opacity: 0.55; cursor: progress; }
 /* Out of sight but loaded: the browser's PDF viewer prints from it. */
 .print-frame { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
 

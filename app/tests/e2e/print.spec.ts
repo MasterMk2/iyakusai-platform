@@ -15,6 +15,16 @@ async function samplePdf(pages: number): Promise<Buffer> {
 }
 
 async function start(page: Page) {
+  // The headless browser has no print dialog, and its PDF viewer crashes the page a moment after print(): in the
+  // frame of a job (a blob: document), print() only counts. Whether the dialog prints the pages is checked by hand.
+  await page.addInitScript(() => {
+    if (location.protocol === 'blob:') {
+      window.print = () => {
+        const top = window.top as Window & { __prints?: number };
+        top.__prints = (top.__prints ?? 0) + 1;
+      };
+    }
+  });
   await resetSample(page);
   await loginAs(page, 'u-editor-a');
 }
@@ -28,11 +38,10 @@ async function watchViolations(page: Page): Promise<string[]> {
   return violations;
 }
 
-// The full Chromium (new headless) has the PDF viewer that prints the job; the headless shell has none, and its
-// frame never loads a PDF (the screen then says the print dialog did not open, as for a browser that saves PDFs).
-test.use({ channel: 'chromium' });
-
 const pdfFile = async (name: string, pages: number) => ({ name, mimeType: 'application/pdf', buffer: await samplePdf(pages) });
+
+// The full Chromium (new headless) has the PDF viewer that prints the job (without it: print-no-viewer.spec.ts).
+test.use({ channel: 'chromium' });
 
 test('a long PDF in small jobs: the plan, the next job to print, a saved job and going on after a reload', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -75,8 +84,15 @@ test('a long PDF in small jobs: the plan, the next job to print, a saved job and
   const frame = page.locator('iframe.print-frame');
   await expect(frame).toHaveAttribute('src', /^blob:/);
   await expect(page.getByTestId('print-next')).toHaveText('ジョブ 2 を印刷', { timeout: 20_000 });
+  expect(await page.evaluate(() => (window as Window & { __prints?: number }).__prints)).toBe(1);
   await expect(page.getByTestId('print-job').nth(0)).toContainText('印刷画面を出した');
   await expect(page.getByTestId('print-error')).toHaveCount(0);
+  // The repeated action stays on the keyboard: the button keeps the focus, and Enter prints the next job.
+  await expect(page.getByTestId('print-next')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('print-next')).toHaveText('ジョブ 3 を印刷', { timeout: 20_000 });
+  expect(await page.evaluate(() => (window as Window & { __prints?: number }).__prints)).toBe(2);
+  await expect(page.getByTestId('print-next')).toBeFocused();
 
   // 保存: job 4 is page 31 and its blank back, named after the PDF.
   const download = page.waitForEvent('download');
@@ -91,14 +107,14 @@ test('a long PDF in small jobs: the plan, the next job to print, a saved job and
   await page.getByTestId('print-file').setInputFiles(file);
   await expect(page.getByTestId('print-copies')).toHaveValue('20');
   await expect(page.getByTestId('print-duplex-long')).toBeChecked();
-  await expect(page.getByTestId('print-next')).toHaveText('ジョブ 2 を印刷');
-  await expect(page.getByTestId('print-resumed')).toContainText('ジョブ 2 から');
+  await expect(page.getByTestId('print-next')).toHaveText('ジョブ 3 を印刷');
+  await expect(page.getByTestId('print-resumed')).toContainText('ジョブ 3 から');
   // Other settings number the jobs differently: they start from the first, and 9 a job is 8 on both sides.
   await page.getByTestId('print-chunk').fill('9');
   await expect(page.getByTestId('print-summary')).toContainText('両面なので 8 ページずつにしました');
   await expect(page.getByTestId('print-next')).toHaveText('ジョブ 1 を印刷');
   await page.getByTestId('print-chunk').fill('10');
-  await expect(page.getByTestId('print-next')).toHaveText('ジョブ 2 を印刷');
+  await expect(page.getByTestId('print-next')).toHaveText('ジョブ 3 を印刷');
   await page.getByTestId('print-start-over').click();
   await expect(page.getByTestId('print-next')).toHaveText('ジョブ 1 を印刷');
 
