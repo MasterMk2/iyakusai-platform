@@ -229,8 +229,9 @@
     }, 5000);
   }
 
-  // /api/ のダウンロードと物品貸出の画面（/rental）は、github.io の直下を指して開けないので止める。GATCHAN（/gatchan/）は
-  // ログインした委員だけに配るもので、公開デモには載せない（2026-11-30）。
+  // /api/ のダウンロードと物品貸出の画面（/rental）は、github.io の直下を指して開けないので止める。GATCHAN（/gatchan/）と
+  // 封筒印刷ツール（/envelope/）は、ログインした委員だけに配るもので、公開デモには載せない（2026-11-30）。
+  const memberOnly = (pathname) => ['/gatchan', '/envelope'].some((p) => pathname === p || pathname.startsWith(`${p}/`));
   document.addEventListener(
     'click',
     (event) => {
@@ -238,9 +239,9 @@
       if (!a) return;
       const url = new URL(a.href, window.location.href);
       if (url.origin !== window.location.origin) return;
-      if (url.pathname.startsWith('/api/') || url.pathname === '/rental' || url.pathname.startsWith('/rental/') || url.pathname === '/gatchan' || url.pathname.startsWith('/gatchan/')) {
+      if (url.pathname.startsWith('/api/') || url.pathname === '/rental' || url.pathname.startsWith('/rental/') || memberOnly(url.pathname)) {
         event.preventDefault();
-        showNotice('公開デモでは、ファイルのダウンロード・物品貸出の画面・GATCHAN は使えません。');
+        showNotice('公開デモでは、ファイルのダウンロード・物品貸出の画面・GATCHAN・封筒印刷ツールは使えません。');
       }
     },
     true,

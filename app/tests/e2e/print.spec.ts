@@ -57,9 +57,12 @@ test('a long PDF in small jobs: the plan, the next job to print, a saved job and
   await expect(page).toHaveTitle('印刷｜医薬祭 委員会アプリ');
   await expect(page.getByTestId('nav-print')).toHaveAttribute('aria-current', 'page');
 
-  // The poster tool is served by this app (gatchan.spec.ts); the Windows app is a link to its own site. Both in a new tab.
+  // The poster and envelope tools are served by this app (gatchan.spec.ts, envelope.spec.ts); the Windows app is a link to
+  // its own site. All in a new tab.
   await expect(page.getByTestId('print-gatchan')).toHaveAttribute('href', '/gatchan/');
   await expect(page.getByTestId('print-gatchan')).toHaveAttribute('target', '_blank');
+  await expect(page.getByTestId('print-envelope')).toHaveAttribute('href', '/envelope/');
+  await expect(page.getByTestId('print-envelope')).toHaveAttribute('target', '_blank');
   await expect(page.getByTestId('print-komagire-windows')).toHaveAttribute('href', 'https://freedomflight.jp/komagire/');
 
   const file = await pdfFile('手引き.pdf', 31);

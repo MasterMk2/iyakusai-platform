@@ -41,6 +41,7 @@
 ## あとから取り込んだビルド済みのもの
 
 - `app/vendor/gatchan/`（2026-11-30）：大判ポスターの分割印刷 GATCHAN v0.3.0 のビルド済み一式。公開中の版と全ファイルの SHA-256 が一致することを確かめて取り込んだ（委員長の了解あり）。ソースはこのリポジトリに無い。GATCHAN 本体はこのリポジトリと同じ MIT（2026-11-30 委員長了承）、依存部分はそれぞれの表示のライセンス。由来・置き換え方は `app/vendor/gatchan.README.md`。
+- `app/vendor/envelope/`（2026-11-30）：封筒の宛名印刷（封筒印刷ツール。委員会のツール iyakusai-envelope、MIT）の `88d905b` から、動かすのに要る 25 ファイル。公開中の版と全ファイルの SHA-256 が一致することを確かめて取り込み、同梱の部品のライセンス表示（`THIRD_PARTY_NOTICES.txt`）を足した。正本は iyakusai-envelope。由来・置き換え方は `app/vendor/envelope.README.md`。
 
 ## 公開していないもの
 

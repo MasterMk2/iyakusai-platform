@@ -93,6 +93,8 @@ export interface ServerConfig {
   staticDir: string;
   /** GATCHAN's built files (SMM_GATCHAN_DIR, default dist/gatchan). */
   gatchanDir: string;
+  /** The envelope tool's files (SMM_ENVELOPE_DIR, default dist/envelope). */
+  envelopeDir: string;
   auth: AuthConfig;
   line: LineConfig;
   tasks: TaskGatewayConfig;
@@ -393,6 +395,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
     dataFile: resolve(env.SMM_DATA_FILE ?? 'data/demo-state.json'),
     staticDir: resolve(env.SMM_STATIC_DIR ?? 'dist/client'),
     gatchanDir: resolve(env.SMM_GATCHAN_DIR ?? 'dist/gatchan'),
+    envelopeDir: resolve(env.SMM_ENVELOPE_DIR ?? 'dist/envelope'),
   };
   if (mode !== 'discord' && env.SMM_DISCORD_AUTH_CONFIG !== undefined) throw new ConfigError('SMM_DISCORD_AUTH_CONFIG は SMM_AUTH_MODE=discord でのみ指定できます。');
   if (mode !== 'discord' && env.SMM_BOT_DATASOURCE_KEY_FILE !== undefined) throw new ConfigError('SMM_BOT_DATASOURCE_KEY_FILE は SMM_AUTH_MODE=discord でのみ指定できます。');

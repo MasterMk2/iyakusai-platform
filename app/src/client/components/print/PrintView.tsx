@@ -5,15 +5,18 @@ import { forgetProgress, loadProgress, progressKey, saveProgress } from './progr
 import './print.css';
 
 /**
- * The 印刷 tab (2026-11-30): the committee's two printing tools, both in the browser.
+ * The 印刷 tab (2026-11-30): the committee's printing tools, all in the browser.
  * - 小分け印刷: a long PDF cut into small jobs, printed one after another (the Windows app Komagire, in the browser).
  *   A browser cannot send to the printer by itself or wait for the printer's queue: each job opens the browser's
  *   print dialog, and the person presses 印刷 there. The PDF stays on this device.
  * - ポスター分割: GATCHAN, which runs in the browser too, served by this app at /gatchan/ to signed-in members
  *   (src/server/gatchan/routes.ts, 2026-11-30).
+ * - 封筒の宛名: the committee's envelope tool (iyakusai-envelope), served by this app at /envelope/ to signed-in
+ *   members (src/server/envelope/routes.ts, 2026-11-30). The addresses stay on this device.
  */
 
 export const GATCHAN_URL = '/gatchan/';
+export const ENVELOPE_URL = '/envelope/';
 export const KOMAGIRE_URL = 'https://freedomflight.jp/komagire/';
 
 /** More jobs than this are not something to print by hand, one dialog each. */
@@ -58,6 +61,16 @@ export function PrintView() {
         </div>
         <a className="button secondary print-external" href={GATCHAN_URL} target="_blank" rel="noopener" data-testid="print-gatchan">
           GATCHAN を開く<span aria-hidden="true"> ↗</span>
+          <span className="sr-only">（新しいタブ）</span>
+        </a>
+      </section>
+      <section className="print-tool print-poster" aria-labelledby="print-envelope-title">
+        <div className="print-poster-text">
+          <h3 id="print-envelope-title">封筒に宛名を印刷</h3>
+          <p className="hint">長3窓付・角2 の封筒に宛名を直接印刷する、実寸の PDF を作ります。CSV・Excel・スプレッドシートの一覧からまとめて作れます（封筒印刷ツール。新しいタブで開きます）。宛名はこの端末の中だけで扱います。</p>
+        </div>
+        <a className="button secondary print-external" href={ENVELOPE_URL} target="_blank" rel="noopener" data-testid="print-envelope">
+          封筒印刷ツールを開く<span aria-hidden="true"> ↗</span>
           <span className="sr-only">（新しいタブ）</span>
         </a>
       </section>
