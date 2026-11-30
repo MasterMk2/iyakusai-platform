@@ -94,7 +94,10 @@ export type LineHistoryAction =
   | 'message_unsent'
   | 'reply_started'
   | 'reply_retry'
-  | 'reply_result';
+  | 'reply_result'
+  | 'renamed'
+  | 'history_merged'
+  | 'history_unmerged';
 
 export interface LineHistoryView {
   id: string;
@@ -193,6 +196,10 @@ export interface LineConversationDetail {
   title: string;
   /** LINE's own display name when `title` is another name (the admin screen's); null or absent otherwise. */
   lineName?: string | null;
+  /** Naming (2026-11-30): absent on an older server. */
+  naming?: LineNamingView;
+  /** A read-only history conversation shown inside a 1:1 conversation (2026-11-30); absent on an older server. */
+  merge?: LineMergeView;
   origin: 'legacy_export' | 'event_feed';
   target: LineTargetView;
   messages: LineMessageView[];
@@ -214,6 +221,35 @@ export interface LineConversationDetail {
   readSince?: string;
 }
 
+/** How a conversation is named (2026-11-30). */
+export interface LineNamingView {
+  /** The name a committee member gave it, or null. */
+  custom: string | null;
+  /** The name shown without it: the admin screen's name when known, else LINE's. */
+  automatic: string;
+  /** The signed-in person can change the name (an edit or a send grant on the account). */
+  canRename: boolean;
+}
+
+/** Read-only history conversations and the 1:1 conversation they are shown in (2026-11-30). */
+export interface LineMergeView {
+  /** On a history conversation: the 1:1 conversation it is shown in, or null. */
+  into: { conversationId: string; accountId: string; title: string } | null;
+  /** On a 1:1 conversation: the history conversations shown in it. */
+  from: { conversationId: string; accountId: string; title: string; messageCount: number }[];
+  /** The signed-in person can merge or undo (an edit or a send grant on the official account, and reading the history). */
+  canMerge: boolean;
+}
+
+/** A 1:1 conversation a history conversation can be shown in. */
+export interface LineMergeTarget {
+  conversationId: string;
+  title: string;
+  lineName: string | null;
+  maskedId: string;
+  latestAt: string | null;
+}
+
 export interface LinePreviewResponse {
   /** Opaque, single-use, short-lived confirmation reference. */
   consentId: string;
@@ -221,7 +257,7 @@ export interface LinePreviewResponse {
   draftId: string;
   draftVersion: number;
   account: { id: string; name: string };
-  target: LineTargetView & { title: string };
+  target: LineTargetView & { title: string; lineName?: string | null };
   /** Exact normalized text that will be sent. */
   body: string;
   method: 'push';
@@ -335,6 +371,8 @@ export interface LineSentFileView {
 export interface BroadcastRecipientView {
   conversationId: string;
   title: string;
+  /** LINE's own display name when `title` is another name (2026-11-30). */
+  lineName?: string | null;
   maskedId: string;
   /** The person is a known friend (else: not known; LINE delivers only to friends). */
   friend: boolean;
@@ -358,7 +396,7 @@ export interface BroadcastPreviewResponse {
   consentId: string;
   expiresAt: string;
   account: { id: string; name: string };
-  recipients: { conversationId: string; title: string; maskedId: string }[];
+  recipients: { conversationId: string; title: string; lineName?: string | null; maskedId: string }[];
   count: number;
   body: string;
   image: { previewUrl: string } | null;

@@ -33,6 +33,7 @@ import { beginRetry, beginSend, checkLineQuota, discardDraft, evaluateTarget, ob
 import { releaseLineBatches } from '../line/seed.js';
 import type { LineReadStore } from '../line/reads.js';
 import type { LineStore } from '../line/store.js';
+import { mergeHistory, mergeTargets, renameConversation, unmergeHistory } from '../line/naming.js';
 import { addLineNote, getOutbox, lineAccessMatrix, lineAssigneeCandidates, lineAuditLog, setLineGrant, updateLineTriage } from '../line/triage.js';
 import type { LineState } from '../line/types.js';
 
@@ -94,6 +95,9 @@ const triageBody = z
   })
   .refine((b) => b.status !== undefined || b.assigneeId !== undefined || b.labels !== undefined, { message: '変更内容がありません' });
 const noteBody = z.strictObject({ body: z.string().max(LIMITS.noteMaxLength * 2) });
+// The name's own limits (length, no control characters) are checked in naming.ts with the reason in Japanese.
+const nameBody = z.strictObject({ name: z.string().max(400) });
+const mergeBody = z.strictObject({ targetId: z.string().regex(/^lc_[0-9a-f]{16}$/) });
 // A row's time as the conversation gave it (older history files are not always strict ISO); stored as UTC ISO.
 const readBody = z.strictObject({ at: z.string().min(1).max(64).refine((v) => !Number.isNaN(Date.parse(v)), '日時ではありません') });
 const previewBody = z.strictObject({ draftId, draftVersion: version, publicDays: z.union([z.literal(1), z.literal(7), z.literal(30)]).optional() });
@@ -156,8 +160,10 @@ const RESULT_NOT_SAVED = '送信要求の結果を保存できませんでした
 
 /** The time of the conversation's newest row (a message, or a send made from the app), in milliseconds. */
 function newestRowTime(state: LineState, conversationId: string): number | null {
+  // History shown inside this conversation (2026-11-30) is part of what the screen shows.
+  const ids = new Set([conversationId, ...state.conversations.filter((c) => c.mergedInto?.conversationId === conversationId).map((c) => c.id)]);
   const times = [
-    ...state.messages.filter((m) => m.conversationId === conversationId).map((m) => Date.parse(m.sentAt)),
+    ...state.messages.filter((m) => ids.has(m.conversationId)).map((m) => Date.parse(m.sentAt)),
     ...state.outbox.filter((o) => o.conversationId === conversationId).map((o) => Date.parse(o.createdAt)),
   ].filter((t) => !Number.isNaN(t));
   return times.length > 0 ? Math.max(...times) : null;
@@ -262,6 +268,33 @@ export function registerLineRoutes(app: FastifyInstance, ctx: LineRouteContext):
     const { conversationId } = parse(convParams, request.params);
     const body = parse(triageBody, request.body);
     return store.transact((s) => updateLineTriage(s, mail.current, user, conversationId, body, clock()));
+  });
+
+  // Naming and merging history (2026-11-30, naming.ts).
+  app.put('/api/line/conversations/:conversationId/name', async (request) => {
+    const user = requireUser(request);
+    const { conversationId } = parse(convParams, request.params);
+    const { name } = parse(nameBody, request.body);
+    return store.transact((s) => renameConversation(s, user, conversationId, name, clock()));
+  });
+
+  app.get('/api/line/conversations/:conversationId/merge-targets', async (request) => {
+    const user = requireUser(request);
+    const { conversationId } = parse(convParams, request.params);
+    return { targets: mergeTargets(store.current, user, conversationId) };
+  });
+
+  app.put('/api/line/conversations/:conversationId/merge', async (request) => {
+    const user = requireUser(request);
+    const { conversationId } = parse(convParams, request.params);
+    const { targetId } = parse(mergeBody, request.body);
+    return store.transact((s) => mergeHistory(s, user, conversationId, targetId, clock()));
+  });
+
+  app.delete('/api/line/conversations/:conversationId/merge', async (request) => {
+    const user = requireUser(request);
+    const { conversationId } = parse(convParams, request.params);
+    return store.transact((s) => unmergeHistory(s, user, conversationId, clock()));
   });
 
   app.post('/api/line/conversations/:conversationId/notes', async (request, reply) => {

@@ -6,6 +6,7 @@ import { japanDay, todayInJapan } from './decisions/decisionLinks';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { isLater, laterOf, newestAt, readPlace, rememberedRead, rememberRead } from './lineLastRead';
+import { ConversationName, HistoryMerge } from './LineNaming';
 import { LineReplyPanel } from './LineReplyPanel';
 import { LoadStatus } from './LoadStatus';
 import { Notes } from './Notes';
@@ -22,6 +23,9 @@ const HISTORY_LABEL: Record<LineHistoryView['action'], string> = {
   reply_started: '返信の送信を開始',
   reply_retry: '返信の再試行',
   reply_result: '返信の結果',
+  renamed: '名前の変更',
+  history_merged: '旧履歴をまとめた',
+  history_unmerged: '旧履歴のまとめをやめた',
 };
 
 /** The images a send record carries (several since 2026-11-10; older records have the one `image`). */
@@ -280,11 +284,7 @@ export function LineConversation({
             <span className="source-badge source-line">LINE</span>
             <span className="mailbox-badge">{d.account.name}</span>
           </h2>
-          {d.lineName && (
-            <p className="hint" data-testid="line-own-name">
-              LINE の名前: {d.lineName}
-            </p>
-          )}
+          <ConversationName detail={d} onChanged={onChanged} />
           {/* A mock conversation shows synthetic text: it is not registered as a decision. */}
           {d.sending !== 'mock' && (
             <div className="actions">
@@ -312,6 +312,7 @@ export function LineConversation({
           {d.origin === 'legacy_export' && (
             <p className="hint">旧履歴から取り込んだ記録です。過去のすべてのやり取りを再現するものではなく、画像などの内容は取り込んでいません。</p>
           )}
+          <HistoryMerge detail={d} onChanged={onChanged} />
           {/* Handling before the messages, as in mail, so it is changed without scrolling past a long conversation. */}
           {canTriage && (
             <section className="thread-status" aria-label="会話の対応状況">

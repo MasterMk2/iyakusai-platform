@@ -212,6 +212,7 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
             <dt>送信先</dt>
             <dd data-testid="preview-target">
               {preview.target.title}（{preview.target.typeLabel}
+              {preview.target.lineName ? `・LINE の名前 ${preview.target.lineName}` : ''}
               {preview.target.maskedId ? `・ID ${preview.target.maskedId}` : ''}）
             </dd>
             <dt>届く人数</dt>

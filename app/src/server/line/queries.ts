@@ -7,7 +7,8 @@ import { shadowedHistory } from './history.js';
 import { isInboundImage } from './inbound-media.js';
 import { fileView } from './files.js';
 import { MEDIA_PATH } from './media.js';
-import { lineNameBeside, shownTitle } from './names.js';
+import { lineNameBeside, mergedHistoryOf, shownTitle } from './names.js';
+import { mergeView, namingView } from './naming.js';
 import { draftFileIds, draftImageIds, evaluateTarget, outboxView, targetView } from './reply.js';
 import type { LineAccount, LineConversation, LineMessage, LineState } from './types.js';
 
@@ -42,10 +43,12 @@ function accountOf(state: LineState, accountId: string) {
 
 /**
  * Stable timeline order: send time, then ID, regardless of arrival order. A history row that the webhook (or this
- * app's own send) already shows is left out, whichever of the two arrived first (2026-11-02).
+ * app's own send) already shows is left out, whichever of the two arrived first (2026-11-02). The rows of history
+ * conversations shown inside this one come too (2026-11-30); with a viewer, only those of history they may read.
  */
-export function messagesOf(state: LineState, conv: LineConversation): LineMessage[] {
-  const own = state.messages.filter((m) => m.conversationId === conv.id);
+export function messagesOf(state: LineState, conv: LineConversation, viewer?: User): LineMessage[] {
+  const ids = new Set([conv.id, ...mergedHistoryOf(state, conv, viewer).map((c) => c.id)]);
+  const own = state.messages.filter((m) => ids.has(m.conversationId));
   const hidden = shadowedHistory(own, state.outbox, conv);
   return own.filter((m) => !hidden.has(m.id)).sort((a, b) => a.sentAt.localeCompare(b.sentAt) || a.id.localeCompare(b.id));
 }
@@ -108,12 +111,17 @@ function unreadByConversation(state: LineState, conversationIds: ReadonlySet<str
   return counts;
 }
 
+/** The conversations a list shows: the permitted ones, without history shown inside a 1:1 conversation (2026-11-30). */
+function listedConversations(state: LineState, user: User, accountId?: string): LineConversation[] {
+  return permittedConversations(state, user, accountId).filter((c) => !c.mergedInto);
+}
+
 export function collectLineItems(state: LineState, names: NameOf, user: User, q: LineQuery, unread?: UnreadPlaces | null): LineInboxItem[] {
   const terms = q.q ? normalizeForSearch(q.q).split(/\s+/).filter(Boolean) : [];
   const items: LineInboxItem[] = [];
-  for (const conv of permittedConversations(state, user, q.accountId)) {
+  for (const conv of listedConversations(state, user, q.accountId)) {
     if (!triageMatches(conv, user, q)) continue;
-    const messages = messagesOf(state, conv);
+    const messages = messagesOf(state, conv, user);
     const account = accountOf(state, conv.accountId);
     // Both names find the conversation: the admin screen's (shown) and LINE's own.
     const head = normalizeForSearch(`${shownTitle(state, conv)}\n${conv.title}\n${account.name}`);
@@ -151,7 +159,7 @@ export function collectLineItems(state: LineState, names: NameOf, user: User, q:
 
 export function lineLabelFacets(state: LineState, user: User, accountId?: string): LabelFacet[] {
   const counts = new Map<string, number>();
-  for (const c of permittedConversations(state, user, accountId)) for (const l of c.triage.labels) counts.set(l, (counts.get(l) ?? 0) + 1);
+  for (const c of listedConversations(state, user, accountId)) for (const l of c.triage.labels) counts.set(l, (counts.get(l) ?? 0) + 1);
   return [...counts.entries()].map(([label, count]) => ({ label, count }));
 }
 
@@ -159,7 +167,7 @@ export function lineAccountSummaries(state: LineState, user: User, unread?: Unre
   return state.accounts
     .filter((a) => canReadLine(state, user, a.id))
     .map((a) => {
-      const convs = permittedConversations(state, user, a.id);
+      const convs = listedConversations(state, user, a.id);
       const unreadCounts = unread ? unreadByConversation(state, new Set(convs.map((c) => c.id)), unread) : null;
       return {
         id: a.id,
@@ -236,9 +244,11 @@ export function lineConversationDetail(
     canTriage: canTriageLine(state, user, conv.accountId),
     title: shownTitle(state, conv),
     lineName: lineNameBeside(state, conv),
+    naming: namingView(state, user, conv),
+    merge: mergeView(state, user, conv),
     origin: conv.origin,
     target: targetView(conv),
-    messages: messagesOf(state, conv).map((m) => messageView(m, inboundImages)),
+    messages: messagesOf(state, conv, user).map((m) => messageView(m, inboundImages)),
     triage: lineTriageView(state, mail, user, conv),
     notes: conv.notes.map((n) => ({ id: n.id, authorName: names(n.authorId), createdAt: n.createdAt, body: n.body })),
     history: conv.history.map((h) => ({ id: h.id, at: h.at, actorName: names(h.actorId), action: h.action, from: h.from, to: h.to })),
