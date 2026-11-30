@@ -342,3 +342,78 @@ describe('the website editor', () => {
     expect(String(res.headers['content-security-policy'])).toContain("script-src 'self'");
   });
 });
+
+describe("the site's plugins (2026-11-30)", () => {
+  it('passes the list and turning a plugin on and off on for an access administrator, signed with them as the actor', async () => {
+    answer = [200, 'application/json; charset=utf-8', '{"wge":1,"ok":true,"plugins":[]}'];
+    for (const [method, url, body] of [
+      ['GET', '/site-editor/api/plugins', undefined],
+      ['POST', '/site-editor/api/plugins/collection-filter/enable', '{"permissions":["viewer-script"]}'],
+      ['POST', '/site-editor/api/plugins/collection-filter/disable', '{}'],
+    ] as const) {
+      expect((await call(ADMIN, method, url, body)).json, url).toEqual({ wge: 1, ok: true, plugins: [] });
+    }
+    expect(seen.map((s) => `${s.method} ${s.url.replace('http://wge.invalid:8080', '')}`)).toEqual([
+      'GET /api/plugins',
+      'POST /api/plugins/collection-filter/enable',
+      'POST /api/plugins/collection-filter/disable',
+    ]);
+    expect(seen.map((s) => s.headers['x-svc-actor'])).toEqual([ADMIN, ADMIN, ADMIN]);
+    expect(signedRight(seen[0]!, '/api/plugins')).toBe(true);
+    expect(signedRight(seen[1]!, '/api/plugins/collection-filter/enable')).toBe(true);
+    // The rights the administrator was shown go on as they are, as the editor sends them.
+    expect(seen[1]!.body.toString('utf8')).toBe('{"permissions":["viewer-script"]}');
+    expect(seen[1]!.headers['x-wge-request']).toBe('1');
+    // The editor's server's own refusal (the plugin asks for other rights now) passes as it is.
+    answer = [409, 'application/json', '{"wge":1,"ok":false,"reason":"permissions","permissions":[]}'];
+    expect((await call(ADMIN, 'POST', '/site-editor/api/plugins/collection-filter/enable', '{"permissions":[]}')).json).toEqual({ wge: 1, ok: false, reason: 'permissions', permissions: [] });
+  });
+
+  it('refuses them to everyone else, the publishers too, before anything goes on', async () => {
+    for (const who of [EDITOR, PUBLISHER]) {
+      for (const [method, url] of [
+        ['GET', '/site-editor/api/plugins'],
+        ['POST', '/site-editor/api/plugins/collection-filter/enable'],
+        ['POST', '/site-editor/api/plugins/collection-filter/disable'],
+      ] as const) {
+        const refused = await call(who, method, url, method === 'POST' ? '{"permissions":["viewer-script"]}' : undefined);
+        expect(refused.status, `${who} ${method} ${url}`).toBe(403);
+        expect(refused.json).toMatchObject({ wge: 1, ok: false, reason: 'forbidden' });
+        expect(refused.json.message).toContain('権限管理者だけ');
+      }
+    }
+    expect((await call(OUTSIDER, 'GET', '/site-editor/api/plugins')).json).toMatchObject({ wge: 1, ok: false, reason: 'forbidden', message: expect.stringContaining('編集する権限がありません') });
+    expect((await call(TEMP, 'GET', '/site-editor/api/plugins')).status).toBe(403);
+    expect((await call(null, 'GET', '/site-editor/api/plugins')).json).toMatchObject({ wge: 1, ok: false, reason: 'unauthenticated' });
+    expect(seen).toHaveLength(0);
+    // The rest of the editor stays theirs.
+    expect((await call(EDITOR, 'GET', '/site-editor/api/ping')).status).toBe(200);
+    expect((await call(PUBLISHER, 'POST', '/site-editor/api/pages/top/publish', '{"revision":1}')).status).toBe(200);
+  });
+
+  it("lets through only the plugins' own shapes: a plugin's id, enable or disable, no query or escape", async () => {
+    for (const [method, url] of [
+      ['POST', '/site-editor/api/plugins'],
+      ['GET', '/site-editor/api/plugins/'],
+      ['GET', '/site-editor/api/plugins?all=1'],
+      ['GET', '/site-editor/api/plugins/collection-filter'],
+      ['GET', '/site-editor/api/plugins/collection-filter/enable'],
+      ['POST', '/site-editor/api/plugins/collection-filter'],
+      ['POST', '/site-editor/api/plugins/collection-filter/purge'],
+      ['POST', '/site-editor/api/plugins/collection-filter/enable/now'],
+      ['POST', '/site-editor/api/plugins/collection-filter/enable?x=1'],
+      ['POST', '/site-editor/api/plugins/Collection-filter/enable'],
+      ['POST', '/site-editor/api/plugins/collection_filter/enable'],
+      ['POST', '/site-editor/api/plugins/1filter/enable'],
+      ['POST', '/site-editor/api/plugins/-filter/enable'],
+      ['POST', `/site-editor/api/plugins/a${'b'.repeat(32)}/enable`],
+      ['POST', '/site-editor/api/plugins/%63ollection-filter/enable'],
+    ] as const) {
+      expect((await call(ADMIN, method, url, method === 'POST' ? '{}' : undefined)).status, `${method} ${url}`).toBe(404);
+    }
+    expect(seen).toHaveLength(0);
+    // The longest id there may be (32 characters) goes on.
+    expect((await call(ADMIN, 'POST', `/site-editor/api/plugins/a${'b'.repeat(31)}/disable`, '{}')).status).toBe(200);
+    expect(seen).toHaveLength(1);
+  });
+});

@@ -13,6 +13,8 @@ import type { SiteEditorConfig } from './config.js';
 // - the editor and its saves need the writing right, publishing and taking a publish back the publishing right;
 //   deleting a post and restoring it need the writing right (2026-11-24): the editor's server deletes only a post that
 //   is not published, and keeps it until it is restored (WebGenEngine's blog.md), so the site never changes by it;
+// - the site's plugins (their list, turning one on and off) are for access administrators only (2026-11-30): turning
+//   one on gives it the rights it asks for and writes every published page again (WebGenEngine's plugins.md §5);
 // - the upstream gets the body's bytes and two headers (the JSON type and the editor's X-WGE-Request), never a cookie;
 // - the answer is its status, an allowed type and the body: no redirect is followed, with a time and a size limit.
 // The published site is not served by this app: it has an origin of its own, so what members write there never shares
@@ -48,19 +50,25 @@ export interface SiteEditorRouteDeps {
 type Kind = 'page' | 'file' | 'api';
 
 const PAGE_ID = '[a-z0-9][a-z0-9-]{0,63}';
+// A plugin's id, as WebGenEngine's Plugins::ID.
+const PLUGIN_ID = '[a-z][a-z0-9-]{0,31}';
 const FILE = '(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.(?:html|mjs|js|css|json|txt|svg)';
 const P = SITE_EDITOR_PREFIX;
-// The first match wins: the editor's pages before the files.
-const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; publish: boolean }[] = [
-  { method: 'GET', pattern: new RegExp(`^${P}/editor/(?:index\\.html|posts\\.html)?$`), kind: 'page', publish: false },
-  { method: 'GET', pattern: new RegExp(`^${P}/(?:editor|source)/${FILE}$`), kind: 'file', publish: false },
+// The first match wins: the editor's pages before the files. Every path needs the writing right; `need` adds the
+// publishing right, or being an access administrator.
+const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'publish' | 'manage' }[] = [
+  { method: 'GET', pattern: new RegExp(`^${P}/editor/(?:index\\.html|posts\\.html)?$`), kind: 'page' },
+  { method: 'GET', pattern: new RegExp(`^${P}/(?:editor|source)/${FILE}$`), kind: 'file' },
   // The pictures of the pages, for the editor's preview (WebGenEngine's blog.md): images only, never SVG.
-  { method: 'GET', pattern: new RegExp(`^${P}/media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)$`), kind: 'file', publish: false },
-  { method: 'GET', pattern: new RegExp(`^${P}/api/(?:ping|pages|deleted-pages)$`), kind: 'api', publish: false },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:load|draft|meta|delete|restore)$`), kind: 'api', publish: false },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/media$`), kind: 'api', publish: false },
-  { method: 'GET', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/versions(?:/\\d{1,9})?$`), kind: 'api', publish: false },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:publish|undo-publish)$`), kind: 'api', publish: true },
+  { method: 'GET', pattern: new RegExp(`^${P}/media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)$`), kind: 'file' },
+  { method: 'GET', pattern: new RegExp(`^${P}/api/(?:ping|pages|deleted-pages)$`), kind: 'api' },
+  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:load|draft|meta|delete|restore)$`), kind: 'api' },
+  { method: 'POST', pattern: new RegExp(`^${P}/api/media$`), kind: 'api' },
+  { method: 'GET', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/versions(?:/\\d{1,9})?$`), kind: 'api' },
+  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:publish|undo-publish)$`), kind: 'api', need: 'publish' },
+  // The site's plugins (WebGenEngine's plugins.md §3.1): the list, and turning one on or off.
+  { method: 'GET', pattern: new RegExp(`^${P}/api/plugins$`), kind: 'api', need: 'manage' },
+  { method: 'POST', pattern: new RegExp(`^${P}/api/plugins/${PLUGIN_ID}/(?:enable|disable)$`), kind: 'api', need: 'manage' },
 ];
 
 const TYPES = new Map([
@@ -85,6 +93,7 @@ const SAID = {
   unauthenticated: 'ログインが切れています。統合アプリでログインし直してから、もう一度開いてください。書いた内容はこの画面に残っています。',
   edit: 'Webサイトを編集する権限がありません。権限管理者に依頼してください。',
   publish: '公開する権限がありません。公開は、公開の権限を持つ人か権限管理者に頼んでください。書いた内容は下書きとして保存されています。',
+  manage: 'プラグインの一覧を開いて有効・無効を切り替えられるのは、権限管理者だけです。必要なときは権限管理者に頼んでください。',
   unavailable: 'Webサイトの編集サーバーにつながりません。しばらくしてからもう一度試してください。続くときはシステム課に知らせてください。',
   notFound: 'ページが見つかりません。',
 };
@@ -205,7 +214,8 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
         }
         const rights = viewer ? siteEditorRights(accessNow(), viewer) : null;
         if (!viewer || !rights?.canEdit) return refuse(reply, route.kind, 403, 'forbidden', SAID.edit);
-        if (route.publish && !rights.canPublish) return refuse(reply, route.kind, 403, 'forbidden', SAID.publish);
+        if (route.need === 'publish' && !rights.canPublish) return refuse(reply, route.kind, 403, 'forbidden', SAID.publish);
+        if (route.need === 'manage' && !viewer.user.canManageAccess) return refuse(reply, route.kind, 403, 'forbidden', SAID.manage);
 
         const body = request.method === 'POST' ? request.body : Buffer.alloc(0);
         if (!Buffer.isBuffer(body)) return refuse(reply, route.kind, 400, 'bad-request', 'リクエストの形式が正しくありません。');
