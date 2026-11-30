@@ -21,11 +21,13 @@
 ## 2. 中継の決まり
 
 - 通すのは、エディタの道と方法だけです。
-  - 画面：`GET /site-editor/editor/…`（`index.html`・`posts.html` とその部品）・`/site-editor/source/…`
+  - 画面：`GET /site-editor/editor/…`（`index.html`・`posts.html`・`plugins.html` とその部品）・`/site-editor/source/…`
   - 画像（プレビュー用）：`GET /site-editor/media/<16 桁の 16 進>.(jpg|png|gif|webp)`。SVG は通しません
   - API：`GET /site-editor/api/ping`・`…/pages`・`…/deleted-pages`・版の読み出し、`POST …/load`・`…/draft`・`…/meta`（題名と日付）・`…/delete`・`…/restore`・`…/api/media`（画像を送る）・`…/publish`・`…/undo-publish`
+  - プラグイン（2026-11-30）：`GET /site-editor/api/plugins`、`POST …/api/plugins/<id>/enable`・`…/disable`。`<id>` は英小文字で始まり、英小文字・数字・ハイフンで 32 文字まで（WGE の `Plugins::ID`）
   - クエリ、`%` のエスケープ、`.` から始まる名前、`..`、`//` を含む道は 404 にします。
 - 書く権限で、エディタ・保存・題名と日付・画像・版の読み出し・下書きの削除と元に戻すができます。公開と公開の取り消しには、公開の権限が要ります。削除が書く権限で足りるのは、元に戻せて、公開中の記事は消せない（サイトが変わらない）からです。
+- プラグインの一覧と有効・無効は、権限管理者だけが使えます。公開の権限があっても使えません（403。`message` は「権限管理者だけ」）。有効にするとプラグインが求める権限を与え、公開中のページがすべて書き直されるためです（WGE の `docs/design/plugins.md` §5）。一覧に出るのは、運営者が編集サーバーの `WGE_DATA/plugins/<id>/` に置いたものだけです（サイトの形のときだけ）。
 - 編集サーバーに渡すのは、本文のバイト列と、`Content-Type: application/json`・`X-WGE-Request` の 2 つのヘッダーだけです。Cookie は渡しません。
 - 返すのは、状態・決まった種類の型・本文だけです。リダイレクトは追わず、20 秒で打ち切り、8MB を超える応答は返しません。編集サーバーが署名を断った（403）ときは、鍵か時計の食い違いとして 502 にし、ログに 1 回だけ書きます（利用者は書きません）。
 - エディタの API への断りは、`{ "wge": 1, "ok": false, "reason": …, "message": … }` の形です。エディタは `message` をそのまま出し、`forbidden`・`unauthenticated` では保存を再試行しません。
@@ -83,9 +85,15 @@ WGE のリポジトリの `Dockerfile` で作ったコンテナを、統合ア�
 - テスト：`tests/api/site-editor-http.test.ts`（中継・権限・署名・道の制限・ブログの道・断りの形・書ける人と公開できる人の選択）、`tests/mailbox/site-editor-discord.test.ts`（Discord のログインでの関門とセッション）、`tests/unit/site-editor-config.test.ts`（設定）。
 - 手元で、実際のブラウザ → 統合アプリ（デモ）→ WGE のコンテナの順につないで確かめた（第 1 段：書く権限だけの人は保存でき公開は断られる、権限管理者は公開できる、名前の無い人は開けない、変更の記録が残る）。ブログの操作の確かめは PR に書く。
 - 統合アプリの CSP（`script-src 'self'`・`frame-ancestors 'none'` など）のままで、エディタのプレビュー（srcdoc の枠）が動く。
+- 2026-11-30：WGE の main（1e427cc）を、サイトの形（`WGE_SITE_NAME`）とブログつき（`WGE_BLOG_TITLE`）のコンテナで動かし、手元のブラウザ → 統合アプリ（デモ）→ コンテナの順で確かめた。合成のデータだけ。表・ロゴの出し方（`view`）と、Discord のログインでの操作は確かめていない。
+  - 記事とページの作成・保存・公開、共通の部分、書く権限だけの人の公開の断り、ログインが切れたときの保存の断り（その場に残り、WGE のログイン画面へは移らない）。名前とログアウトは出ず、公開のボタンは出る。CSP の違反は 0
+  - エディタのファイル（`entries.mjs`・`data-core.mjs`・`media.mjs`・`plugins.html`・`plugins.mjs`・`plugins-core.mjs`・`session.mjs` など）は、前からの道の決まりのままで通る
+  - 型の宣言（`WGE_DATA/types.json`）を置くと、件の作成・保存・公開、必須の項目が空の件の公開の断り（409 `incomplete`）、`Collection` を置いたページの公開が通る
+  - プラグイン：この版の前は、道が無いため誰が開いても「ページが見つかりません。」。この版で、権限管理者は一覧・有効・無効・元に戻すができ（有効にするとプラグインの型の欄が出て、スクリプトが公開のフォルダに置かれて `Collection` のあるページに読み込まれる。絞り込み（`switch="filter"`）の一覧のページも公開できた）、ほかの委員は断られて編集サーバーの記録（`audit.jsonl`）にも残らない
 
 ## 7. まだのこと
 
+- 前段の形では、エディタの一覧の「プラグイン」の入口が、権限管理者でない委員にも出ます（開くと断られる）。WGE のエディタが役割で入口を隠すのは、WGE 自身のログインのある形のときだけのためです。
 - 生の HTML をそのまま出す経路（WGE の `trustRaw`）。公開の Html は無害化します。
 - 削除した記事をデータベースから本当に消す操作（今は「削除した記事」に残り続けます）。
 - 画像は記事（1 段下のページ）向けです（`../media/…`）。
