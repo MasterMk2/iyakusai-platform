@@ -23,6 +23,7 @@ import { DomainError, notFound, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
 import type { LineRuntime } from '../http/line-routes.js';
 import { canReadLine } from '../line/access.js';
+import { shownTitle } from '../line/names.js';
 import type { TaskIdentityBridge } from './bridge.js';
 import { TaskServiceError, type TaskBackend } from './client.js';
 import type { CaseTaskOperation, TaskLinkStore } from './links.js';
@@ -183,7 +184,7 @@ export function registerTaskRoutes(app: FastifyInstance, ctx: TaskRouteContext):
       return { kind, label: message?.subject || '（件名なし）', href: `#/mailbox/${encodeURIComponent(receipt.mailboxId)}?thread=${encodeURIComponent(receipt.threadId)}` };
     }
     const conv = ctx.line!.store.current.conversations.find((c) => c.id === sourceId)!;
-    return { kind, label: conv.title, href: `#/line/${encodeURIComponent(conv.accountId)}?conv=${encodeURIComponent(conv.id)}` };
+    return { kind, label: shownTitle(ctx.line!.store.current, conv), href: `#/line/${encodeURIComponent(conv.accountId)}?conv=${encodeURIComponent(conv.id)}` };
   }
 
   // ---- context and plain task operations

@@ -6,6 +6,7 @@ import { readableConversation, replyableConversation } from './access.js';
 import type { LinePushOutcome, LinePushRequest } from './connector.js';
 import { composeText, fileView, markFilesSent, publicFile, publicUntil, sentFileView, usableAttachment } from './files.js';
 import { extendMedia, MEDIA_PATH, publicImage, usableMedia } from './media.js';
+import { shownTitle } from './names.js';
 import { sha256 } from './normalize.js';
 import { nextLineId, type AttemptOutcome, type LineAccount, type LineConversation, type LineState, type OutboxFile, type OutboxImage, type OutboxIntent, type SendChannel } from './types.js';
 
@@ -405,7 +406,7 @@ export function previewReply(
     draftId: draft.id,
     draftVersion: draft.version,
     account: { id: account.id, name: account.name },
-    target: { ...targetView(conv), title: conv.title },
+    target: { ...targetView(conv), title: shownTitle(state, conv) },
     body: text,
     method: 'push',
     mock,

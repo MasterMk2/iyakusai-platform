@@ -280,6 +280,11 @@ export function LineConversation({
             <span className="source-badge source-line">LINE</span>
             <span className="mailbox-badge">{d.account.name}</span>
           </h2>
+          {d.lineName && (
+            <p className="hint" data-testid="line-own-name">
+              LINE の名前: {d.lineName}
+            </p>
+          )}
           {/* A mock conversation shows synthetic text: it is not registered as a decision. */}
           {d.sending !== 'mock' && (
             <div className="actions">

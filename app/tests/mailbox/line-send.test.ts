@@ -11,6 +11,8 @@ import { committeeLineState } from '../../src/server/line/committee.js';
 import { bearerMatches, DISCORD_LINE_CLIENT, ThreadMap } from '../../src/server/line/discord.js';
 import type { FeedRecord } from '../../src/server/line/feed.js';
 import { applyHistoryRows, historyArchiveId, LineHistoryImporter, parseHistoryRow } from '../../src/server/line/history.js';
+import { ensureConversation } from '../../src/server/line/ingest.js';
+import { adminNameOf, lineNameBeside, shownTitle } from '../../src/server/line/names.js';
 import { MEDIA_TTL_MS, sniffImage } from '../../src/server/line/media.js';
 import { MessagingApiConnector, type Fetch } from '../../src/server/line/messaging-api.js';
 import { validateLineConfig } from '../../src/server/line/oa-config.js';
@@ -196,6 +198,31 @@ describe('the history file (contract A)', () => {
     expect(archive.accountId).toBe(historyArchiveId('oa'));
     expect(state.messages.find((m) => m.direction === 'outbound_legacy')).toMatchObject({ senderLabel: '合成 花子', history: { staff: '合成 花子', autoReply: false }, provenance: { source: 'oa_history' } });
     expect(state.messages.find((m) => m.externalMessageId.endsWith('4'))?.content).toEqual({ kind: 'unsupported', mediaType: 'image' });
+  });
+
+  it('shows the admin screen\'s name over LINE\'s own, the newest received history row winning', () => {
+    const state = committeeLineState(null, cfg);
+    applyHistoryRows(state, 'oa', [historyRow(1), historyRow(2, { direction: 'out', staff: '合成 花子', content: '合成の返事' })], '2026-11-02T00:00:00.000Z');
+    const conv = state.conversations.find((c) => c.target.kind === 'messaging_api')!;
+    // The receiver names the conversation with the person's own LINE name (as for a webhook message).
+    ensureConversation(state, 'oa', conv.target, '合成 太郎さん', true);
+    expect(conv.title).toBe('合成 太郎さん');
+    expect([adminNameOf(state, conv), shownTitle(state, conv), lineNameBeside(state, conv)]).toEqual(['合成商店　合成 太郎', '合成商店　合成 太郎', '合成 太郎さん']);
+    // Renamed in the admin screen: a newer received row carries the new name; an older row does not win.
+    applyHistoryRows(state, 'oa', [historyRow(3, { ts_sec: '2026-08-01T10:00:00+09:00', chat: '合成商店（改名）　合成 太郎' }), historyRow(4, { ts_sec: '2026-07-01T10:00:00+09:00', chat: '合成 古い名前' })], '2026-11-03T00:00:00.000Z');
+    expect(shownTitle(state, conv)).toBe('合成商店（改名）　合成 太郎');
+    // No received history row: LINE's name, nothing beside it.
+    const other = ensureConversation(state, 'oa', { kind: 'messaging_api', type: 'user', id: `U${'b'.repeat(32)}` }, '合成 次郎', true);
+    expect([shownTitle(state, other), lineNameBeside(state, other)]).toEqual(['合成 次郎', null]);
+    // The same name in both places: nothing beside it.
+    const sameId = `U${'c'.repeat(32)}`;
+    const same = ensureConversation(state, 'oa', { kind: 'messaging_api', type: 'user', id: sameId }, '合成 三郎', true);
+    applyHistoryRows(state, 'oa', [historyRow(5, { user_id: sameId, chat: '合成 三郎' })], '2026-11-04T00:00:00.000Z');
+    expect([shownTitle(state, same), lineNameBeside(state, same)]).toEqual(['合成 三郎', null]);
+    // A read-only archive conversation keeps its own (admin screen) name.
+    applyHistoryRows(state, 'oa', [historyRow(6, { user_id: null, chat: '合成 結び付かない人' })], '2026-11-04T00:00:00.000Z');
+    const archive = state.conversations.find((c) => c.target.kind === 'legacy_chat')!;
+    expect([adminNameOf(state, archive), shownTitle(state, archive)]).toEqual([null, '合成 結び付かない人']);
   });
 
   it('hides a history row the webhook already shows (same text, within 2 minutes), not one further apart', () => {
@@ -507,6 +534,36 @@ describe('history in the committee inbox', () => {
     const archive = items.find((i) => i.targetType === 'legacy_chat')!;
     expect((await call('GET', `/api/line/conversations/${archive.conversationId}`, { cookie: chair.cookie })).json.reply).toMatchObject({ available: false });
     expect((await call('PUT', `/api/line/conversations/${archive.conversationId}/reply/draft`, { cookie: chair.cookie, body: { body: 'x', expectedVersion: null } })).status).toBe(403);
+  });
+
+  it('names the person as the admin screen does, with LINE\'s own name beside it, in the list, the detail and the reply check', async () => {
+    const now = ctx.clock.now;
+    writeFileSync(path.join(dir, 'history.jsonl'), `${JSON.stringify(historyRow(1, { content: '旧履歴の問い合わせ' }))}\n`);
+    // A message through the receiver carries the person's own LINE name ('合成 太郎さん').
+    records = [record(now, 600)];
+    await build({ history: true });
+    const chair = await signIn(CHAIR, '21000001');
+    await grantSend(chair, chair.id);
+    const [person] = await lineItems(chair.cookie, 1);
+    const detail = await vi.waitFor(
+      async () => {
+        const d = (await call('GET', `/api/line/conversations/${person!.conversationId}`, { cookie: chair.cookie })).json;
+        expect(d.messages).toHaveLength(2);
+        return d;
+      },
+      { timeout: 4000, interval: 100 },
+    );
+    expect([detail.title, detail.lineName]).toEqual(['合成商店　合成 太郎', '合成 太郎さん']);
+    // Either name finds the conversation; the list shows the admin screen's.
+    for (const q of ['合成商店', '太郎さん']) {
+      const found = (await call('GET', `/api/inbox?source=line&q=${encodeURIComponent(q)}`, { cookie: chair.cookie })).json.items as { conversationId: string; title: string }[];
+      expect(found.map((i) => [i.conversationId, i.title])).toEqual([[person!.conversationId, '合成商店　合成 太郎']]);
+    }
+    // The reply check names the same person.
+    const draft = await call('PUT', `/api/line/conversations/${person!.conversationId}/reply/draft`, { cookie: chair.cookie, body: { body: '合成の返信', expectedVersion: null } });
+    const preview = await call('POST', `/api/line/conversations/${person!.conversationId}/reply/preview`, { cookie: chair.cookie, body: { draftId: draft.json.id, draftVersion: draft.json.version } });
+    expect(preview.status).toBe(200);
+    expect(preview.json.target.title).toBe('合成商店　合成 太郎');
   });
 });
 

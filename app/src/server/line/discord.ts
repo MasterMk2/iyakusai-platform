@@ -6,6 +6,7 @@ import type { OutboxView } from '../../shared/line.js';
 import { DomainError, type User } from '../domain/types.js';
 import { MAX_SKEW_MS, verifySignature } from '../tasks/signing.js';
 import { conversationIdFor, ensureConversation } from './ingest.js';
+import { shownTitle } from './names.js';
 import { sha256 } from './normalize.js';
 import { beginSend, isQuotaError, previewReply, saveDraft, type PreviewQuota, type SendContext } from './reply.js';
 import type { LineStore } from './store.js';
@@ -271,7 +272,8 @@ export function registerDiscordLineRoutes(app: FastifyInstance, deps: Deps): voi
         const account = store.current.accounts.find((a) => a.kind === 'official_account');
         if (!account) throw new Refusal(503, 'unavailable', '公式LINE が設定されていません。');
         const conversationId = conversationIdFor(account.id, entry.target);
-        const orgName = entry.orgName ?? store.current.conversations.find((c) => c.id === conversationId)?.title ?? '相手';
+        const named = store.current.conversations.find((c) => c.id === conversationId);
+        const orgName = entry.orgName ?? (named ? shownTitle(store.current, named) : '相手');
         // The person's conversation, made as the receiver would make it when there is none yet.
         if (!store.current.conversations.some((c) => c.id === conversationId)) {
           store.transact((s) => void ensureConversation(s, account.id, entry.target, orgName));
@@ -320,7 +322,8 @@ export function registerDiscordLineRoutes(app: FastifyInstance, deps: Deps): voi
         const started = store.transact((s) =>
           beginSend(s, user, consent.conversationId, { consentId, operationId: randomUUID(), draftId: draft.id, draftVersion: draft.version, body: draft.body }, clock(), deps.sendContext()),
         );
-        const orgName = names.get(sha256(consentId))?.name ?? store.current.conversations.find((c) => c.id === consent.conversationId)?.title ?? '相手';
+        const named = store.current.conversations.find((c) => c.id === consent.conversationId);
+        const orgName = names.get(sha256(consentId))?.name ?? (named ? shownTitle(store.current, named) : '相手');
         const result = await deps.attempt(user, started.intentId, started.attemptNo);
         if (!result.saved) {
           return { status: 'unknown', statusLabel: '結果不明', message: `${orgName} への送信の結果を保存できませんでした。結果不明として扱います（画面の送信記録から同じ内容で再試行できます）。` };
