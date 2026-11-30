@@ -141,7 +141,9 @@ export const APP_CSP = [
   // blob: for the minutes recorder's own check player, which plays the recording from memory before it is sent (2026-11-10).
   "media-src 'self' blob:",
   "connect-src 'self' http://127.0.0.1:48731",
-  "frame-src 'self'",
+  // blob: for 印刷 › 小分け印刷 (2026-11-30): the browser's PDF viewer prints a job the page made in memory, in a
+  // frame out of sight. A blob: address is made only by this page's own scripts.
+  "frame-src 'self' blob:",
   "form-action 'none'",
   "base-uri 'none'",
   "object-src 'none'",

@@ -471,6 +471,10 @@ describe('HTTP safety headers and attachment handling', () => {
     expect(res.headers['content-security-policy']).toMatch(/default-src 'self'.*form-action 'none'.*object-src 'none'/);
     // The recorder's check player plays a blob: URL; default-src 'self' alone refused it (2026-11-10).
     expect(res.headers['content-security-policy']).toContain("media-src 'self' blob:");
+    // 印刷 › 小分け印刷 prints a PDF it made in memory from a frame (2026-11-30): frames of blob: only, and the
+    // app's own pages still cannot be framed nor embed plugins.
+    expect(res.headers['content-security-policy']).toContain("frame-src 'self' blob:;");
+    expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(res.headers['referrer-policy']).toBe('no-referrer');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['cache-control']).toBe('no-store');
