@@ -9,10 +9,11 @@ import './print.css';
  * - 小分け印刷: a long PDF cut into small jobs, printed one after another (the Windows app Komagire, in the browser).
  *   A browser cannot send to the printer by itself or wait for the printer's queue: each job opens the browser's
  *   print dialog, and the person presses 印刷 there. The PDF stays on this device.
- * - ポスター分割: GATCHAN, which already runs in the browser, on its own site.
+ * - ポスター分割: GATCHAN, which runs in the browser too, served by this app at /gatchan/ to signed-in members
+ *   (src/server/gatchan/routes.ts, 2026-11-30).
  */
 
-export const GATCHAN_URL = 'https://freedomflight.jp/gatchan/';
+export const GATCHAN_URL = '/gatchan/';
 export const KOMAGIRE_URL = 'https://freedomflight.jp/komagire/';
 
 /** More jobs than this are not something to print by hand, one dialog each. */
@@ -53,9 +54,9 @@ export function PrintView() {
       <section className="print-tool print-poster" aria-labelledby="print-poster-title">
         <div className="print-poster-text">
           <h3 id="print-poster-title">大判ポスターを分けて印刷</h3>
-          <p className="hint">A0・A1 などのポスターを A4・A3 に分け、のりしろとカット線の付いた印刷用 PDF を作ります（GATCHAN。別のサイトで開きます）。</p>
+          <p className="hint">A0・A1 などのポスターを A4・A3 に分け、のりしろとカット線の付いた印刷用 PDF を作ります（GATCHAN。新しいタブで開きます）。PDF はこの端末の中だけで扱います。</p>
         </div>
-        <a className="button secondary print-external" href={GATCHAN_URL} target="_blank" rel="noopener noreferrer" data-testid="print-gatchan">
+        <a className="button secondary print-external" href={GATCHAN_URL} target="_blank" rel="noopener" data-testid="print-gatchan">
           GATCHAN を開く<span aria-hidden="true"> ↗</span>
           <span className="sr-only">（新しいタブ）</span>
         </a>

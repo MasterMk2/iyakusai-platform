@@ -5,7 +5,18 @@
 | 道具 | 何をするか | どこで動くか |
 |---|---|---|
 | 長いPDFを小分けに印刷 | 長い PDF を 10 ページほどのジョブに分け、1 つずつ印刷する。大きなジョブで止まるプリンター向け | このアプリの中（ブラウザ）。PDF はサーバーに送らない |
-| 大判ポスターを分けて印刷（GATCHAN） | A0・A1 などのポスターを A4・A3 に分け、のりしろとカット線の付いた PDF を作る | 別のサイト（<https://freedomflight.jp/gatchan/>）。新しいタブで開く |
+| 大判ポスターを分けて印刷（GATCHAN） | A0・A1 などのポスターを A4・A3 に分け、のりしろとカット線の付いた PDF を作る | このアプリが `/gatchan/` で配る（ログインした委員だけ）。新しいタブで開く。ファイルはブラウザの中だけで扱う |
+
+## 大判ポスターを分けて印刷（GATCHAN、2026-11-30）
+
+- ビルド済みの GATCHAN v0.3.0 を `vendor/gatchan/` に入れ、ビルドで `dist/gatchan/` へ写し（`scripts/copy-gatchan.mjs`）、サーバーが `/gatchan/` で配る（`src/server/gatchan/routes.ts`。置き場所は `SMM_GATCHAN_DIR`、既定は `dist/gatchan`）。由来と照合は `vendor/gatchan.README.md`。
+- 配る相手：ログインした委員だけ。掲示板と同じ規則で、臨時スタッフと Discord につながっていないアカウントは外す。ログインしていない人には、ファイルがあるかどうかも見せない。ページには「ログインしてから印刷タブから開く」案内（401）、ほかのファイルには 401 を返す。trusted-proxy モードではページの要求に利用者が付かないため、配らない（運用は discord モード）。
+- 起動時にフォルダの中を読み、見つかったファイルだけを配る（要求のパスをディスクのパスにつながない）。知らないパスは 404。
+- CSP：作者が決めたもの（`script-src 'self' 'wasm-unsafe-eval'`、`worker-src`・`img-src`・`connect-src` に `blob:`）に `form-action 'none'` を足し、`/gatchan/` の**全部の応答**に付ける。pdf.js のワーカーは自分のスクリプトの応答の CSP で動くので、アプリ本体の CSP が付くと wasm が止まる。
+- キャッシュ：ログインの内側なので `private`。`assets/` の下（名前に中身のハッシュ）は 1 年、ほかは毎回確かめる（ETag）。
+- 公開デモ（GitHub Pages）には載せない。印刷タブの「GATCHAN を開く」は、物品貸出の画面と同じく案内を出して止める。
+- 確かめたこと：`tests/api/gatchan-http.test.ts`（未ログイン・臨時スタッフ、型、CSP、キャッシュ、フォルダの外に出られないこと）、`tests/unit/gatchan-vendor.test.ts`（全ファイルのバイト照合）、`tests/e2e/gatchan.spec.ts`（印刷タブから開き、A1 のポスターの PDF から A4 で 15 枚＋ガイドの PDF を保存。pdf.js のワーカーを読み込み、CSP 違反・失敗した要求・外への送信が無い）。JPEG2000・JBIG2 の画像を含む PDF（wasm の経路）は試していない。
+- 中身を直すときは GATCHAN のソース側でビルドし、一式と `vendor/gatchan.sha256` を置き換える。
 
 ## 長いPDFを小分けに印刷
 

@@ -485,6 +485,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   const app = await buildApp({
     store,
     staticDir: config.staticDir,
+    gatchanDir: config.gatchanDir,
     listenPort: config.port,
     auth: config.auth,
     tasks,
