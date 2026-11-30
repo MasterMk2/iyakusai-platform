@@ -6,7 +6,7 @@
 
 - `gatchan/`：GATCHAN v0.3.0 のビルド済みファイル 203 個（約 5.9 MB）。React・pdf-lib・pdf.js（ワーカー、文字コード表、標準フォント、wasm）を含む。
 - `gatchan.sha256`：全ファイルの SHA-256。`tests/unit/gatchan-vendor.test.ts` がバイト単位で照合する。
-- ライセンス：依存の表示は `gatchan/THIRD_PARTY_NOTICES.txt`、pdf.js の資源のライセンスは `gatchan/pdfjs/**/LICENSE*`。GATCHAN 本体のコードにこのリポジトリの MIT ライセンスを及ぼすかどうかは**未定**（2026-11-30 時点で委員長に確認中）。決まるまで、本体のコードを MIT で配っているとは扱わない。
+- ライセンス：依存の表示は `gatchan/THIRD_PARTY_NOTICES.txt`、pdf.js の資源のライセンスは `gatchan/pdfjs/**/LICENSE*`。GATCHAN 本体のコードも、このリポジトリと同じ MIT ライセンスで配る（2026-11-30 委員長了承）。依存部分はそれぞれの表示のライセンスに従う。
 
 ## 由来
 
