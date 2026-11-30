@@ -256,7 +256,7 @@ function AccountSection({ session, user, tasks, onChanged }: { session: SessionR
           ['所属', discord?.account?.departments.length ? discord.account.departments.join('・') : user.roleLabel],
           ['ログインID', discord?.account?.initialLoginId ?? null],
           // The login e-mail (2026-11-30): registered by an access administrator; shown only where the server has it.
-          ['ログイン用メール', discord?.emailLogin ? (discord.account?.loginEmail ?? '未登録（委員会の権限管理者が名簿から登録します）') : null],
+          ['ログイン用メール', discord?.emailLogin ? (discord.account?.loginEmail ?? '未登録（下の「ログイン用メール」で登録できます）') : null],
           ['委員会タスク', taskRoles],
         ]}
       />

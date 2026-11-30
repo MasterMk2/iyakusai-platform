@@ -90,6 +90,13 @@ export interface EmailCodeResponse {
   expiresInSeconds: number;
 }
 
+/** POST /api/auth/login-email/code: a code went to the new address (2026-12-01). */
+export interface OwnEmailCodeResponse {
+  ok: true;
+  challengeId: string;
+  expiresInSeconds: number;
+}
+
 /** Login e-mail addresses for access administrators (GET and POST /api/auth/admin/login-emails). */
 export interface LoginEmailsResponse {
   /** Login by e-mail is on in this server (the addresses can be registered before it is). */

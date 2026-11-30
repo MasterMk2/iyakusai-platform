@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import type { DiscordSessionResponse } from '../../shared/api';
+import type { DiscordSessionResponse, OwnEmailCodeResponse } from '../../shared/api';
 import { api, toFailure } from '../api';
 
-/** Settings for the Discord account: student ID (the login ID), password, and signing out everywhere. */
+/** Settings for the Discord account: student ID (the login ID), login e-mail, password, and signing out everywhere. */
 export function DiscordAccountPanel({ session, onChanged }: { session: DiscordSessionResponse; onChanged: () => void }) {
   const [studentId, setStudentId] = useState(session.account?.studentId ?? '');
   const [studentPassword, setStudentPassword] = useState('');
@@ -65,6 +65,7 @@ export function DiscordAccountPanel({ session, onChanged }: { session: DiscordSe
           保存
         </button>
       </form>
+      {session.emailLogin && !session.account?.temporaryStaff && <OwnLoginEmail current={session.account?.loginEmail ?? null} onChanged={onChanged} />}
       <form onSubmit={changePassword} className="account-form">
         <h4>パスワードの変更</h4>
         <label>
@@ -86,6 +87,112 @@ export function DiscordAccountPanel({ session, onChanged }: { session: DiscordSe
       </button>
       {message && (
         <p className={message.error ? 'status error' : 'status'} role={message.error ? 'alert' : 'status'}>
+          {message.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The member's own login e-mail (2026-12-01): the new address and the password, then the code sent to that address.
+ * Its own messages stay beside it, so a mistake here is not mixed up with the other forms of the panel.
+ */
+function OwnLoginEmail({ current, onChanged }: { current: string | null; onChanged: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [pending, setPending] = useState<{ id: string; email: string; until: number } | null>(null);
+  const [code, setCode] = useState('');
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await action();
+    } catch (err) {
+      setMessage({ text: toFailure(err).message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      const to = email.trim();
+      const answer = await api<OwnEmailCodeResponse>('POST', '/api/auth/login-email/code', { email: to, password });
+      setPassword('');
+      setCode('');
+      setPending({ id: answer.challengeId, email: to, until: Date.now() + answer.expiresInSeconds * 1000 });
+    });
+  };
+
+  const confirm = (e: FormEvent) => {
+    e.preventDefault();
+    if (!pending) return;
+    void run(async () => {
+      const answer = await api<{ loginEmail: string }>('POST', '/api/auth/login-email/confirm', { challengeId: pending.id, code: code.trim() });
+      setPending(null);
+      setEmail('');
+      setCode('');
+      setMessage({ text: `ログイン用のメールアドレスを ${answer.loginEmail} にしました。前のアドレスで入っていたほかの端末はログアウトします。`, error: false });
+      onChanged();
+    });
+  };
+
+  const until = pending ? new Date(pending.until).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
+
+  return (
+    <div className="own-login-email" data-testid="own-login-email">
+      {!pending ? (
+        <form onSubmit={send} className="account-form">
+          <h4>ログイン用メール</h4>
+          <p className="hint">
+            {current ? `いまのアドレス：${current}。` : 'まだ登録していません。'}
+            このアドレスに届くコード、またはこのアドレスとパスワードでもログインできます（Discord が止まっているときの予備）。変えると、新しいアドレスに確認コードを送ります。
+          </p>
+          <label>
+            {current ? '新しいメールアドレス' : 'メールアドレス'}
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" autoCapitalize="none" maxLength={254} required />
+          </label>
+          <label>
+            パスワード（確認のため）
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={1024} required />
+          </label>
+          <button type="submit" disabled={busy}>
+            {busy ? '送っています…' : '確認コードを送る'}
+          </button>
+        </form>
+      ) : (
+        <form onSubmit={confirm} className="account-form">
+          <h4>ログイン用メール</h4>
+          <p className="status" role="status">
+            {pending.email} に確認コードを送りました。メールに書かれた 8 桁を {until} までに入れると、このアドレスに変わります。
+          </p>
+          <label>
+            確認コード（8 桁）
+            <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={16} required />
+          </label>
+          <button type="submit" disabled={busy}>
+            変更する
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => {
+              setPending(null);
+              setMessage(null);
+            }}
+          >
+            やめる
+          </button>
+        </form>
+      )}
+      {message && (
+        <p className={message.error ? 'status error' : 'status ok'} role={message.error ? 'alert' : 'status'} data-testid="own-login-email-message">
           {message.text}
         </p>
       )}

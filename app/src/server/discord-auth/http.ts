@@ -1,8 +1,8 @@
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { AccessManagersResponse, DiscordSessionResponse, EmailCodeResponse, LoginActivityResponse, LoginEmailsResponse, LoginEmailsUpdateResponse, SessionUser, SignInSummary } from '../../shared/api.js';
-import { LOGIN_EMAIL_MAX } from '../../shared/login-email.js';
+import type { AccessManagersResponse, DiscordSessionResponse, EmailCodeResponse, LoginActivityResponse, LoginEmailsResponse, LoginEmailsUpdateResponse, OwnEmailCodeResponse, SessionUser, SignInSummary } from '../../shared/api.js';
+import { LOGIN_EMAIL_MAX, normalizeLoginEmail } from '../../shared/login-email.js';
 import { SITE_EDITOR_PREFIX } from '../../shared/site-editor.js';
 import { GATCHAN_PREFIX } from '../gatchan/routes.js';
 import { ENVELOPE_PREFIX } from '../envelope/routes.js';
@@ -13,7 +13,7 @@ import { loggableLoginId, type LoginAudit } from './audit.js';
 import { attachRegistrationIssuer, BULK_ISSUER_PATH, ISSUER_PATH } from './bot-host.js';
 import type { DiscordAuthConfig } from './config.js';
 import type { NameRoster } from './names.js';
-import { ACCOUNT_FAILURES_PER_DAY, ACCOUNT_TRIES_PER_10_MIN, AccessManagerError, AccountError, type AccountIdentity, type DiscordAccountService, type SessionIdentity, type SignInRecord, type StoredAccount } from './service.js';
+import { ACCOUNT_FAILURES_PER_DAY, ACCOUNT_TRIES_PER_10_MIN, AccessManagerError, AccountError, OwnEmailError, type AccountIdentity, type DiscordAccountService, type SessionIdentity, type SignInRecord, type StoredAccount } from './service.js';
 import type { AccountStore } from './store.js';
 import { CardAuthError, DEVICE_DAYS } from './cards.js';
 import { staffRouteAllowed, temporaryStaffName } from './temporary-staff.js';
@@ -118,6 +118,8 @@ function sendError(reply: FastifyReply, err: unknown) {
 const loginBody = z.strictObject({ loginId: z.string().min(1).max(LOGIN_EMAIL_MAX), password: z.string().min(1).max(1024) });
 const emailCodeBody = z.strictObject({ email: z.string().min(1).max(LOGIN_EMAIL_MAX + 16) });
 const emailLoginBody = z.strictObject({ challengeId: z.string().max(64), code: z.string().max(16) });
+const ownEmailCodeBody = z.strictObject({ email: z.string().min(1).max(LOGIN_EMAIL_MAX + 16), password: z.string().min(1).max(1024) });
+const ownEmailConfirmBody = z.strictObject({ challengeId: z.string().max(64), code: z.string().max(16) });
 const loginEmailsBody = z.strictObject({
   entries: z.array(z.strictObject({ loginId: z.string().max(64), email: z.string().max(LOGIN_EMAIL_MAX + 16) })).min(1).max(500),
   apply: z.boolean(),
@@ -527,6 +529,51 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       return { ok: true };
     } catch (err) {
       return sendError(reply, err);
+    }
+  });
+
+  // The member's own login e-mail (2026-12-01): the password, then a code sent to the new address.
+  const ownEmailError = (reply: FastifyReply, err: unknown) => {
+    if (!(err instanceof OwnEmailError)) return sendError(reply, err);
+    const answers = {
+      unchanged: [409, 'conflict', 'いま登録されているアドレスと同じです。'],
+      taken: [409, 'conflict', 'このアドレスはほかの委員がログイン用に使っています。別のアドレスにするか、委員会の権限管理者に相談してください。'],
+      send_failed: [503, 'unavailable', '確認コードのメールを送れませんでした。アドレスを確かめて、しばらくしてからやり直してください。'],
+      wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを送り直してください。'],
+    } as const;
+    const [status, code, message] = answers[err.code];
+    return reply.code(status).send(fail(code, message));
+  };
+
+  app.post('/api/auth/login-email/code', async (request, reply) => {
+    if (!rt.service.emailLoginEnabled) return reply.code(404).send(EMAIL_LOGIN_OFF);
+    const body = ownEmailCodeBody.safeParse(request.body ?? {});
+    if (!body.success) return reply.code(400).send(fail('invalid_request', '新しいメールアドレスとパスワードを入力してください。'));
+    if (!normalizeLoginEmail(body.data.email)) return reply.code(400).send(fail('validation', 'メールアドレスの形が正しくありません。'));
+    const token = requireToken(request, reply);
+    if (!token) return reply;
+    if (users.get(request)?.identity.temporaryStaff) return reply.code(403).send(fail('forbidden', '臨時スタッフのアカウントにはログイン用のメールアドレスを付けられません。'));
+    if (!limiter.allow(clientKey(request))) return reply.code(429).send(RATE_LIMITED);
+    try {
+      const { challengeId, expiresInSeconds } = await rt.service.requestOwnEmailCode({ sessionToken: token, password: body.data.password, email: body.data.email, client: clientKey(request) });
+      const response: OwnEmailCodeResponse = { ok: true, challengeId, expiresInSeconds };
+      return reply.code(202).send(response);
+    } catch (err) {
+      return ownEmailError(reply, err);
+    }
+  });
+
+  app.post('/api/auth/login-email/confirm', async (request, reply) => {
+    if (!rt.service.emailLoginEnabled) return reply.code(404).send(EMAIL_LOGIN_OFF);
+    const body = ownEmailConfirmBody.safeParse(request.body ?? {});
+    if (!body.success) return reply.code(400).send(fail('invalid_request', 'メールに書かれた確認コードを入力してください。'));
+    const token = requireToken(request, reply);
+    if (!token) return reply;
+    if (!limiter.allow(clientKey(request))) return reply.code(429).send(RATE_LIMITED);
+    try {
+      return await rt.service.confirmOwnEmail({ sessionToken: token, challengeId: body.data.challengeId, code: body.data.code.normalize('NFKC').trim(), client: clientKey(request) });
+    } catch (err) {
+      return ownEmailError(reply, err);
     }
   });
 

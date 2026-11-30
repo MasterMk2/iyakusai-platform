@@ -36,7 +36,10 @@ export type LoginEventReason =
   | 'email_code'
   | 'email_password'
   | 'set'
-  | 'cleared';
+  | 'cleared'
+  // The member set their own address (2026-12-01), and the code that confirms it.
+  | 'self_set'
+  | 'own_email';
 
 export interface LoginEvent {
   at: number;
