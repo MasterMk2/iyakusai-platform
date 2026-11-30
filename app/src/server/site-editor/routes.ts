@@ -1,11 +1,21 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { compareDepartments } from '../../shared/departments.js';
-import { SITE_EDITOR_CLIENT, SITE_EDITOR_LIMITS, SITE_EDITOR_PREFIX, type SiteEditorAccess, type SiteEditorAccessResponse, type SiteEditorMetaResponse } from '../../shared/site-editor.js';
+import {
+  SITE_EDITOR_CLIENT,
+  SITE_EDITOR_LIMITS,
+  SITE_EDITOR_PREFIX,
+  SITE_EDITOR_SCOPE_PATTERN,
+  type SiteEditorAccess,
+  type SiteEditorAccessResponse,
+  type SiteEditorMetaResponse,
+  type SiteEditorScopeRule,
+} from '../../shared/site-editor.js';
 import { DomainError, type User } from '../domain/types.js';
 import { signedBytesHeaders } from '../tasks/signing.js';
 import { effectiveAccess, type SiteEditorAccessStore } from './access.js';
 import type { SiteEditorConfig } from './config.js';
+import { canEditAnything, candidateScopes, kindInList, kindOfNew, ruleRights, scopeRefusal, scopeRights, settled, verdictIn } from './scopes.js';
 
 // The website editor over HTTP (2026-11-23). WebGenEngine's editor and save API run in a container of their own (the
 // "upstream"), which answers only the requests this app signs (svc-auth/v1, the person's account ID as the actor). Here:
@@ -20,7 +30,9 @@ import type { SiteEditorConfig } from './config.js';
 // The published site is not served by this app: it has an origin of its own, so what members write there never shares
 // this origin with the mail or the password book. Refusals of the editor's API carry `wge: 1`, a reason and a message,
 // which the editor shows as they are and does not retry (WebGenEngine docs/design/server.md §6).
-// Who may write and publish is chosen by the access administrators (GET/PUT /api/site-editor/access, access.ts).
+// Who may write and publish is chosen by the access administrators (GET/PUT /api/site-editor/access, access.ts), for the
+// whole site and, since 2026-11-30, for some kinds of things of their own (scopes.ts): a page's paths then need the
+// right in its kind; the other paths (the editor's files, the lists, pictures) need the writing right somewhere.
 
 export interface SiteEditorRuntime {
   config: SiteEditorConfig;
@@ -55,21 +67,23 @@ const PLUGIN_ID = '[a-z][a-z0-9-]{0,31}';
 const FILE = '(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.(?:html|mjs|js|css|json|txt|svg)';
 const P = SITE_EDITOR_PREFIX;
 // The first match wins: the editor's pages before the files. Every path needs the writing right; `need` adds the
-// publishing right, or being an access administrator.
-const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'publish' | 'manage' }[] = [
+// publishing right, or being an access administrator. A path with a page's id (`page`) needs them in the page's kind.
+const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'publish' | 'manage'; page?: true }[] = [
   { method: 'GET', pattern: new RegExp(`^${P}/editor/(?:index\\.html|posts\\.html)?$`), kind: 'page' },
   { method: 'GET', pattern: new RegExp(`^${P}/(?:editor|source)/${FILE}$`), kind: 'file' },
   // The pictures of the pages, for the editor's preview (WebGenEngine's blog.md): images only, never SVG.
   { method: 'GET', pattern: new RegExp(`^${P}/media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)$`), kind: 'file' },
   { method: 'GET', pattern: new RegExp(`^${P}/api/(?:ping|pages|deleted-pages)$`), kind: 'api' },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:load|draft|meta|delete|restore)$`), kind: 'api' },
+  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:load|draft|meta|delete|restore)$`), kind: 'api', page: true },
   { method: 'POST', pattern: new RegExp(`^${P}/api/media$`), kind: 'api' },
-  { method: 'GET', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/versions(?:/\\d{1,9})?$`), kind: 'api' },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:publish|undo-publish)$`), kind: 'api', need: 'publish' },
+  { method: 'GET', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/versions(?:/\\d{1,9})?$`), kind: 'api', page: true },
+  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:publish|undo-publish)$`), kind: 'api', need: 'publish', page: true },
   // The site's plugins (WebGenEngine's plugins.md §3.1): the list, and turning one on or off.
   { method: 'GET', pattern: new RegExp(`^${P}/api/plugins$`), kind: 'api', need: 'manage' },
   { method: 'POST', pattern: new RegExp(`^${P}/api/plugins/${PLUGIN_ID}/(?:enable|disable)$`), kind: 'api', need: 'manage' },
 ];
+// The page and what is done to it, on a path the table above let through with `page`.
+const PAGE_PATH = new RegExp(`^${P}/api/pages/(${PAGE_ID})/([a-z-]+)`);
 
 const TYPES = new Map([
   ['text/html', 'text/html; charset=utf-8'],
@@ -98,11 +112,9 @@ const SAID = {
   notFound: 'ページが見つかりません。',
 };
 
-/** What a person may do with the editor: access administrators both; else as the lists that apply now say. */
+/** What the whole site's rule lets a person do: access administrators both; else as the lists that apply now say. */
 export function siteEditorRights(access: SiteEditorAccess, viewer: SiteEditorViewer): { canEdit: boolean; canPublish: boolean } {
-  const named = (p: { departments: string[]; userIds: string[] }) => p.userIds.includes(viewer.user.id) || p.departments.some((d) => viewer.departments.includes(d));
-  const canPublish = viewer.user.canManageAccess || named(access.publishers);
-  return { canEdit: canPublish || access.editors.everyone || named(access.editors), canPublish };
+  return ruleRights(access, viewer);
 }
 
 function refuse(reply: FastifyReply, kind: Kind, status: number, reason: string, message: string) {
@@ -117,9 +129,18 @@ function refuse(reply: FastifyReply, kind: Kind, status: number, reason: string,
 
 // eslint-disable-next-line no-control-regex
 const line = z.string().min(1).max(100).refine((s) => !/[\u0000-\u001f\u007f]/.test(s));
-const accessBody = z.strictObject({
+const ruleBody = {
   editors: z.strictObject({ everyone: z.boolean(), departments: z.array(line).max(SITE_EDITOR_LIMITS.departments), userIds: z.array(line).max(SITE_EDITOR_LIMITS.people) }),
   publishers: z.strictObject({ departments: z.array(line).max(SITE_EDITOR_LIMITS.departments), userIds: z.array(line).max(SITE_EDITOR_LIMITS.people) }),
+};
+const accessBody = z.strictObject({
+  ...ruleBody,
+  // The kinds' own rules (2026-11-30). Left out: the ones kept stay as they are (a screen opened before they existed
+  // never takes them away); {} takes them all away.
+  scopes: z
+    .record(z.string().regex(SITE_EDITOR_SCOPE_PATTERN), z.strictObject({ ...ruleBody, label: line.max(SITE_EDITOR_LIMITS.label).optional() }))
+    .refine((s) => Object.keys(s).length <= SITE_EDITOR_LIMITS.scopes)
+    .optional(),
   expectedVersion: z.number().int().min(0),
 });
 
@@ -130,8 +151,19 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
   app.get('/api/site-editor/meta', async (request): Promise<SiteEditorMetaResponse> => {
     const viewer = deps.viewer(request);
     if (!runtime || !viewer) return { enabled: false, canEdit: false, canPublish: false, canAdminister: false, editorUrl: null, siteUrl: null };
-    const rights = siteEditorRights(accessNow(), viewer);
-    return { enabled: true, ...rights, canAdminister: viewer.user.canManageAccess, editorUrl: rights.canEdit ? `${P}/editor/posts.html` : null, siteUrl: rights.canEdit ? runtime.config.siteUrl : null };
+    const access = accessNow();
+    // The tab lists the posts: publishing there is publishing posts. Without kinds of their own both are the whole site's.
+    const canEdit = canEditAnything(access, viewer);
+    const posts = scopeRights(access, viewer, 'posts');
+    return {
+      enabled: true,
+      canEdit,
+      canPublish: posts.canPublish,
+      canAdminister: viewer.user.canManageAccess,
+      editorUrl: canEdit ? `${P}/editor/posts.html` : null,
+      siteUrl: canEdit ? runtime.config.siteUrl : null,
+      ...(Object.keys(access.scopes ?? {}).length > 0 ? { canEditPosts: posts.canEdit } : {}),
+    };
   });
   if (!runtime) return;
   const { config } = runtime;
@@ -169,17 +201,31 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
     const current = accessNow();
     if (current.version !== b.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に変更しました。読み込み直してから、もう一度選んでください。');
     // A new choice names today's members and their departments; a name already chosen may stay (someone who left, a
-    // department whose role was renamed), so a save never fails over it.
+    // department whose role was renamed), so a save never fails over it. The same for every kind's own rule.
     const people = deps.members();
-    const knownDepartments = new Set([...people.flatMap((p) => p.departments), ...current.editors.departments, ...current.publishers.departments]);
-    const knownPeople = new Set([...people.map((p) => p.id), ...current.editors.userIds, ...current.publishers.userIds]);
+    const currentScopes = current.scopes ?? {};
+    const nextScopes = b.scopes ?? currentScopes;
+    const rulesNow = [current, ...Object.values(currentScopes)];
+    const rulesNext = [b, ...Object.values(nextScopes)];
+    const knownDepartments = new Set([...people.flatMap((p) => p.departments), ...rulesNow.flatMap((r) => [...r.editors.departments, ...r.publishers.departments])]);
+    const knownPeople = new Set([...people.map((p) => p.id), ...rulesNow.flatMap((r) => [...r.editors.userIds, ...r.publishers.userIds])]);
     const unique = (list: string[]) => [...new Set(list)];
-    for (const d of [...b.editors.departments, ...b.publishers.departments]) if (!knownDepartments.has(d)) throw new DomainError('validation', `委員の所属に「${d}」がありません。`);
-    for (const id of [...b.editors.userIds, ...b.publishers.userIds]) if (!knownPeople.has(id)) throw new DomainError('validation', '委員の中にいない人が選ばれています。読み込み直してください。');
+    for (const d of rulesNext.flatMap((r) => [...r.editors.departments, ...r.publishers.departments])) if (!knownDepartments.has(d)) throw new DomainError('validation', `委員の所属に「${d}」がありません。`);
+    for (const id of rulesNext.flatMap((r) => [...r.editors.userIds, ...r.publishers.userIds])) if (!knownPeople.has(id)) throw new DomainError('validation', '委員の中にいない人が選ばれています。読み込み直してください。');
+    const scopes: Record<string, SiteEditorScopeRule> = {};
+    for (const [scope, r] of Object.entries(nextScopes)) {
+      scopes[scope] = {
+        editors: { everyone: r.editors.everyone, departments: unique(r.editors.departments), userIds: unique(r.editors.userIds) },
+        publishers: { departments: unique(r.publishers.departments), userIds: unique(r.publishers.userIds) },
+        // A data type's name, for the refusals; the other kinds have names of their own.
+        ...(scope.startsWith('type:') && r.label ? { label: r.label } : {}),
+      };
+    }
     store.write(
       {
         editors: { everyone: b.editors.everyone, departments: unique(b.editors.departments), userIds: unique(b.editors.userIds) },
         publishers: { departments: unique(b.publishers.departments), userIds: unique(b.publishers.userIds) },
+        scopes,
         updatedAt: deps.clock(),
         updatedBy: viewer.user.id,
       },
@@ -189,6 +235,33 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
   });
 
   // ---- the editor itself
+
+  /**
+   * A post or a site's page, asked of the editor's server: its list of pages (of the deleted pages, to restore one),
+   * else, for a page made now, what it is made with. Null when neither tells; 'unavailable' when the list cannot be read.
+   */
+  const kindOf = async (pageId: string, action: string, body: unknown, actor: string): Promise<'posts' | 'pages' | null | 'unavailable'> => {
+    const path = action === 'restore' ? '/api/deleted-pages' : '/api/pages';
+    let list: unknown;
+    try {
+      const res = await send(`${config.upstream}${path}`, {
+        method: 'GET',
+        headers: signedBytesHeaders(config.key, { client: SITE_EDITOR_CLIENT, method: 'GET', path, body: Buffer.alloc(0), actor, now: Date.parse(deps.clock()) }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (res.status !== 200) {
+        await res.body?.cancel().catch(() => undefined);
+        return 'unavailable';
+      }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length > MAX_RESPONSE_BYTES) return 'unavailable';
+      list = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      return 'unavailable';
+    }
+    return kindInList(list, pageId, action === 'restore') ?? (action === 'load' ? kindOfNew(body) : null);
+  };
 
   app.get(P, async (_request, reply) => reply.redirect(`${P}/editor/posts.html`, 302));
   await app.register(async (scope) => {
@@ -212,9 +285,22 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
           if (err instanceof DomainError && err.code === 'unauthenticated') return refuse(reply, route.kind, 401, 'unauthenticated', SAID.unauthenticated);
           throw err;
         }
-        const rights = viewer ? siteEditorRights(accessNow(), viewer) : null;
-        if (!viewer || !rights?.canEdit) return refuse(reply, route.kind, 403, 'forbidden', SAID.edit);
-        if (route.need === 'publish' && !rights.canPublish) return refuse(reply, route.kind, 403, 'forbidden', SAID.publish);
+        const access = accessNow();
+        if (!viewer || !canEditAnything(access, viewer)) return refuse(reply, route.kind, 403, 'forbidden', SAID.edit);
+        const page = route.page ? PAGE_PATH.exec(raw) : null;
+        if (page) {
+          // In the page's kind (scopes.ts). The kinds a page may be: when they disagree for this person, the editor's
+          // list tells which it is (once); when it cannot tell, the person must be let in every one of them.
+          const [, pageId, action] = page as unknown as [string, string, string];
+          let verdicts = candidateScopes(pageId).map((scope) => verdictIn(access, viewer, scope, route.need === 'publish' ? 'publish' : 'edit'));
+          if (verdicts.length > 1 && !settled(verdicts)) {
+            const kind = await kindOf(pageId, action, request.body, viewer.user.id);
+            if (kind === 'unavailable') return refuse(reply, route.kind, 502, 'unavailable', SAID.unavailable);
+            if (kind) verdicts = verdicts.filter((v) => v.scope === kind);
+          }
+          const refused = verdicts.find((v) => !v.ok);
+          if (refused) return refuse(reply, route.kind, 403, 'forbidden', refused.own ? scopeRefusal(access, refused) : refused.missing === 'publish' ? SAID.publish : SAID.edit);
+        }
         if (route.need === 'manage' && !viewer.user.canManageAccess) return refuse(reply, route.kind, 403, 'forbidden', SAID.manage);
 
         const body = request.method === 'POST' ? request.body : Buffer.alloc(0);

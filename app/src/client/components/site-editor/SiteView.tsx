@@ -9,10 +9,12 @@ import {
   type SiteEditorMetaResponse,
   type SiteEditorPagesResponse,
   type SiteEditorResult,
+  type SiteEditorScopeRule,
   type SiteEditorVersion,
 } from '../../../shared/site-editor';
 import { api, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
+import { RuleFields, ScopeRules, type TypesState } from './AccessRules';
 import './site-editor.css';
 
 /**
@@ -35,6 +37,9 @@ export function SiteView() {
   const m = meta.data;
   // A server without the editor (404), an error, or a person who may not write: the page says why it is empty.
   const absent = meta.error !== null || (!!m && (!m.enabled || (!m.canEdit && !m.canAdminister)));
+  // The posts are listed for a person who may write them; with kinds split off (2026-11-30), someone may write other
+  // kinds only, and opens the editor for those.
+  const editPosts = !!m && (m.canEditPosts ?? m.canEdit);
   return (
     <main className="main site-main" aria-label="Webサイト">
       {meta.loading && !m && <p className="status loading">読み込んでいます…</p>}
@@ -56,18 +61,31 @@ export function SiteView() {
                   サイトを見る
                 </a>
               )}
-              {m.canEdit && (
+              {editPosts && (
                 <a className="button" href={m.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`} target="_blank" rel="noopener" data-testid="site-new">
                   新しい記事を書く
                 </a>
               )}
+              {!editPosts && m.canEdit && (
+                <a className="button" href={m.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`} target="_blank" rel="noopener" data-testid="site-open">
+                  エディタを開く
+                </a>
+              )}
             </div>
           </div>
-          <p className="hint">
-            {m.canPublish ? 'あなたは書くことと公開（非公開に戻すことも）ができます。' : '書いた記事は、公開できる人か権限管理者が公開します。'}
-            記事はエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまでサイトには出ません。
-          </p>
-          {m.canEdit && <PostList canPublish={m.canPublish} />}
+          {editPosts ? (
+            <p className="hint">
+              {m.canPublish ? 'あなたは書くことと公開（非公開に戻すことも）ができます。' : '書いた記事は、公開できる人か権限管理者が公開します。'}
+              記事はエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまでサイトには出ません。
+            </p>
+          ) : (
+            m.canEdit && (
+              <p className="hint" data-testid="site-scoped-hint">
+                あなたが書けるのは、権限管理者が範囲ごとに分けたうちの、あなたが選ばれている範囲だけです（記事は書けません）。エディタ（別のタブ）の一覧から開きます。
+              </p>
+            )
+          )}
+          {editPosts && <PostList canPublish={m.canPublish} />}
           {m.canAdminister && <AccessEditor onSaved={() => setRefresh((n) => n + 1)} />}
         </section>
       )}
@@ -266,9 +284,16 @@ function PostList({ canPublish }: { canPublish: boolean }) {
   );
 }
 
-type Draft = Pick<SiteEditorAccess, 'editors' | 'publishers'>;
+type Draft = Pick<SiteEditorAccess, 'editors' | 'publishers'> & { scopes: Record<string, SiteEditorScopeRule> };
 
-/** Who may write and who may publish, for the access administrators. */
+const draftOf = (a: SiteEditorAccess): Draft => ({ editors: a.editors, publishers: a.publishers, scopes: a.scopes ?? {} });
+/** Two drafts that choose the same (the kinds in any order). */
+const sameDraft = (a: Draft, b: Draft) => {
+  const keyed = (d: Draft) => JSON.stringify([d.editors, d.publishers, Object.keys(d.scopes).sort().map((k) => [k, d.scopes[k]!.editors, d.scopes[k]!.publishers])]);
+  return keyed(a) === keyed(b);
+};
+
+/** Who may write and who may publish, for the access administrators: for the whole site, and for kinds split off. */
 function AccessEditor({ onSaved }: { onSaved: () => void }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
@@ -279,6 +304,14 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
     [refresh],
   );
   const loaded = useLoader(load);
+  // The data types, as the editor's server declares them (a server without them, or an older one, has none).
+  const loadTypes = useCallback((signal: AbortSignal) => api<{ ok?: boolean; types?: { id: string; label: string }[] }>('GET', `${SITE_EDITOR_PREFIX}/api/ping`, undefined, signal), []);
+  const ping = useLoader(loadTypes);
+  const types: TypesState = ping.error
+    ? { state: 'error', retry: ping.retry }
+    : !ping.data
+      ? { state: 'loading' }
+      : { state: 'ok', types: (Array.isArray(ping.data.types) ? ping.data.types : []).filter((t) => typeof t?.id === 'string' && typeof t?.label === 'string') };
   const data = loaded.data;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [seen, setSeen] = useState<number | null>(null);
@@ -287,7 +320,7 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
   const [filter, setFilter] = useState('');
   if (data && seen !== data.access.version) {
     setSeen(data.access.version);
-    setDraft({ editors: data.access.editors, publishers: data.access.publishers });
+    setDraft(draftOf(data.access));
   }
   const people = useMemo(() => {
     const q = filter.trim().normalize('NFKC').toLowerCase();
@@ -296,17 +329,22 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
   if (loaded.error) return <p className="status error">書ける人・公開できる人を読み込めませんでした。{toFailure(loaded.error).message}</p>;
   if (!data || !draft) return null;
 
-  const toggle = (list: string[], value: string) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
-  const setEditors = (next: Partial<Draft['editors']>) => setDraft({ ...draft, editors: { ...draft.editors, ...next } });
-  const setPublishers = (next: Partial<Draft['publishers']>) => setDraft({ ...draft, publishers: { ...draft.publishers, ...next } });
-  const changed = JSON.stringify(draft) !== JSON.stringify({ editors: data.access.editors, publishers: data.access.publishers });
+  const changed = !sameDraft(draft, draftOf(data.access));
 
   async function save() {
     if (!draft || !data) return;
     setSaving(true);
     setMessage(null);
+    // A data type's name goes with its rule, as the editor's server says it now, for the words of a refusal.
+    const labels = new Map(types.state === 'ok' ? types.types.map((t) => [`type:${t.id}`, t.label]) : []);
+    const scopes = Object.fromEntries(
+      Object.entries(draft.scopes).map(([scope, r]) => {
+        const label = scope.startsWith('type:') ? (labels.get(scope) ?? r.label) : undefined;
+        return [scope, { editors: r.editors, publishers: r.publishers, ...(label ? { label } : {}) }];
+      }),
+    );
     try {
-      await api<SiteEditorAccessResponse>('PUT', '/api/site-editor/access', { ...draft, expectedVersion: data.access.version });
+      await api<SiteEditorAccessResponse>('PUT', '/api/site-editor/access', { editors: draft.editors, publishers: draft.publishers, scopes, expectedVersion: data.access.version });
       setMessage({ text: '保存しました。次に開いたときから効きます。', ok: true });
       setRefresh((n) => n + 1);
       onSaved();
@@ -317,67 +355,39 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
     }
   }
 
-  const chips = (name: string, all: string[], chosen: string[], onToggle: (v: string) => void, label: (v: string) => string = (v) => v) => (
-    <div className="site-access-chips">
-      {all.length === 0 && <span className="hint">候補がありません。</span>}
-      {all.map((v) => (
-        <label key={v} className="status-option">
-          <input type="checkbox" name={name} checked={chosen.includes(v)} onChange={() => onToggle(v)} />
-          {label(v)}
-        </label>
-      ))}
-    </div>
-  );
   const nameOf = new Map(data.choices.people.map((p) => [p.id, p.name]));
-  // People chosen before who are no longer members stay listed, so they can be taken off.
-  const peopleIds = (chosen: string[]) => [...new Set([...people.map((p) => p.id), ...chosen.filter((id) => !nameOf.has(id))])];
-  const personLabel = (id: string) => nameOf.get(id) ?? '（委員でなくなった人）';
+  const choices = {
+    departments: data.choices.departments,
+    // People chosen before who are no longer members stay listed, so they can be taken off.
+    peopleIds: (chosen: string[]) => [...new Set([...people.map((p) => p.id), ...chosen.filter((id) => !nameOf.has(id))])],
+    personLabel: (id: string) => nameOf.get(id) ?? '（委員でなくなった人）',
+  };
 
   return (
     <section className="site-access" aria-labelledby="site-access-title" data-testid="site-access">
       <h3 id="site-access-title">書ける人・公開できる人</h3>
       <p className="hint">権限管理者は、選ばなくても書くことと公開ができます。{data.access.updatedAt ? `最後の変更：${new Date(data.access.updatedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}（${data.access.updatedByName ?? '不明'}）` : 'まだ画面から変えていません（サーバーの設定の値です）。'}</p>
 
-      <fieldset className="site-access-group">
-        <legend>書ける人</legend>
-        <div className="site-access-chips">
-          <label className="status-option">
-            <input type="radio" name="site-editors-scope" checked={draft.editors.everyone} onChange={() => setEditors({ everyone: true })} />
-            委員全員
-          </label>
-          <label className="status-option">
-            <input type="radio" name="site-editors-scope" checked={!draft.editors.everyone} onChange={() => setEditors({ everyone: false })} />
-            選んだ部局と人だけ
-          </label>
-        </div>
-        {!draft.editors.everyone && (
-          <>
-            <p className="site-access-sub">部局</p>
-            {chips('site-editor-dept', data.choices.departments, draft.editors.departments, (v) => setEditors({ departments: toggle(draft.editors.departments, v) }))}
-            <p className="site-access-sub">人</p>
-            {chips('site-editor-person', peopleIds(draft.editors.userIds), draft.editors.userIds, (v) => setEditors({ userIds: toggle(draft.editors.userIds, v) }), personLabel)}
-          </>
-        )}
-      </fieldset>
-
-      <fieldset className="site-access-group">
-        <legend>公開できる人</legend>
-        <p className="site-access-sub">部局（役員会など）</p>
-        {chips('site-publisher-dept', data.choices.departments, draft.publishers.departments, (v) => setPublishers({ departments: toggle(draft.publishers.departments, v) }))}
-        <p className="site-access-sub">人</p>
-        {chips('site-publisher-person', peopleIds(draft.publishers.userIds), draft.publishers.userIds, (v) => setPublishers({ userIds: toggle(draft.publishers.userIds, v) }), personLabel)}
-      </fieldset>
+      <RuleFields
+        rule={draft}
+        onChange={(next) => setDraft({ ...draft, editors: next.editors, publishers: next.publishers })}
+        names={{ scope: 'site-editors-scope', editorDept: 'site-editor-dept', editorPerson: 'site-editor-person', publisherDept: 'site-publisher-dept', publisherPerson: 'site-publisher-person' }}
+        choices={choices}
+      />
 
       <label className="site-access-filter">
         人の絞り込み
         <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="名前や部局で絞り込む" />
       </label>
+
+      <ScopeRules scopes={draft.scopes} onChange={(scopes) => setDraft({ ...draft, scopes })} whole={draft} types={types} choices={choices} />
+
       <div className="site-access-actions">
         <button type="button" onClick={() => void save()} disabled={!changed || saving} data-testid="site-access-save">
           {saving ? '保存しています…' : '保存する'}
         </button>
         {changed && (
-          <button type="button" className="secondary" onClick={() => setDraft({ editors: data.access.editors, publishers: data.access.publishers })}>
+          <button type="button" className="secondary" onClick={() => setDraft(draftOf(data.access))}>
             元に戻す
           </button>
         )}

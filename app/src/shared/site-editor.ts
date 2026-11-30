@@ -11,9 +11,15 @@ export const SITE_EDITOR_CLIENT = 'iyakusai-app';
 export interface SiteEditorMetaResponse {
   /** site-editor.json is in place and this person is a committee member who could be named in it. */
   enabled: boolean;
+  /** May open the editor: writes the whole site, or at least one kind of thing (2026-11-30, the scopes). */
   canEdit: boolean;
-  /** Publishing and taking a publish back; implies canEdit. */
+  /** Publishing posts (the list on the tab) and taking a publish back; implies canEditPosts. */
   canPublish: boolean;
+  /**
+   * Writing posts, when the access administrators split the editing by kind of thing (scopes); absent without scopes,
+   * when it is canEdit. The tab lists the posts only for a person who may write them.
+   */
+  canEditPosts?: boolean;
   /** An access administrator: chooses who may write and who may publish. */
   canAdminister: boolean;
   /** The editor's page in this app (the list of posts), for a person who may edit. */
@@ -22,12 +28,42 @@ export interface SiteEditorMetaResponse {
   siteUrl: string | null;
 }
 
-/** Who may write (edit) and who may publish (2026-11-23): chosen by the access administrators on the settings screen. */
-export interface SiteEditorAccess {
+/** Who may write (edit) and who may publish: the whole site's rule, or one kind of thing's. */
+export interface SiteEditorRule {
   /** Writing: every committee member, or only the departments and people listed. */
   editors: { everyone: boolean; departments: string[]; userIds: string[] };
   /** Publishing (and taking a publish back): the departments and people listed. Access administrators always may. */
   publishers: { departments: string[]; userIds: string[] };
+}
+
+/** One kind of thing's own rule (2026-11-30, 編集の分担 G8). */
+export interface SiteEditorScopeRule extends SiteEditorRule {
+  /** A data type's name as the editor's server gave it when the rule was chosen, for the refusals (types only). */
+  label?: string;
+}
+
+/**
+ * What the editing can be split by (2026-11-30): the blog's posts, the site's pages, the parts every page shares (header,
+ * footer), and each data type (`type:<the type's id>`, the id as WebGenEngine's data.md §2 allows).
+ */
+export const SITE_EDITOR_SCOPE_PATTERN = /^(?:posts|pages|parts|type:[a-z][a-z0-9]{0,15})$/;
+export const SITE_EDITOR_FIXED_SCOPES = ['posts', 'pages', 'parts'] as const;
+
+/** A kind of thing as the settings screen names it. */
+export function siteEditorScopeName(scope: string, label?: string | null): string {
+  if (scope === 'posts') return 'ブログの記事';
+  if (scope === 'pages') return 'サイトのページ';
+  if (scope === 'parts') return '共通の部分（ヘッダー・フッター）';
+  return `データ「${label || scope.slice('type:'.length)}」`;
+}
+
+/** Who may write (edit) and who may publish (2026-11-23): chosen by the access administrators on the settings screen. */
+export interface SiteEditorAccess extends SiteEditorRule {
+  /**
+   * Rules of their own for some kinds of things (2026-11-30): such a kind follows only its own rule; the others follow
+   * the whole site's (editors, publishers). Absent or empty: one rule for everything, as before.
+   */
+  scopes?: Record<string, SiteEditorScopeRule>;
   /** 0 until the first save on the screen (then the configuration's lists apply). */
   version: number;
   updatedAt: string | null;
@@ -42,7 +78,7 @@ export interface SiteEditorAccessResponse {
   };
 }
 
-export const SITE_EDITOR_LIMITS = { departments: 50, people: 200 } as const;
+export const SITE_EDITOR_LIMITS = { departments: 50, people: 200, scopes: 40, label: 40 } as const;
 
 /** The website's tab inside the app (2026-11-23; #/settings/site, its first address under the settings, opens it too). */
 export const SITE_HREF = '#/site';

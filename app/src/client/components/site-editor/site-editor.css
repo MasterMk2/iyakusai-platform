@@ -83,3 +83,70 @@
   gap: 8px;
   margin-top: 12px;
 }
+
+/* 範囲ごとに分ける (2026-11-30): one row per kind of thing — its name, its rule in a few words, and the buttons; a
+   kind's own choosers open under its row. */
+.site-scopes {
+  margin-top: 16px;
+}
+.site-scopes h4 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.site-scope-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.site-scope {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.site-scope-head {
+  display: grid;
+  grid-template-columns: minmax(10em, 14em) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+}
+.site-scope-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.site-scope-gone {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+.site-scope-rule {
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.site-scope-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.site-scope-actions button {
+  min-height: 36px;
+}
+.site-scope-fields {
+  padding: 4px 0 8px 12px;
+  border-left: 3px solid var(--line);
+  margin: 6px 0 4px;
+}
+.site-scopes > .status button {
+  margin-left: 8px;
+}
+@media (max-width: 560px) {
+  /* A phone: the name and the rule on their own lines, the buttons under them. */
+  .site-scope-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .site-scope-actions {
+    justify-content: flex-start;
+  }
+}
