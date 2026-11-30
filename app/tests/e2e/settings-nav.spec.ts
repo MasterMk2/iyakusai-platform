@@ -24,7 +24,7 @@ function grants(box: { id: string; name: string; address: string }) {
   };
 }
 
-async function open(page: Page, hash: string, o: { admin?: boolean; bank?: 200 | 403; rental?: boolean } = {}) {
+async function open(page: Page, hash: string, o: { admin?: boolean; bank?: 200 | 403; rental?: boolean; mailLocked?: boolean; line?: boolean } = {}) {
   const admin = o.admin ?? true;
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -42,14 +42,18 @@ async function open(page: Page, hash: string, o: { admin?: boolean; bank?: 200 |
           sessionDays: 14,
         });
       case '/api/mail/status':
-        return respond({ enabled: true, canOpen: true, reauthRequired: false, idleHours: 12, unhandledTotal: 0 });
+        return o.mailLocked
+          ? respond({ enabled: true, canOpen: true, reauthRequired: true, idleHours: 12, unhandledTotal: null })
+          : respond({ enabled: true, canOpen: true, reauthRequired: false, idleHours: 12, unhandledTotal: 0 });
       case '/api/line/accounts':
+        if (o.line === false) return respond({ error: 'not_found' }, 404);
         return respond([{ id: 'oa', name: '合成 公式LINE', kind: 'official_account', access: 'edit', canReply: true, sending: 'line', conversationCount: 0, unhandledCount: 0 }]);
       case '/api/auth/cards':
         return respond({ cards: [], devices: [], deviceRegistered: false, people: [] });
       case '/api/mail/admin/access':
         return respond(grants({ id: 'contact', name: '問い合わせ', address: 'contact@committee.example' }));
       case '/api/line/admin/access':
+        if (o.line === false) return respond({ error: 'not_found' }, 404);
         return respond(grants({ id: 'oa', name: '合成 公式LINE', address: '@synthetic' }));
       case '/api/rental/admin/access':
         return o.rental === false
@@ -111,6 +115,26 @@ test('a part this server or person does not have is not listed, and its address 
   await expect(nav(page).getByRole('link', { name: '物品の権限' })).toHaveCount(0);
   await expect(nav(page).getByRole('link', { name: '使う機能' })).toHaveCount(0);
   await expect(nav(page).getByRole('link', { name: 'メールの権限' })).toBeVisible();
+});
+
+test('an administrator whose mail asks for the password again still has the official LINE grants', async ({ page }) => {
+  // 2026-11-30: the part followed the LINE accounts the screen had loaded, and those wait for the mail's password.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, '/#/settings', { mailLocked: true });
+  await expect(nav(page).getByRole('link')).toHaveText(['アカウント', '委員カード', '画面の色', 'メールの権限', '公式LINE の権限', '物品の権限', '使う機能', 'ログインの記録']);
+  await nav(page).getByRole('link', { name: '公式LINE の権限' }).click();
+  await expect(page).toHaveURL(/#\/settings\/line$/);
+  await expect(page.getByTestId('line-mail-access')).toBeVisible();
+  await expect(page.getByTestId('line-mail-access').getByRole('checkbox', { name: 'システム課 の送信権限' })).toBeVisible();
+});
+
+test('a server without the official LINE does not list its grants', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, '/#/settings/line', { line: false });
+  await expect(part(page, 'account')).toBeVisible();
+  await expect(nav(page).getByRole('link', { name: '公式LINE の権限' })).toHaveCount(0);
+  await expect(nav(page).getByRole('link', { name: 'メールの権限' })).toBeVisible();
+  await expect(page.getByTestId('line-mail-access')).toHaveCount(0);
 });
 
 test('a member sees their own parts only; 銀行の連携 shows for one who may see it', async ({ page }) => {
