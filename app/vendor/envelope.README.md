@@ -15,6 +15,7 @@
 - `vendor/` の 3 つは、npm・SheetJS の配布物と SHA-256 が一致する（pdf-lib 1.17.1 の `dist/pdf-lib.min.js`、@pdf-lib/fontkit 1.1.1 の `dist/fontkit.umd.min.js`、SheetJS 0.20.3 の `dist/xlsx.full.min.js`）。
 - 正本は iyakusai-envelope のまま（取り込んだときの選択。委員長の確認待ち）。中身を直すときは iyakusai-envelope 側で直し、そのコミットから同じ 25 ファイルを取り出して、このフォルダと `envelope.sha256` を置き換える。ファイルを手で直さない。Windows で取り出すときは `git -c core.autocrlf=false archive` にする（既定のままだと改行が CRLF になり、照合が合わない）。
 - 改行を変えないよう、`.gitattributes` で `vendor/envelope/** -text` にしてある。
+- `app/.gitignore` の `data/`（運用データの置き場）が `envelope/data/`（封筒の実測値と最初の配置）にも当たるので、`!vendor/envelope/data/` で打ち消してある。置き換えたあとは `git ls-files vendor/envelope | wc -l` が `envelope.sha256` の行数と同じかを確かめる。
 
 ## ライセンス
 
