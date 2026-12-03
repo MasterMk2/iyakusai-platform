@@ -318,6 +318,8 @@ let app: FastifyInstance;
 let records: FeedRecord[];
 let pushes: { to: string; messages: { type: string; text?: string; originalContentUrl?: string; previewImageUrl?: string }[]; retryKey: string | null }[];
 let multicasts: { to: string[]; messages: { type: string; text?: string; originalContentUrl?: string }[]; retryKey: string | null }[];
+/** LINE's answer to a push, per recipient (default 200). */
+let pushStatus: Record<string, number>;
 let lineUsed: number;
 /** LINE's answer to a profile request, per user (default 200), and who was asked. */
 let profiles: Record<string, number>;
@@ -334,6 +336,8 @@ const network: Fetch = async (input, init) => {
   if (url.pathname === '/v2/bot/message/push') {
     const body = JSON.parse(String(init.body)) as { to: string; messages: never[] };
     pushes.push({ to: body.to, messages: body.messages, retryKey: new Headers(init.headers).get('x-line-retry-key') });
+    const status = pushStatus[body.to] ?? 200;
+    if (status !== 200) return Response.json({ message: 'synthetic refusal' }, { status });
     return new Response('{}', { status: 200, headers: { 'x-line-request-id': `req-${pushes.length}` } });
   }
   if (url.pathname === '/v2/bot/message/multicast') {
@@ -393,6 +397,7 @@ beforeEach(() => {
   ctx = setup();
   pushes = [];
   multicasts = [];
+  pushStatus = {};
   lineUsed = 0;
   records = [];
   profiles = {};
@@ -829,7 +834,7 @@ describe('broadcast', () => {
     return { chair, member, items };
   }
 
-  it('lists 1:1 conversations that have not unfollowed, needs the send grant, and sends one multicast with a record per person', async () => {
+  it('lists 1:1 conversations that have not unfollowed, needs the send grant, and pushes to each person with a record per person', async () => {
     const { chair, member, items } = await ready();
     expect((await call('GET', '/api/line/accounts/oa/broadcast', { cookie: member.cookie })).status).toBe(403);
     const options = (await call('GET', '/api/line/accounts/oa/broadcast', { cookie: chair.cookie })).json;
@@ -853,10 +858,12 @@ describe('broadcast', () => {
     const sent = await call('POST', '/api/line/broadcast/send', { cookie: chair.cookie, body: { consentId: preview.json.consentId, operationId: crypto.randomUUID(), body: '合成の一斉連絡' } });
     expect(sent.status).toBe(200);
     expect(sent.json).toMatchObject({ count: 2, statuses: { accepted: 2 } });
-    expect(multicasts).toHaveLength(1);
-    expect(multicasts[0]!.to.sort()).toEqual([USER_A, USER_B].sort());
-    expect(multicasts[0]!.retryKey).toMatch(/^[0-9a-f-]{36}$/);
-    expect(pushes).toHaveLength(0);
+    // A push each, with a retry key of its own (2026-12-03): the admin chat shows a push, not a multicast.
+    expect(multicasts).toHaveLength(0);
+    expect(pushes.map((x) => x.to).sort()).toEqual([USER_A, USER_B].sort());
+    expect(pushes.every((x) => /^[0-9a-f-]{36}$/.test(x.retryKey ?? ''))).toBe(true);
+    expect(new Set(pushes.map((x) => x.retryKey)).size).toBe(2);
+    expect(pushes.map((x) => x.messages)).toEqual([[{ type: 'text', text: '合成の一斉連絡' }], [{ type: 'text', text: '合成の一斉連絡' }]]);
 
     for (const title of ['合成 太郎さん', '合成 花子さん']) {
       const c = items.find((i) => i.title === title)!;
@@ -868,7 +875,31 @@ describe('broadcast', () => {
     expect((await call('GET', '/api/line/accounts/oa/broadcast', { cookie: chair.cookie })).json.monthUsed).toBe(2);
     // Used once only.
     expect((await call('POST', '/api/line/broadcast/send', { cookie: chair.cookie, body: { consentId: preview.json.consentId, operationId: crypto.randomUUID(), body: '合成の一斉連絡' } })).status).toBe(409);
-    expect(multicasts).toHaveLength(1);
+    expect(pushes).toHaveLength(2);
+  });
+
+  it('goes on past a refusal of one person, and records the result of each', async () => {
+    const { chair, items } = await ready();
+    pushStatus = { [USER_B]: 400 };
+    const preview = await call('POST', '/api/line/accounts/oa/broadcast/preview', { cookie: chair.cookie, body: { recipients: 'all', body: 'x', imageId: null } });
+    const sent = await call('POST', '/api/line/broadcast/send', { cookie: chair.cookie, body: { consentId: preview.json.consentId, operationId: crypto.randomUUID(), body: 'x' } });
+    expect(sent.status).toBe(200);
+    expect(sent.json).toMatchObject({ count: 2, statuses: { accepted: 1, failed: 1 } });
+    expect(pushes.map((x) => x.to).sort()).toEqual([USER_A, USER_B].sort());
+    const outboxOf = async (title: string) => (await call('GET', `/api/line/conversations/${items.find((i) => i.title === title)!.conversationId}`, { cookie: chair.cookie })).json.outbox[0];
+    expect(await outboxOf('合成 太郎さん')).toMatchObject({ status: 'accepted', retryable: false });
+    expect(await outboxOf('合成 花子さん')).toMatchObject({ status: 'failed', retryable: false });
+  });
+
+  it('stops at an answer that refuses the account, and records the rest as not sent', async () => {
+    const { chair } = await ready();
+    pushStatus = { [USER_A]: 429, [USER_B]: 429 };
+    const preview = await call('POST', '/api/line/accounts/oa/broadcast/preview', { cookie: chair.cookie, body: { recipients: 'all', body: 'x', imageId: null } });
+    const sent = await call('POST', '/api/line/broadcast/send', { cookie: chair.cookie, body: { consentId: preview.json.consentId, operationId: crypto.randomUUID(), body: 'x' } });
+    expect(sent.status).toBe(200);
+    expect(sent.json).toMatchObject({ count: 2, statuses: { failed: 2, pending: 0, unknown: 0 } });
+    // Only the first was asked; the second was never sent.
+    expect(pushes).toHaveLength(1);
   });
 
   it('stops at the monthly limits (the app\'s and LINE\'s) and when the confirmation has expired', async () => {
@@ -890,7 +921,7 @@ describe('broadcast', () => {
     expect(ok.status).toBe(200);
     ctx.clock.now += 5 * 60 * 1000 + 1;
     expect((await call('POST', '/api/line/broadcast/send', { cookie: again.chair.cookie, body: { consentId: ok.json.consentId, operationId: crypto.randomUUID(), body: 'x' } })).status).toBe(409);
-    expect(multicasts).toHaveLength(0);
+    expect(pushes).toHaveLength(0);
   });
 
   it('refuses a one-person retry of a broadcast', async () => {
@@ -1189,9 +1220,10 @@ describe('several images and files sent as links', () => {
     expect(preview.json.body).toContain('申込書.docx（Word・1 KB）');
     const sent = await call('POST', '/api/line/broadcast/send', { cookie: chair.cookie, body: { consentId: preview.json.consentId, operationId: crypto.randomUUID(), body: preview.json.body } });
     expect(sent.status).toBe(200);
-    expect(multicasts).toHaveLength(1);
-    expect(multicasts[0]!.messages.map((m: Json) => m.type)).toEqual(['text', 'image']);
-    expect((multicasts[0]!.messages[0] as Json).text).toBe(preview.json.body);
+    expect(multicasts).toHaveLength(0);
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]!.messages.map((m: Json) => m.type)).toEqual(['text', 'image']);
+    expect((pushes[0]!.messages[0] as Json).text).toBe(preview.json.body);
     const detail = (await call('GET', `/api/line/conversations/${conversationId}`, { cookie: chair.cookie })).json;
     expect(detail.outbox[0]).toMatchObject({ files: [{ name: '申込書.docx', kindLabel: 'Word' }], images: [{ previewUrl: image.previewUrl }] });
     expect((await getPublic(preview.json.files[0].url)).statusCode).toBe(200);

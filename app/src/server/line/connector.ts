@@ -18,7 +18,7 @@ export interface LinePushRequest {
   images?: { originalUrl: string; previewUrl: string }[];
 }
 
-/** A multicast (2026-11-02): the same messages to at most 500 users, one retry key per request. */
+/** A multicast (2026-11-02): the same messages to at most 500 users, one retry key per request. Broadcasts push one person at a time since 2026-12-03 (a multicast does not show in the admin chat). */
 export interface LineMulticastRequest {
   retryKey: string;
   accountId: string;

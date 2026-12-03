@@ -662,7 +662,7 @@ export function beginRetry(state: LineState, user: User, intentId: string, expec
 
 // ---- views
 
-export const BROADCAST_NO_RETRY = '一斉送信は 1 人ずつの再試行はしません（ほかの人と同じ要求のため）。結果を確かめてから、必要なら新しく送ってください。';
+export const BROADCAST_NO_RETRY = '一斉送信は 1 人ずつの再試行はしません。結果を確かめてから、必要なら新しく送ってください。';
 
 export const STATUS_LABEL: Record<OutboxView['status'], string> = {
   pending: '送信処理中（模擬）',

@@ -5,7 +5,7 @@ import { HANDLING_STATUSES, LIMITS, type ApiError } from '../../shared/api.js';
 import { LINE_ATTACH_LIMITS, MOCK_PUSH_OUTCOMES, type BroadcastSendResponse, type LineFileResponse, type LineIngestReport, type LineMediaResponse, type LineSendResponse, type OutboxView } from '../../shared/line.js';
 import { DomainError, type User } from '../domain/types.js';
 import { readableConversation, replyableConversation } from '../line/access.js';
-import { beginBroadcast, broadcastOptions, broadcastSummary, previewBroadcast, recordBroadcastAttempt } from '../line/broadcast.js';
+import { beginBroadcast, broadcastOptions, broadcastSummary, previewBroadcast, stopsBroadcast } from '../line/broadcast.js';
 import { lineCommitteeAccess, setLineCommitteeGrant } from '../line/committee.js';
 import { MockLinePushConnector, type LinePushConnector, type LinePushOutcome } from '../line/connector.js';
 import { registerDiscordLineRoutes, type DiscordLineOptions } from '../line/discord.js';
@@ -351,7 +351,7 @@ export function registerLineRoutes(app: FastifyInstance, ctx: LineRouteContext):
     return runAttempt(user, started.intentId, started.attemptNo, reply);
   });
 
-  // ---- broadcast (2026-11-02): several 1:1 conversations at once, through multicast
+  // ---- broadcast (2026-11-02): several 1:1 conversations at once, a push per person (2026-12-03; a multicast before)
 
   /** LINE's own count of the month, read just before a confirmation (live push only). */
   async function lineQuota(accountId: string): Promise<PreviewQuota | null> {
@@ -370,7 +370,6 @@ export function registerLineRoutes(app: FastifyInstance, ctx: LineRouteContext):
     const user = requireUser(request);
     const { accountId } = parse(accountParams, request.params);
     const body = parse(broadcastPreviewBody, request.body);
-    if (!line.connector.multicast) throw new DomainError('validation', 'このサーバーでは一斉送信ができません。');
     // Permission first (nothing is asked of LINE for someone who may not send), then LINE's count.
     broadcastOptions(store.current, user, accountId, Date.parse(clock()), sendContext());
     const quota = await lineQuota(accountId);
@@ -380,32 +379,35 @@ export function registerLineRoutes(app: FastifyInstance, ctx: LineRouteContext):
   app.post('/api/line/broadcast/send', async (request, reply) => {
     const user = requireUser(request);
     const body = parse(broadcastSendBody, request.body);
-    const multicast = line.connector.multicast?.bind(line.connector);
-    if (!multicast) throw new DomainError('validation', 'このサーバーでは一斉送信ができません。');
     // LINE's count again: a broadcast is many messages, and the admin screen or the Bot may have sent meanwhile.
     const pending = (store.current.broadcastConsents ?? []).find((c) => c.tokenHash === sha256(body.consentId) && c.actorId === user.id && c.consumedByBroadcastId === null);
     if (pending) checkLineQuota(await lineQuota(pending.accountId), pending.conversationIds.length);
     const started = store.transact((s) => beginBroadcast(s, user, body, clock(), sendContext()));
-    const b = store.current.broadcasts!.find((x) => x.id === started.broadcastId)!;
     let saved = true;
-    for (const r of started.requests) {
-      for (const id of r.intentIds) inFlight.add(id);
-      try {
-        let result: LinePushOutcome;
-        try {
-          const images = b.images ?? (b.image ? [b.image] : []);
-          result = await multicast({ retryKey: r.retryKey, accountId: b.accountId, to: r.to, text: b.body, ...(images.length > 0 ? { images: images.map((i) => ({ originalUrl: i.originalUrl, previewUrl: i.previewUrl })) } : {}) });
-        } catch {
-          result = { kind: 'unknown', reason: 'server_error' };
+    // Every intent is in flight until its own result is stored; after a stopping answer the rest are not sent.
+    for (const id of started.intentIds) inFlight.add(id);
+    try {
+      let stopped = false;
+      for (const id of started.intentIds) {
+        let result: LinePushOutcome = { kind: 'not_sent' };
+        if (!stopped) {
+          const intent = store.current.outbox.find((o) => o.id === id)!;
+          try {
+            result = await line.connector.push(pushRequestOf(intent));
+          } catch {
+            result = { kind: 'unknown', reason: 'server_error' };
+          }
+          stopped = stopsBroadcast(result);
         }
         try {
-          store.transact((s) => recordBroadcastAttempt(s, r.intentIds, result, clock()));
+          store.transact((s) => recordAttempt(s, id, 1, result, clock()));
         } catch {
           saved = false;
         }
-      } finally {
-        for (const id of r.intentIds) inFlight.delete(id);
+        inFlight.delete(id);
       }
+    } finally {
+      for (const id of started.intentIds) inFlight.delete(id);
     }
     const summary = broadcastSummary(store.current, started.broadcastId, inFlight);
     if (!saved) return reply.code(503).send({ error: 'result_not_saved', message: RESULT_NOT_SAVED, details: { broadcastId: started.broadcastId } } satisfies ApiError);
