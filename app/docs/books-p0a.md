@@ -26,6 +26,7 @@
 | 表 | `app/src/server/books/tables.ts` | `BOOKS_MODULE_SCHEMAS` |
 | バックアップの件数 | `app/src/server/books/tables.ts` | `BOOKS_BACKUP_TABLES` |
 | デモの合成データ | `app/src/server/books/demo.ts` | `BOOKS_DEMO_SEEDS` |
+| マスターシートのタブ | `app/src/server/books/sheet-tab-modules.ts` | `BOOKS_SHEET_TAB_MODULES`（2026-12-03 P0b-3。[books-p0b.md](books-p0b.md) §3） |
 
 公開デモ（GitHub Pages）で新しい区画を巡回させるときは、`app/scripts/pages-demo/record.mjs` の `BOOKS_SECTIONS` にも足します。機能の切り替えが「使わない」のあいだは、デモにも出ません。
 

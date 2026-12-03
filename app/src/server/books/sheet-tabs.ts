@@ -1,6 +1,10 @@
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, accountTitle, CLAIM_STATE_LABELS, fiscalRange, JOURNAL_SOURCE_LABELS, normalSide, yen, type AccountKind } from '../../shared/books.js';
 import type { Cell, SheetTab } from './sheets.js';
 import { claimNumber, claimsStore } from './claims/store.js';
+import { featureOn } from './features.js';
+import { bookMode } from './ledger/mode.js';
+import { LedgerStore } from './ledger/store.js';
+import { BOOKS_SHEET_TAB_MODULES, type SheetTabModule, type SheetTabPart } from './sheet-tab-modules.js';
 import { journalNumber, type BooksStore, type JournalRow } from './store.js';
 import { accountTotals, budgetRows, moneyBalances, plainOf, type Books } from './views.js';
 
@@ -9,6 +13,7 @@ import { accountTotals, budgetRows, moneyBalances, plainOf, type Books } from '.
 // in yen as numbers, days as dates, no internal ids (the journals' and claims' numbers are the keys), every fiscal
 // year. Taken back journals are left out of the tabs people add up and listed in a tab of their own.
 // With 仕訳帳, 期首残高 and 科目 the whole book can be set up again by hand or in 弥生.
+// The parts of the books add their own tabs after these (sheet-tab-modules.ts, 2026-12-03).
 
 const KIND_ORDER = new Map<AccountKind, number>(ACCOUNT_KINDS.map((k, i) => [k, i]));
 const DIRECTION = { in: '収入', out: '支出', move: '口座の移動', none: '振替' } as const;
@@ -18,7 +23,7 @@ const japanTime = (iso: string) => new Date(iso).toLocaleString('sv-SE', { timeZ
 
 const byDate = (x: JournalRow, y: JournalRow) => x.date.localeCompare(y.date) || x.seq - y.seq;
 
-export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYear: number, writtenAt: string): SheetTab[] {
+export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYear: number, writtenAt: string, modules: readonly SheetTabModule[] = BOOKS_SHEET_TAB_MODULES): SheetTab[] {
   const tab = (name: string) => `${prefix}${name}`;
   const startMonth = store.fiscalStartMonth();
   const all = store.allJournals();
@@ -174,6 +179,8 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
     takenBack.push([journalNumber(j.seq), j.fiscal_year, j.date, amount, j.memo, j.counterparty, j.void_note, japanTime(j.updated_at)]);
   }
 
+  const parts = partTabs(store, b, fiscalYear, writtenAt, tab, modules);
+
   const { from, to } = fiscalRange(fiscalYear, startMonth);
   const guide: Cell[][] = [
     ['医薬祭実行委員会 会計のマスターシート', ''],
@@ -199,13 +206,14 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
     [tab('期首残高'), '年度の初めの残高（弥生の期首残高と同じ）。'],
     [tab('科目'), '使っている勘定科目と補助科目、税区分。'],
     [tab('取り消した仕訳'), '取り消した仕訳。ほかのタブの合計には入っていません。'],
+    ...parts.map((p): Cell[] => [p.tab.title, p.about]),
     ['', ''],
     ['見方', '金額の単位は円、日付は 年-月-日 です。どのタブも 1 行目の見出しで絞り込み・並べ替えができます（表示だけで、元の表は変わりません）。'],
     ['領収書', '領収書の画像は基盤の中に保存しています。このシートには枚数だけ載せています。'],
     ['基盤が止まったら', 'このシートはそのまま読めます。帳簿を手で続けるときは「ファイル → コピーを作成」で保護のないコピーを作り、コピーの仕訳帳に行を足してください。仕訳帳・期首残高・科目があれば、弥生にも同じ帳簿を作れます。'],
   ];
 
-  return [
+  const own: SheetTab[] = [
     { title: tab('案内'), rows: guide, header: false, widths: { 0: 220, 1: 760 } },
     { title: tab('収支一覧'), rows: list, dates: [0], yen: [6, 7, 8] },
     { title: tab('口座残高'), rows: balances, yen: [2, 3, 4, 5] },
@@ -217,4 +225,19 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
     { title: tab('科目'), rows: accountsTab },
     { title: tab('取り消した仕訳'), rows: takenBack, dates: [2], yen: [3] },
   ];
+  const out = [...own, ...parts.map((p) => p.tab)];
+  const seen = new Set<string>();
+  for (const t of out) {
+    if (seen.has(t.title)) throw new Error(`マスターシートのタブの名前が重なっています（${t.title}）。`);
+    seen.add(t.title);
+  }
+  return out;
+}
+
+/** The parts' tabs (sheet-tab-modules.ts) in their order, leaving out a part whose switch is off. */
+function partTabs(store: BooksStore, b: Books, fiscalYear: number, writtenAt: string, tab: (name: string) => string, modules: readonly SheetTabModule[]): SheetTabPart[] {
+  const on = [...modules].filter((m) => !m.feature || featureOn(store, m.feature)).sort((x, y) => x.order - y.order || x.key.localeCompare(y.key));
+  if (on.length === 0) return [];
+  const ctx = { books: store, ledger: LedgerStore.of(store), b, fiscalYear, writtenAt, mode: bookMode(store), tab };
+  return on.flatMap((m) => m.build(ctx));
 }
