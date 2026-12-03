@@ -1,0 +1,125 @@
+import type { APIRequestContext, Page } from '@playwright/test';
+import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+
+// 会計 (2026-12-03): one year across the tab, the receipt's photo where the claim is checked, the next claim opened
+// after one is approved, the receipts chosen in a form, and the departments offered in 記帳. The demo's synthetic books
+// (src/server/books/demo.ts) and claims filed here through the API; every name is synthetic.
+
+// A 1×1 PNG for the receipts.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+
+async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
+  const ctx = await playwright.request.newContext({ baseURL });
+  expect((await ctx.post('/api/session', { data: { userId } })).ok()).toBe(true);
+  return ctx;
+}
+
+let token = 0;
+async function fileClaim(ctx: APIRequestContext, purpose: string, withReceipt: boolean): Promise<string> {
+  token += 1;
+  const res = await ctx.post('/api/books/claims', {
+    data: { clientToken: `e2e-books-ux-${String(token).padStart(12, '0')}`, claim: { spentOn: '2026-01-10', amountYen: 1000 + token, payee: '合成ホームセンター', purpose, department: '', accountId: null, preapproval: '' } },
+  });
+  expect(res.ok()).toBe(true);
+  const claim = (await res.json()).claim as { id: string; number: string };
+  if (withReceipt) {
+    const up = await ctx.post(`/api/books/claims/${claim.id}/receipts`, { multipart: { file: { name: `IMG_${token}.png`, mimeType: 'image/png', buffer: PNG } } });
+    expect(up.ok()).toBe(true);
+  }
+  return claim.number;
+}
+
+async function openBooks(page: Page, persona: string, section: string) {
+  await loginAs(page, persona);
+  await openTab(page, 'books');
+  await page.getByTestId(`books-section-${section}`).click();
+}
+
+test.beforeEach(async ({ page }) => {
+  await resetSample(page);
+});
+
+test('one year across 会計: the payments screen follows the year chosen in the books, and back', async ({ page }) => {
+  await openBooks(page, 'u-editor-c', 'ledger');
+  const year = page.getByTestId('books-year');
+  const labels = await year.locator('option').allInnerTexts();
+  const current = labels.find((l) => l.endsWith('（今年度）'));
+  expect(current).toBeTruthy();
+  const thisYear = Number(current!.slice(0, 4));
+  // Around this year, whichever year is shown.
+  await year.selectOption(String(thisYear - 2));
+  await expect(year.locator('option')).toHaveText([`${thisYear - 2}年度`, `${thisYear - 1}年度`, `${thisYear}年度（今年度）`, `${thisYear + 1}年度`]);
+
+  await page.getByTestId('books-section-payments').click();
+  const payments = page.getByTestId('accounting');
+  await expect(payments.getByRole('heading', { level: 2 })).toHaveText('入金確認');
+  const paymentsYear = payments.locator('.pay-year select');
+  await expect(paymentsYear).toHaveValue(String(thisYear - 2));
+  await paymentsYear.selectOption(String(thisYear));
+  await page.getByTestId('books-section-claims').click();
+  await expect(page.getByTestId('books-year')).toHaveValue(String(thisYear));
+});
+
+test('checking claims: the receipt photo is shown, and approving opens the next claim waiting', async ({ page, playwright, baseURL }) => {
+  const member = await as(playwright, baseURL!, 'u-noaccess-d');
+  const first = await fileClaim(member, '合成の養生テープ', true);
+  await fileClaim(member, '合成の模造紙', false);
+  await member.dispose();
+
+  await openBooks(page, 'u-editor-c', 'claims');
+  const list = page.locator('.pay-list');
+  // An open claim without a receipt says so as a 注意 tag.
+  await expect(list.locator('li', { hasText: '合成の模造紙' }).locator('.pay-badge.partial', { hasText: '領収書なし' })).toBeVisible();
+  await list.locator('li', { hasText: '合成の養生テープ' }).getByRole('button').click();
+  const pane = page.getByTestId('claim-pane');
+  const photo = pane.locator('.books-receipt-photo img');
+  await expect(photo).toBeVisible();
+  expect(await photo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+
+  await pane.getByTestId('claim-approve-account').selectOption({ label: '消耗品費' });
+  await pane.getByTestId('claim-approve').click();
+  const note = page.locator('.books-advanced');
+  await expect(note).toContainText(`${first} を承認して帳簿に入れました。`);
+  await expect(note).toContainText('次の確認待ちを開きました');
+  await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).not.toHaveText('合成の養生テープ');
+  await expect(page.getByTestId('claim-pane').locator('.pay-badge').first()).toHaveText('確認待ち');
+
+  // The way back to the one approved.
+  await note.getByRole('button', { name: '前の申請に戻る' }).click();
+  await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).toHaveText('合成の養生テープ');
+  await expect(page.getByTestId('claim-pane').locator('.pay-badge').first()).toHaveText('返金待ち');
+  await expect(page.locator('.books-advanced')).toHaveCount(0);
+});
+
+test('a claim form keeps the receipts of two picks, each can be taken off, and they are sent with the claim', async ({ page }) => {
+  // A member without the accounting permission has no switch: 会計 opens on the claims.
+  await loginAs(page, 'u-noaccess-d');
+  await openTab(page, 'books');
+  await expect(page.getByTestId('books-section-claims')).toHaveCount(0);
+  await page.getByTestId('claim-new').click();
+  const input = page.getByTestId('claim-files');
+  await input.setInputFiles({ name: 'IMG_0001.png', mimeType: 'image/png', buffer: PNG });
+  await input.setInputFiles({ name: 'IMG_0002.png', mimeType: 'image/png', buffer: PNG });
+  await expect(page.locator('.books-picker .books-picked-name')).toHaveText(['IMG_0001.png', 'IMG_0002.png']);
+  await page.getByRole('button', { name: 'IMG_0001.png を外す' }).click();
+  await expect(page.locator('.books-picker .books-picked-name')).toHaveText(['IMG_0002.png']);
+
+  await page.getByTestId('claim-amount').fill('1980');
+  await page.getByTestId('claim-payee').fill('合成文具店');
+  await page.getByTestId('claim-purpose').fill('合成の受付のペン');
+  await page.getByTestId('claim-submit').click();
+  const pane = page.getByTestId('claim-pane');
+  await expect(pane.getByRole('heading', { level: 2 })).toHaveText('合成の受付のペン');
+  await expect(pane.locator('.books-receipts li')).toHaveCount(1);
+  await expect(pane.locator('.books-receipt-photo img')).toBeVisible();
+});
+
+test('記帳 offers the committee departments in 部局 and still takes another name', async ({ page }) => {
+  await openBooks(page, 'u-editor-c', 'ledger');
+  await page.getByTestId('ledger-new').click();
+  const department = page.getByTestId('entry-department');
+  await expect(department).toHaveAttribute('list', 'books-entry-departments');
+  await expect(page.locator('#books-entry-departments option[value="会計課"]')).toHaveCount(1);
+  await department.fill('合成の臨時の部局');
+  await expect(department).toHaveValue('合成の臨時の部局');
+});

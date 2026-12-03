@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, BOOKS_LIMITS, type AccountKind, type AccountView, type EntryForm as Form, type EntryInput, type JournalView } from '../../../shared/books';
+import { DEPARTMENT_ORDER } from '../../../shared/departments';
 import { api } from '../../api';
 import { failureOf, newClientToken, parseYen, todayInJapan } from './common';
 
@@ -178,9 +179,16 @@ export function EntryForm({ accounts, editing, onSaved, onCancel }: { accounts: 
         <span className="hint">何のお金か（弥生の摘要になります）</span>
       </label>
       {fieldError('memo')}
+      {/* The committee's departments offered as they are written (2026-12-03): a name typed another way ("広報") is
+          another department to the totals. Anything else can still be typed. */}
       <label>
         部局
-        <input type="text" value={department} maxLength={BOOKS_LIMITS.department} onChange={(e) => setDepartment(e.target.value)} />
+        <input type="text" value={department} maxLength={BOOKS_LIMITS.department} onChange={(e) => setDepartment(e.target.value)} list="books-entry-departments" autoComplete="off" data-testid="entry-department" />
+        <datalist id="books-entry-departments">
+          {DEPARTMENT_ORDER.map((d) => (
+            <option key={d} value={d} />
+          ))}
+        </datalist>
       </label>
       {error && error.field === null && (
         <p className="status error" role="alert">

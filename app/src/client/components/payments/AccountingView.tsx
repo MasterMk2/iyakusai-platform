@@ -3,7 +3,7 @@ import { yen, type DepositView, type InvoiceView, type PaymentsMe, type Payments
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
-import { failureOf, InvoiceBadges, ORG_AFTER_CHANGE, remainingOf } from './common';
+import { failureOf, InvoiceBadges, ORG_AFTER_CHANGE, remainingOf, yearChoices, yearLabel } from './common';
 import { DepositPane } from './DepositPane';
 import { InvoiceForm } from './InvoiceForm';
 import { InvoicePane } from './InvoicePane';
@@ -28,8 +28,28 @@ const TABS: { key: Tab; label: string }[] = [
 
 const THIS_YEAR = new Date().getFullYear();
 
-export function AccountingView({ me, onBack }: { me: PaymentsMe; onBack?: () => void }) {
-  const [year, setYear] = useState<number | null>(null);
+/**
+ * In the 会計 tab (2026-12-03) the year is the tab's (`year`, `onYear`, `currentYear`): the other screens of the tab
+ * and this one show the same year, and the title is the switch's name (入金確認). From 連絡先 → 団体 it keeps its own.
+ */
+export function AccountingView({
+  me,
+  onBack,
+  year: tabYear,
+  onYear,
+  currentYear,
+  title = '会計（入金の確認）',
+}: {
+  me: PaymentsMe;
+  onBack?: () => void;
+  year?: number;
+  onYear?: (year: number) => void;
+  currentYear?: number;
+  title?: string;
+}) {
+  const [ownYear, setOwnYear] = useState<number | null>(null);
+  const year = tabYear ?? ownYear;
+  const setYear = (next: number) => (onYear ? onYear(next) : setOwnYear(next));
   const [tab, setTab] = useState<Tab>('unpaid');
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
   const [refresh, setRefresh] = useState(0);
@@ -250,7 +270,7 @@ export function AccountingView({ me, onBack }: { me: PaymentsMe; onBack?: () => 
       )}
       <div className="pay-head">
         <div className="pane-title">
-          <h2>会計（入金の確認）</h2>
+          <h2>{title}</h2>
           <span className="pane-sub">請求と銀行の入金を照らし合わせます</span>
         </div>
         <div className="actions">
@@ -263,9 +283,9 @@ export function AccountingView({ me, onBack }: { me: PaymentsMe; onBack?: () => 
                 setPane({ kind: 'none' });
               }}
             >
-              {[shownYear - 1, shownYear, shownYear + 1].map((y) => (
+              {yearChoices(shownYear, currentYear ?? THIS_YEAR).map((y) => (
                 <option key={y} value={y}>
-                  {y}年度
+                  {yearLabel(y, currentYear ?? THIS_YEAR)}
                 </option>
               ))}
             </select>

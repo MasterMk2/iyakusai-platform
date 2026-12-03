@@ -69,6 +69,14 @@
 .books-upload label.button { cursor: pointer; display: inline-flex; align-items: center; }
 .books-upload label.button:focus-within { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus); }
 .books-upload label.button.disabled { opacity: 0.55; cursor: not-allowed; }
+/* A receipt's photo on its row (2026-12-03), big enough to read the amount and the shop; the whole photo opens it. */
+.books-receipts a.books-receipt-photo { flex: 1 0 100%; display: block; min-height: 0; padding-top: 8px; }
+.books-receipt-photo img { display: block; max-width: 100%; max-height: 420px; object-fit: contain; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.books-picker { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
+.books-picker legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+.books-picked-name { min-width: 0; overflow-wrap: anywhere; }
+.books-advanced { justify-content: space-between; }
+.books-advanced p { margin: 0; }
 
 .books-forms { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
 .books-forms legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 4px; }
