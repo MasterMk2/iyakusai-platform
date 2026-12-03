@@ -50,14 +50,16 @@ import { committeeMember } from '../contacts/routes.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
+import { registerClaimRefundRoutes } from './claims/refund-routes.js';
 import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } from './claims/routes.js';
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
 import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
 import { bookMode } from './ledger/mode.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
+import { LedgerStore } from './ledger/store.js';
 import { SHEETS_FAILURE_LABELS } from './sheets.js';
-import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine } from './store.js';
+import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
 import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv } from './yayoi.js';
 
@@ -79,6 +81,7 @@ export type { BooksRouteDeps } from './context.js';
 const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerFeatureRoutes, // 機能の切り替え (features.ts)
   registerClaimsRoutes, // 立替精算 (claims/)
+  registerClaimRefundRoutes, // 立替精算の返金先と総合振込 (claims/refund-routes.ts, 担当 A)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
@@ -477,10 +480,10 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   // ---- receipts (領収書): on a claim (its member while it can still change, or the accounting section) or a journal
 
-  const receiptWriter = (user: User, ownerKind: 'claim' | 'journal', ownerId: string) => {
-    if (ownerKind === 'journal') {
+  const receiptWriter = (user: User, ownerKind: ReceiptOwnerKind, ownerId: string) => {
+    if (ownerKind === 'journal' || ownerKind === 'tx') {
       if (!can(user, 'accounting.confirm')) throw new DomainError('forbidden', '帳簿を付ける権限がありません。');
-      if (!store.journal(ownerId)) throw notFound();
+      if (!(ownerKind === 'journal' ? store.journal(ownerId) : LedgerStore.of(store).tx(ownerId))) throw notFound();
       return;
     }
     checkClaimReceiptWrite(ctx, user, ownerId);

@@ -19,6 +19,7 @@ export function JobPanel({
   shareNote,
   onRetry,
   renderResult,
+  showFiles = true,
 }: {
   job: AssistantJob | null;
   loading: boolean;
@@ -27,6 +28,8 @@ export function JobPanel({
   shareNote?: string | null;
   onRetry: () => void;
   renderResult?: (job: AssistantJob) => ReactNode;
+  /** The downloads of a finished job (the compose form's draft leaves them out: its text goes into the form). */
+  showFiles?: boolean;
 }) {
   if (!job) {
     if (error) return <ErrorLine error={error} what={`${title}の状態を取得`} onRetry={onRetry} />;
@@ -52,7 +55,7 @@ export function JobPanel({
         <div className="bot-result" data-testid="job-result">
           {renderResult?.(job) ?? (job.result.text && <BotText text={job.result.text} />)}
           {job.result.message && <p className="status ok" role="status">{job.result.message}</p>}
-          {job.result.files.length > 0 && <FileList files={job.result.files} jobId={job.id} />}
+          {showFiles && job.result.files.length > 0 && <FileList files={job.result.files} jobId={job.id} />}
         </div>
       )}
       {job.discordUrl && (

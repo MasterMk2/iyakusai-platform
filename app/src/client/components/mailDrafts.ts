@@ -1,4 +1,5 @@
 import type { Address, ReceiptView } from '../../shared/api.js';
+import { withoutGroupFooter } from '../../shared/groupFooter.js';
 import { MAIL_SUBJECT_MAX, type MailSendOptions } from '../../shared/mailbox.js';
 import { mailSignature, replaceDraftSignature } from '../../shared/signature.js';
 import { fmtDate } from '../api.js';
@@ -25,6 +26,8 @@ export interface ComposeDraft {
   viaGroupAddress?: string;
   /** Said above the form: the author of the mail being answered is not known (its group rewrote From). */
   notice?: string;
+  /** A reply: the message answered, quoted under the text (a Bot draft put in later keeps it). */
+  quote?: string;
 }
 
 const fmtAddress = (a: Address) => (a.name ? `${a.name} <${a.address}>` : a.address);
@@ -52,16 +55,28 @@ function withSignature(options: MailSendOptions, mailboxId: string, body: string
   return text.includes(options.fromName) ? `${text}\n` : `${text}\n\n${sig}\n`;
 }
 
+/**
+ * The subject and the body a Bot draft gives the form: the Bot's subject (a reply keeps its own when the Bot wrote
+ * none), and its body with the committee's signature, then the quote of the message answered.
+ */
+export function withBotDraft(options: MailSendOptions, draft: Pick<ComposeDraft, 'mailboxId' | 'subject' | 'quote'>, bot: { subject: string; body: string }): { subject: string; body: string } {
+  const body = withSignature(options, draft.mailboxId, bot.body);
+  return {
+    subject: (bot.subject.trim() || draft.subject).slice(0, MAIL_SUBJECT_MAX),
+    body: draft.quote ? `${body}\n${draft.quote}` : body,
+  };
+}
+
 /** New mail; `to` is set when it is written from a contact. */
 export function newDraft(options: MailSendOptions, mailboxId?: string, fromBot?: { subject: string; body: string }, to = ''): ComposeDraft {
   const from = options.from.find((f) => f.mailboxId === mailboxId)?.mailboxId ?? options.from[0]?.mailboxId ?? '';
+  const empty = { subject: '', body: `\n\n${signature(options, from)}\n` };
   return {
     mailboxId: from,
     to,
     cc: '',
     bcc: '',
-    subject: fromBot?.subject.slice(0, MAIL_SUBJECT_MAX) ?? '',
-    body: fromBot ? withSignature(options, from, fromBot.body) : `\n\n${signature(options, from)}\n`,
+    ...(fromBot ? withBotDraft(options, { mailboxId: from, subject: '' }, fromBot) : empty),
     replyToReceiptId: null,
   };
 }
@@ -102,22 +117,23 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
         })
       : [];
   const subject = /^\s*re\s*[:：]/i.test(receipt.subject) ? receipt.subject : `Re: ${receipt.subject}`;
-  const quoted = receipt.text
-    .replace(/\r\n/g, '\n')
+  // Without the note Google Groups adds under the mail (2026-12-03: it filled the end of every reply).
+  const quoted = withoutGroupFooter(receipt.text)
     .split('\n')
     .slice(0, 300)
     .map((l) => `> ${l}`)
     .join('\n');
   const mailboxId = from?.mailboxId ?? '';
   const quote = `${fmtDate(receipt.receivedAt)} ${fmtAddress(receipt.from)}:\n${quoted}\n`;
+  const empty = { subject: subject.slice(0, MAIL_SUBJECT_MAX), body: `\n\n${signature(options, mailboxId)}\n\n${quote}` };
   return {
     mailboxId,
     to: to.map(fmtAddress).join(', '),
     cc: cc.map(fmtAddress).join(', '),
     bcc: '',
-    subject: (fromBot?.subject.trim() || subject).slice(0, MAIL_SUBJECT_MAX),
-    body: fromBot ? `${withSignature(options, mailboxId, fromBot.body)}\n${quote}` : `\n\n${signature(options, mailboxId)}\n\n${quote}`,
+    ...(fromBot ? withBotDraft(options, { mailboxId, subject, quote }, fromBot) : empty),
     replyToReceiptId: receipt.receiptId,
+    quote,
     ...(group ? { viaGroupAddress: group } : {}),
     ...(group && to.length === 0
       ? {

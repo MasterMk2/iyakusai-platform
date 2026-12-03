@@ -8,7 +8,7 @@ import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import { MailBody } from './MailBody';
 import { MailIcon, SenderAvatar } from './MailIcons';
-import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../shared/mailHandoff';
+import { botReplyRequest } from '../../shared/mailHandoff';
 import type { ContactAddressMatch } from '../../shared/contacts';
 import type { ContactPrefill } from './contacts/ContactsView';
 import { MailCompose, replyDraft, sentNoteText, SUBMITTED_NOTE } from './MailCompose';
@@ -62,7 +62,7 @@ function ReceiptCard({
   threadSubject: string;
   /** Present when this person can send from a committee address. */
   onReply?: (mode: 'reply' | 'replyAll') => void;
-  /** Opens the Bot's mail form with this message to answer. */
+  /** Opens the reply with the Bot's draft form (only when replying is possible). */
   onAskBot?: () => void;
   /** The sender in the committee contacts (2026-10-26). */
   contact?: SenderContact;
@@ -219,9 +219,6 @@ export function ThreadDetail({
   caseTasks = false,
   onReauthRequired,
   sendOptions = null,
-  onAskBot,
-  draft = null,
-  onDraftUsed,
   contacts = null,
   notice = null,
 }: {
@@ -235,11 +232,6 @@ export function ThreadDetail({
   onReauthRequired?: () => void;
   /** Committee mailbox: what this person can send (replies appear only with a From address). */
   sendOptions?: MailSendOptions | null;
-  /** Hands a message to the Bot's mail form (a reply draft is asked for there). */
-  onAskBot?: (request: BotReplyRequest) => void;
-  /** A Bot draft to send as a reply in this thread: the reply form opens with it once. */
-  draft?: DraftToSend | null;
-  onDraftUsed?: () => void;
   /** Committee contacts: senders get 連絡先に追加 / 連絡先を見る. */
   contacts?: ThreadContactLinks | null;
 }) {
@@ -285,30 +277,29 @@ export function ThreadDetail({
 
   // Replies: committee mail only, for people with a send grant (the server checks again on sending).
   const canSend = !!data?.receipts[0]?.mailboxes && !!sendOptions?.enabled && sendOptions.from.length > 0;
-  const [opened, setOpened] = useState<{ mode: 'reply' | 'replyAll'; receipt: ReceiptView; key: string } | null>(null);
+  // The reply being written; askBot: opened from 「Bot に返信の草案を頼む」 (the draft form opens with it).
+  const [compose, setCompose] = useState<{ mode: 'reply' | 'replyAll'; receipt: ReceiptView; key: string; askBot?: boolean } | null>(null);
   const [sentNote, setSentNote] = useState<string | null>(notice);
-  // A Bot draft for this thread opens as the reply to the message it was asked for (the newest if that one
-  // is gone), until the form is closed or sent (then the app forgets the draft).
-  const draftReceipt = draft?.reply && canSend && !opened ? (data?.receipts.find((r) => r.receiptId === draft.reply!.receiptId) ?? latest ?? null) : null;
-  const compose = opened ?? (draft && draftReceipt ? { mode: 'reply' as const, receipt: draftReceipt, key: 'bot-draft', fromBot: { subject: draft.subject, body: draft.body } } : null);
   const composeRef = useRef<HTMLDivElement>(null);
   const composeKey = compose?.key ?? null;
   useEffect(() => {
     if (composeKey) composeRef.current?.scrollIntoView({ block: 'start' });
   }, [composeKey]);
-  const closeCompose = () => {
-    setOpened(null);
-    onDraftUsed?.();
-  };
+  const closeCompose = () => setCompose(null);
   const replyTo = (r: ReceiptView) =>
     canSend
       ? (mode: 'reply' | 'replyAll') => {
           setSentNote(null);
-          onDraftUsed?.();
-          setOpened({ mode, receipt: r, key: `${r.receiptId}:${mode}:${Date.now()}` });
+          setCompose({ mode, receipt: r, key: `${r.receiptId}:${mode}:${Date.now()}` });
         }
       : undefined;
-  const askBot = (r: ReceiptView) => (canSend && onAskBot ? () => onAskBot(botReplyRequest(r)) : undefined);
+  const askBot = (r: ReceiptView) =>
+    canSend
+      ? () => {
+          setSentNote(null);
+          setCompose({ mode: 'reply', receipt: r, key: `${r.receiptId}:bot:${Date.now()}`, askBot: true });
+        }
+      : undefined;
   const sent = (result: MailSendResponse) => {
     closeCompose();
     setSentNote(sentNoteText(result));
@@ -383,8 +374,9 @@ export function ThreadDetail({
               <MailCompose
                 key={compose.key}
                 options={sendOptions}
-                initial={replyDraft(sendOptions, compose.receipt, compose.mode, 'fromBot' in compose ? compose.fromBot : undefined)}
+                initial={replyDraft(sendOptions, compose.receipt, compose.mode)}
                 mode={compose.mode}
+                botDraft={{ reply: botReplyRequest(compose.receipt), startOpen: !!compose.askBot }}
                 onCancel={closeCompose}
                 onSent={sent}
                 onSubmitted={submitted}

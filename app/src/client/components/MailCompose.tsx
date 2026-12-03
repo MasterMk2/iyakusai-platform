@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react';
+import { MAIL_LIMITS } from '../../shared/mailDraft';
+import type { BotReplyRequest } from '../../shared/mailHandoff';
 import {
   MAIL_APPROVAL_NOTE_MAX,
   MAIL_ATTACHMENTS_MAX,
@@ -16,8 +18,11 @@ import {
 import { isDueDate, japaneseDay, jstDay, replyDueSentence } from '../../shared/mailDue';
 import { screenMail, type ScreenFinding } from '../../shared/mailScreen';
 import { apiForm, toFailure } from '../api';
+import { useLoader } from '../useLoader';
+import { loadAssistantMeta } from './BotReview';
+import { MailDraftAsk } from './MailDraftAsk';
 import { MailReview } from './MailReview';
-import { signature, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
+import { signature, withBotDraft, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 import { RecipientInput } from './RecipientInput';
 
 // Writing and sending mail from a committee address (2026-10-26): a reply, a reply to all, or new mail.
@@ -26,6 +31,7 @@ import { RecipientInput } from './RecipientInput';
 // A reply-to address other than From can be given. The first text of the form is made in mailDrafts.ts.
 // Approval before sending (2026-11-11): from a mailbox where this person's mail needs an approval, the same form
 // asks a reviewer instead of sending ("承認を依頼する"); a returned mail opens here again with its files (`resubmit`).
+// The Bot's mail draft is asked for here (2026-12-03; before, on the Bot tab): MailDraftAsk, above the form.
 
 function fmtSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -95,6 +101,7 @@ export function MailCompose({
   resubmit,
   initialReplyDue = '',
   initialMarkDone,
+  botDraft,
 }: {
   options: MailSendOptions;
   initial: ComposeDraft;
@@ -107,8 +114,17 @@ export function MailCompose({
   resubmit?: ComposeResubmit;
   initialReplyDue?: string;
   initialMarkDone?: boolean;
+  /** Offers the Bot's draft (not for a returned request): for a reply, the message answered; startOpen when asked for from the thread. */
+  botDraft?: { reply: BotReplyRequest | null; startOpen?: boolean };
 }) {
   const [draft, setDraft] = useState<ComposeDraft>(initial);
+  // The Bot's state, read once for its two panels (the draft above the form, the proofreading below).
+  const metaLoader = useLoader(loadAssistantMeta);
+  const meta = metaLoader.data;
+  // The subject and the body before a Bot draft was put in, until either is changed by hand.
+  const [beforeBot, setBeforeBot] = useState<{ subject: string; body: string } | null>(null);
+  const bodyInput = useRef<HTMLTextAreaElement>(null);
+  const usedLine = useRef<HTMLParagraphElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   // The files kept from a returned request (by idx), and the words to the reviewer.
   const [kept, setKept] = useState<ComposeResubmit['attachments']>(resubmit?.attachments ?? []);
@@ -155,7 +171,30 @@ export function MailCompose({
 
   function edit<K extends keyof ComposeDraft>(key: K, value: ComposeDraft[K]) {
     setDraft((d) => ({ ...d, [key]: value }));
+    if (key === 'subject' || key === 'body') setBeforeBot(null);
     // What was checked is no longer what would be sent.
+    setPreview(null);
+    setConfirmed(false);
+  }
+
+  /** A Bot draft into 件名 and 本文 (with the committee's signature, and the quote of a reply); the rest stays. */
+  function putBotDraft(bot: { subject: string; body: string }) {
+    setBeforeBot((b) => b ?? { subject: draft.subject, body: draft.body });
+    setDraft((d) => ({ ...d, ...withBotDraft(options, { mailboxId: d.mailboxId, subject: initial.subject, quote: d.quote }, bot) }));
+    setPreview(null);
+    setConfirmed(false);
+    // Down to what was put in (the line above 件名 says so and offers the way back), the caret at the body's start.
+    requestAnimationFrame(() => {
+      usedLine.current?.scrollIntoView({ block: 'start' });
+      bodyInput.current?.focus({ preventScroll: true });
+      bodyInput.current?.setSelectionRange(0, 0);
+    });
+  }
+
+  function undoBotDraft() {
+    if (!beforeBot) return;
+    setDraft((d) => ({ ...d, ...beforeBot }));
+    setBeforeBot(null);
     setPreview(null);
     setConfirmed(false);
   }
@@ -165,6 +204,7 @@ export function MailCompose({
     const before = signature(options, draft.mailboxId);
     const body = draft.body.includes(before) ? draft.body.replace(before, signature(options, mailboxId)) : draft.body;
     setDraft((d) => ({ ...d, mailboxId, body }));
+    setBeforeBot(null);
     setPreview(null);
     setConfirmed(false);
   }
@@ -300,6 +340,20 @@ export function MailCompose({
           <span className="approval-comment">{resubmit.returnComment}</span>
         </p>
       )}
+      {botDraft && !resubmit && (
+        // Above the form and kept while what will be sent is checked, so a draft being made is not lost.
+        <div hidden={!!preview}>
+          <MailDraftAsk
+            meta={meta}
+            metaLoading={metaLoader.loading}
+            reply={botDraft.reply}
+            toNames={toNames}
+            sender={[options.signature?.title, options.senderName].filter(Boolean).join(' ').slice(0, MAIL_LIMITS.senderMax)}
+            startOpen={!!botDraft.startOpen}
+            onUse={putBotDraft}
+          />
+        </div>
+      )}
       {!preview ? (
         <form
           className="compose-form"
@@ -382,11 +436,19 @@ export function MailCompose({
               ＋ CC・BCC・返信先
             </button>
           )}
+          {beforeBot && (
+            <p className="status ok compose-bot-used" role="status" ref={usedLine} data-testid="compose-bot-used">
+              <span>件名と本文に Bot の草案を入れました。【 】の箇所を埋め、宛先・日時・金額などを確かめてから送ってください。</span>
+              <button type="button" className="quiet" onClick={undoBotDraft} data-testid="compose-bot-undo">
+                元に戻す
+              </button>
+            </p>
+          )}
           <label htmlFor="compose-subject">件名</label>
           <input id="compose-subject" type="text" value={draft.subject} maxLength={MAIL_SUBJECT_MAX} onChange={(e) => edit('subject', e.target.value)} {...field('subject')} data-testid="compose-subject" />
           {errorOf('subject')}
           <label htmlFor="compose-body">本文</label>
-          <textarea id="compose-body" rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} {...field('body')} data-testid="compose-body" />
+          <textarea id="compose-body" ref={bodyInput} rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} {...field('body')} data-testid="compose-body" />
           {errorOf('body')}
           <div className="compose-files">
             <span className="compose-files-label">添付ファイル</span>
@@ -587,7 +649,7 @@ export function MailCompose({
           {message.text}
         </p>
       )}
-      <MailReview subject={draft.subject} body={draft.body} toNames={toNames} fromName={options.fromName} />
+      <MailReview subject={draft.subject} body={draft.body} toNames={toNames} fromName={options.fromName} meta={meta} />
     </section>
   );
 }

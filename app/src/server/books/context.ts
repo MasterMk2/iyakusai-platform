@@ -23,6 +23,8 @@ export interface BooksRouteDeps extends ContactRouteDeps {
   sheetsUrl?: string | null;
   /** The accounting permissions of a person (the payments' grants); none when the payments are off. */
   permissionsOf: (user: User) => AccountingPermission[];
+  /** The key of the members' refund accounts (books-refund.json, 立替精算 A); absent or null: they cannot be saved or read. */
+  refundKey?: Buffer | null;
 }
 
 export interface BooksRouteContext {
