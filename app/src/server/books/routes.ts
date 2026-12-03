@@ -57,7 +57,7 @@ import { HttpError } from '../http/http-error.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import type { PaymentsStore } from '../payments/store.js';
 import { SHEETS_FAILURE_LABELS, type SheetsSync } from './sheets.js';
-import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type ClaimRow, type HistoryRow, type NewJournal, type NewLine } from './store.js';
+import { BooksRefused, claimNumber, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type ClaimRow, type HistoryRow, type NewJournal, type NewLine } from './store.js';
 import {
   accountTotals,
   accountView,
@@ -126,6 +126,12 @@ function checked<T>(fn: () => T): T {
     throw err;
   }
 }
+
+// Someone other than the claimant checks a claim (2026-12-03, the chair's decision; the draft by-laws ask that a payment
+// to a person is checked by someone other than that person): an accountant's own claim is approved and paid back by
+// another member with 会計の確定, and its payment is not undone by its claimant either. Taking it back (取り下げ) stays.
+const NOT_OWN_APPROVAL = 'ご自身の申請は承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
+const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
 
 const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const version = z.number().int().min(1);
@@ -597,6 +603,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const body = deps.parse(z.strictObject({ expectedVersion: version, accountId: z.string().regex(ACCOUNT_ID) }), request.body);
     const spending = store.account(body.accountId);
     if (!spending || spending.active !== 1 || spending.money === 1) throw new DomainError('validation', '科目を選び直してください。', { field: 'accountId' });
+    if (store.claim(claimId)?.claimant_id === user.id) throw new DomainError('forbidden', NOT_OWN_APPROVAL);
     const row = checked(() => {
       const owed = claimAccount();
       return store.approveClaim(claimId, body.expectedVersion, body.accountId, (c) => claimAccrualJournal(c, spending, owed, yearOf(c.spent_on)), user.id, deps.clock());
@@ -628,6 +635,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       request.body,
     );
     if (new Set(body.claims.map((c) => c.id)).size !== body.claims.length) throw new DomainError('validation', '同じ申請が 2 回選ばれています。');
+    const own = body.claims.map((c) => store.claim(c.id)).filter((c) => c?.claimant_id === user.id);
+    if (own.length > 0) throw new DomainError('forbidden', `${own.map((c) => claimNumber(c!.fiscal_year, c!.seq)).join('・')} はご自身の申請です。${NOT_OWN_PAYMENT}`);
     const money = store.account(body.moneyAccountId);
     if (!money || money.money !== 1 || money.active !== 1) throw new DomainError('validation', '返金した口座を選び直してください。', { field: 'moneyAccountId' });
     if (!fiscalRange(yearOf(body.paidOn), startMonth()) || Number.isNaN(Date.parse(`${body.paidOn}T00:00:00Z`))) throw new DomainError('validation', '返金した日を選び直してください。', { field: 'paidOn' });
@@ -644,6 +653,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const { claimId } = deps.parse(claimParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version, note }), request.body);
     const text = checked(() => validateNote(body.note, '取り消しの理由'));
+    // Undoing the payment of one's own claim would put it back among the claims to pay: the same rule as paying it.
+    if (store.claim(claimId)?.claimant_id === user.id) throw new DomainError('forbidden', NOT_OWN_PAYMENT.replace('返金済みにできません', '返金を取り消せません'));
     const row = checked(() => store.unpayClaim(claimId, body.expectedVersion, text, user.id, deps.clock()));
     if (!row) throw notFound();
     changed();

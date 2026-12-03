@@ -295,6 +295,33 @@ describe('books: reimbursement claims (立替精算)', () => {
     expect(journals[1]!.memo).toContain('TK-2026-001');
   });
 
+  it('lets nobody approve, pay back or undo the payment of their own claim: another member with 会計の確定 does it', async () => {
+    await build();
+    const { chair, accountant, id } = await setUpBooks();
+    const filed = await call('POST', '/api/books/claims', { cookie: accountant.cookie, body: { clientToken: token(), claim: { spentOn: '2026-08-20', amountYen: 3_000, payee: '合成文具店', purpose: '会計の文具', department: '', accountId: id('事務用品費'), preapproval: '' } } });
+    expect(filed.status).toBe(201);
+    const claim = filed.json.claim;
+    const selfApproved = await call('POST', `/api/books/claims/${claim.id}/approve`, { cookie: accountant.cookie, body: { expectedVersion: claim.version, accountId: id('事務用品費') } });
+    expect(selfApproved.status).toBe(403);
+    expect(selfApproved.json.message).toContain('ご自身の申請は承認できません');
+
+    await grant(chair.cookie, { userId: chair.id }, 'accounting.confirm');
+    const approved = await call('POST', `/api/books/claims/${claim.id}/approve`, { cookie: chair.cookie, body: { expectedVersion: claim.version, accountId: id('事務用品費') } });
+    expect(approved.status).toBe(200);
+    const pay = (cookie: string, version: number) => call('POST', '/api/books/claims/pay', { cookie, body: { paidOn: '2026-08-25', moneyAccountId: id('普通預金'), claims: [{ id: claim.id, expectedVersion: version }] } });
+    const selfPaid = await pay(accountant.cookie, approved.json.claim.version);
+    expect(selfPaid.status).toBe(403);
+    expect(selfPaid.json.message).toContain('TK-2026-001 はご自身の申請です');
+    const paid = await pay(chair.cookie, approved.json.claim.version);
+    expect(paid.status).toBe(200);
+    const selfUnpaid = await call('POST', `/api/books/claims/${claim.id}/unpay`, { cookie: accountant.cookie, body: { expectedVersion: paid.json.claims[0].version, note: '' } });
+    expect(selfUnpaid.status).toBe(403);
+
+    // The refusals left nothing behind: one journal for the approval and one for the payment.
+    const journals = (await call('GET', '/api/books/journals?fiscalYear=2026', { cookie: chair.cookie })).json.journals as { source: string }[];
+    expect(journals.filter((j) => j.source === 'claim')).toHaveLength(2);
+  });
+
   it('refuses to approve before the claim account is set, and a rejection needs a reason the member sees', async () => {
     await build();
     const chair = await signIn(CHAIR, '21000001');
