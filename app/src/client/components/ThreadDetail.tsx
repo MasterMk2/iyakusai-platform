@@ -7,6 +7,7 @@ import { api, fmtDate } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import { MailBody } from './MailBody';
+import { MailIcon, SenderAvatar } from './MailIcons';
 import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../shared/mailHandoff';
 import type { ContactAddressMatch } from '../../shared/contacts';
 import type { ContactPrefill } from './contacts/ContactsView';
@@ -73,6 +74,7 @@ function ReceiptCard({
   return (
     <article className="receipt" data-receipt-id={receipt.receiptId} aria-label={receipt.subject}>
       <header className="receipt-head">
+        <SenderAvatar name={receipt.from.name} address={receipt.from.address} />
         <div className="receipt-from">
           <strong>{receipt.from.name ?? receipt.from.address}</strong>
           {receipt.from.name && <span className="hint">&lt;{receipt.from.address}&gt;</span>}
@@ -103,23 +105,6 @@ function ReceiptCard({
           <dd>{(receipt.mailboxes ?? [receipt.mailbox]).map((m) => m.name).join('・')}</dd>
         </dl>
         {!committee && <p className="hint">宛先表示の方針: この受信箱のアドレスとアプリ外のアドレスだけを表示し、他の受信箱のアドレスや配送情報は表示しません。</p>}
-        {onReply && (
-          <div className="reply-actions">
-            <button type="button" className="secondary" onClick={() => onReply('reply')} data-testid="reply">
-              返信
-            </button>
-            {receipt.to.length + receipt.cc.length > 1 && (
-              <button type="button" className="secondary" onClick={() => onReply('replyAll')} data-testid="reply-all">
-                全員に返信
-              </button>
-            )}
-            {onAskBot && (
-              <button type="button" className="secondary" onClick={onAskBot} data-testid="reply-bot">
-                Bot に返信の草案を頼む
-              </button>
-            )}
-          </div>
-        )}
       </header>
       {/* Handling before the body, so it is changed without scrolling past a long mail. */}
       <section className="handling" aria-label="対応情報">
@@ -164,6 +149,27 @@ function ReceiptCard({
           </ul>
         </div>
       )}
+      {/* Gmail-like (2026-12-03): the reply buttons follow the message, as round outlined buttons. */}
+      {onReply && (
+        <div className="reply-actions">
+          <button type="button" className="secondary" onClick={() => onReply('reply')} data-testid="reply">
+            <MailIcon name="reply" />
+            返信
+          </button>
+          {receipt.to.length + receipt.cc.length > 1 && (
+            <button type="button" className="secondary" onClick={() => onReply('replyAll')} data-testid="reply-all">
+              <MailIcon name="replyAll" />
+              全員に返信
+            </button>
+          )}
+          {onAskBot && (
+            <button type="button" className="secondary" onClick={onAskBot} data-testid="reply-bot">
+              <MailIcon name="bot" />
+              Bot に返信の草案を頼む
+            </button>
+          )}
+        </div>
+      )}
       <section className="mail-activity" aria-label="内部メモと変更履歴">
         <Notes
           basePath={`/api/receipts/${receipt.receiptId}`}
@@ -195,6 +201,7 @@ function FoldedReceipt({ receipt, children }: { receipt: ReceiptView; children: 
   return (
     <details className="receipt-fold" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
+        <SenderAvatar name={receipt.from.name} address={receipt.from.address} />
         <span className="receipt-fold-from">{receipt.from.name ?? receipt.from.address}</span>
         <span className={`chip status-${receipt.triage.status}`}>{STATUS_LABELS[receipt.triage.status]}</span>
         <span className="receipt-fold-snippet">{receipt.text.replace(/\s+/g, ' ').slice(0, 80)}</span>

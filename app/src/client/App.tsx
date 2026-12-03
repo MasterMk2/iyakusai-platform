@@ -39,6 +39,7 @@ import { DecisionsView } from './components/decisions/DecisionsView';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
 import { ThreadDetail } from './components/ThreadDetail';
 import { ThreadList, type InboxFilter } from './components/ThreadList';
+import { MailIcon } from './components/MailIcons';
 import type { BotReplyRequest, DraftToSend } from '../shared/mailHandoff';
 import { useLoader } from './useLoader';
 import { BooksView, parseBooksSection, type BooksSection } from './components/books/BooksView';
@@ -1081,33 +1082,21 @@ export function App() {
     <div className="app">
       {bar}
       {topNav}
-      <div className={`layout inbox-layout ${inboxDetail ? 'has-detail' : ''}`}>
+      <div className={`layout inbox-layout mail-ui ${inboxDetail ? 'has-detail' : ''}`}>
         <div className="sidebar">
-          {/* Sending apart from the mailboxes: a new-mail button above the list reads as part of the inbox. */}
-          {(canSendMail || approvalEntry || sentEntry) && !isAdminView && (
+          {/* Sending apart from the mailboxes: a new-mail button above the list reads as part of the inbox.
+              The Gmail-like look (2026-12-03): the round compose button on top, then the mailboxes, then the mail
+              that was sent or waits for an approval; each a rounded row with its count on the right. */}
+          {canSendMail && !isAdminView && (
             <section className="sidebar-send" aria-labelledby="sidebar-send-title">
-              <h2 className="sidebar-title" id="sidebar-send-title">
+              <h2 className="sr-only" id="sidebar-send-title">
                 送信
               </h2>
-              {canSendMail && (
-                <>
-                  <button type="button" className={`send-entry ${composing ? 'active' : ''}`} aria-current={composing ? 'page' : undefined} onClick={openCompose} data-testid="compose-new">
-                    メールを送信
-                  </button>
-                  <p className="hint">委員会のアドレスから送ります。</p>
-                </>
-              )}
-              {sentEntry && (
-                <button type="button" className={`nav-item ${sentView ? 'active' : ''}`} aria-current={sentView ? 'page' : undefined} onClick={openSent} data-testid="sent-open">
-                  <span className="mailbox-name">送信箱</span>
-                </button>
-              )}
-              {approvalEntry && (
-                <button type="button" className={`nav-item ${approvalView ? 'active' : ''}`} aria-current={approvalView ? 'page' : undefined} onClick={openApprovals} data-testid="approvals-open">
-                  <span className="mailbox-name">承認待ち</span>
-                  {approvalBadge}
-                </button>
-              )}
+              <button type="button" className={`send-entry compose-button ${composing ? 'active' : ''}`} aria-current={composing ? 'page' : undefined} onClick={openCompose} data-testid="compose-new">
+                <MailIcon name="compose" size={22} />
+                メールを送信
+              </button>
+              <p className="hint">委員会のアドレスから送ります。</p>
             </section>
           )}
           <nav aria-label="受信箱">
@@ -1122,6 +1111,7 @@ export function App() {
                   aria-current={route.mailboxId === null && !composing && !approvalView && !sentView ? 'page' : undefined}
                   onClick={() => navigate({ ...EMPTY_ROUTE })}
                 >
+                  <MailIcon name="inboxes" />
                   <span className="mailbox-name">{allMailTitle}</span>
                   {mailUnhandled > 0 && <span className="count-badge" aria-label={`未対応 ${mailUnhandled} 件`}>{mailUnhandled}</span>}
                 </button>
@@ -1138,6 +1128,7 @@ export function App() {
                         onClick={() => navigate({ ...EMPTY_ROUTE, mailboxId: m.id })}
                         data-mailbox-id={m.id}
                       >
+                        <MailIcon name="inbox" />
                         <span className="mailbox-name">{m.name}</span>
                         {/* Committee mail: every member edits the handling; the grant only adds notes (said in the detail). */}
                         {!committeeMail && <span className="mailbox-meta">{m.access === 'edit' ? '編集可' : '閲覧のみ'}</span>}
@@ -1149,6 +1140,23 @@ export function App() {
               </>
             )}
           </nav>
+          {(approvalEntry || sentEntry) && !isAdminView && (
+            <nav className="sidebar-sent" aria-label="送ったメール">
+              {sentEntry && (
+                <button type="button" className={`nav-item ${sentView ? 'active' : ''}`} aria-current={sentView ? 'page' : undefined} onClick={openSent} data-testid="sent-open">
+                  <MailIcon name="sent" />
+                  <span className="mailbox-name">送信箱</span>
+                </button>
+              )}
+              {approvalEntry && (
+                <button type="button" className={`nav-item ${approvalView ? 'active' : ''}`} aria-current={approvalView ? 'page' : undefined} onClick={openApprovals} data-testid="approvals-open">
+                  <MailIcon name="approval" />
+                  <span className="mailbox-name">承認待ち</span>
+                  {approvalBadge}
+                </button>
+              )}
+            </nav>
+          )}
         </div>
         {isAdminView ? (
           <main className="main">

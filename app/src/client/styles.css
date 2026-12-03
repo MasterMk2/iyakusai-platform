@@ -1809,3 +1809,92 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .chip.sent-state-unknown { background: var(--amber-bg); color: var(--amber); }
 .chip.sent-state-failed { background: var(--red-bg); color: var(--red); }
 .chip.sent-state-sent { background: var(--green-bg); color: var(--green); }
+
+/* Mail in a Gmail-like look (2026-12-03, docs/ui-guidelines.md §10). Only the mail tab: the panes sit as rounded
+   white sheets on the tinted page, the side column is a round compose button and rounded rows, the list puts
+   the sender first and bolds what is still to be handled, the message has the sender's initial and round reply
+   buttons under it. Colours stay the theme's tokens, so 若葉・ライト・ダーク all follow; §4's meanings stay. */
+.mail-ui { background: var(--paper); }
+.mail-ui > .sidebar { background: transparent; border-right: 0; padding: 12px 12px 16px 0; }
+.mail-ui .sidebar-send { margin: 0 0 12px; padding: 0 0 0 12px; border-bottom: 0; }
+.mail-ui .sidebar-send .hint { margin: 6px 4px 0; font-size: 14px; }
+.mail-ui .compose-button { display: inline-flex; align-items: center; gap: 12px; width: auto; min-height: 56px; padding: 0 24px 0 18px; border: 0; border-radius: 16px; background: var(--progress-bg); color: var(--navy); font-weight: 700; box-shadow: 0 1px 2px var(--shadow-soft), 0 1px 3px 1px var(--shadow-soft); transition: box-shadow 0.15s; }
+.mail-ui .compose-button:hover:not(:disabled) { background: var(--progress-bg); color: var(--navy); border: 0; box-shadow: 0 1px 3px var(--shadow), 0 4px 8px 3px var(--shadow-soft); }
+.mail-ui .compose-button.active, .mail-ui .compose-button.active:hover:not(:disabled) { background: var(--progress-bg); color: var(--navy); border: 0; box-shadow: inset 0 0 0 2px var(--blue), 0 1px 3px var(--shadow-soft); }
+/* The heading 受信箱 is the nav's name for screen readers; on screen the icons and rows say it. */
+.mail-ui > .sidebar nav > .sidebar-title { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.mail-ui > .sidebar .nav-item { min-height: 36px; margin: 0; padding: 4px 12px 4px 18px; gap: 12px; border-radius: 0 18px 18px 0; }
+.mail-ui > .sidebar .nav-item:hover:not(:disabled) { background: var(--hover-strong); }
+.mail-ui > .sidebar .nav-item.active, .mail-ui > .sidebar .nav-item.active:hover:not(:disabled) { background: var(--progress-bg); color: var(--ink); font-weight: 700; box-shadow: none; }
+.mail-ui > .sidebar .nav-item .mail-icon { flex: none; color: var(--muted); }
+.mail-ui > .sidebar .nav-item.active .mail-icon { color: var(--navy); }
+.mail-ui > .sidebar .nav-item .count-badge { background: transparent; padding: 0; min-width: 0; }
+.mail-ui .mailbox-list { margin: 0; }
+.mail-ui .sidebar-sent { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+@media (min-width: 901px) {
+  .mail-ui { column-gap: 8px; padding: 0 12px 12px 0; }
+  .mail-ui > .list-pane, .mail-ui > .detail-pane { margin-top: 8px; border: 0; border-radius: 16px; }
+  .mail-ui > .list-pane { top: calc(var(--tabs-h) + 8px); max-height: calc(100dvh - var(--tabs-h) - 20px); }
+}
+@media (min-width: 901px) and (max-width: 1199px) {
+  .mail-ui { padding-left: 12px; }
+}
+
+/* Search: one round grey field with a magnifier, as in a mail app. The 検索 button stays (Enter also searches). */
+.mail-list .search-row { position: relative; align-items: center; gap: 0; background: var(--neutral-bg); border-radius: 24px; padding: 2px 4px 2px 14px; }
+.mail-list .search-row:focus-within { background: var(--surface); box-shadow: 0 1px 2px var(--shadow), 0 1px 3px 1px var(--shadow-soft); }
+.mail-list .search-row > .mail-icon { flex: none; color: var(--muted); }
+.mail-list .search-row input { border: 0; background: transparent; min-height: 44px; padding-left: 10px; }
+.mail-list .search-row input:focus-visible { outline: none; }
+.mail-list .search-row:has(input:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 5px var(--focus); }
+.mail-list .search-row button { border-radius: 20px; min-height: 36px; border: 0; background: transparent; }
+.mail-list .list-tools { border-bottom: 0; }
+.mail-list .filter-row select { border-radius: 8px; }
+
+/* Rows: sender and date, subject, opening words. To be handled = bold (like unread); handled = regular weight
+   on a faintly tinted row (like read mail). The chip under the row still says the status in words (§4). */
+.mail-list .rows-list { border-top: 1px solid var(--line-soft); }
+.mail-list .thread-row { border-bottom-color: var(--line-soft); background: var(--surface-sunken); }
+.mail-list .thread-row:has(.is-unhandled) { background: var(--surface); }
+.mail-list .thread-row:hover { position: relative; z-index: 1; box-shadow: inset 1px 0 var(--line), inset -1px 0 var(--line), 0 1px 2px var(--shadow), 0 1px 3px 1px var(--shadow-soft); }
+.mail-list .thread-row.selected { background: var(--selected); box-shadow: inset 3px 0 var(--blue); }
+.mail-list .row-open { gap: 1px; padding: 10px 14px 8px; }
+.mail-list .row-open:hover:not(:disabled) { background: transparent; }
+.mail-list .mail-row-from .senders { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 400; }
+.mail-list .mail-row-from .receipt-count { flex: none; font-size: 14px; color: var(--muted); }
+.mail-list .mail-row-subject .subject { font-weight: 400; color: var(--ink); }
+.mail-list .mail-row-subject .mailbox-names { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border-radius: 4px; background: var(--neutral-bg); color: var(--muted); font-size: 14px; }
+.mail-list .is-unhandled .mail-row-from .senders, .mail-list .is-unhandled .mail-row-subject .subject, .mail-list .is-unhandled .date { font-weight: 700; color: var(--ink); }
+.mail-list .row-foot { padding: 0 14px 8px; }
+
+/* The message: the sender's initial on the left, name and address, the date on the right; replies under it. */
+.thread-detail .detail-head { padding-bottom: 8px; }
+.thread-detail .thread-title { font-size: 1.4rem; font-weight: 400; }
+.thread-detail .mailbox-badge { border-radius: 4px; }
+.receipt-head { grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; }
+.receipt-head > :not(.sender-avatar) { grid-column: 2; }
+.receipt-head > .sender-avatar { grid-row: 1 / span 3; }
+.receipt-addresses { color: var(--muted); }
+.sender-avatar { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; font-size: 18px; font-weight: 700; line-height: 1; color: #fff; flex: none; user-select: none; }
+.receipt-fold > summary .sender-avatar { width: 32px; height: 32px; font-size: 15px; }
+.avatar-0 { background: #1a5fb4; }
+.avatar-1 { background: #26734d; }
+.avatar-2 { background: #a3402b; }
+.avatar-3 { background: #6a3d9a; }
+.avatar-4 { background: #8a5300; }
+.avatar-5 { background: #0e6a78; }
+.reply-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 8px; }
+.reply-actions button.secondary { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 20px 4px 14px; border-radius: 20px; border: 1px solid var(--field); color: var(--ink); background: var(--surface); }
+.reply-actions button.secondary:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); }
+.reply-actions .mail-icon { color: var(--muted); }
+@media (pointer: coarse) {
+  .reply-actions button.secondary { min-height: 44px; }
+}
+@media (max-width: 680px) {
+  .mail-ui .compose-button { min-height: 48px; }
+  .receipt-head { grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; }
+  .receipt-head > .sender-avatar { width: 32px; height: 32px; font-size: 15px; }
+}
+@media (min-width: 1200px) {
+  .mail-ui { grid-template-columns: 256px minmax(360px, 480px) minmax(0, 1fr); }
+}
