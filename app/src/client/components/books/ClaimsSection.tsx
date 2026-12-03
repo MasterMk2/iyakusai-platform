@@ -3,20 +3,25 @@ import { BOOKS_LIMITS, yen, type AccountView, type BooksHistoryView, type BooksM
 import { api, apiForm, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
+import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra } from '../../../shared/books-claims';
+import { OwnRefund, RefundAccountForm, refundText } from './claims/RefundAccount';
 import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, ReceiptPicker, Receipts, todayInJapan, YearSelect } from './common';
 
 // 立替精算 (2026-11-05). A member files what they paid for the committee, with the receipt's photo, and follows it:
 // 確認待ち → 返金待ち → 返金済み (or 差し戻し with the reason, fixed and sent again). The accounting section checks each
 // claim (the account, then 承認: the spending goes into the books), and pays back several together (返金済みにする).
 
-type Overview = ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null };
+// While the refund part is on (担当 A, 2026-12-03), the answers carry the claimants' refund accounts (refunds).
+type Overview = ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null } & Partial<ClaimsRefundExtra>;
 type Tab = 'mine' | 'submitted' | 'approved' | 'closed';
-type Pane = { kind: 'none' } | { kind: 'claim'; id: string } | { kind: 'new' } | { kind: 'edit'; claim: ClaimView };
+type Pane = { kind: 'none' } | { kind: 'claim'; id: string } | { kind: 'new' } | { kind: 'edit'; claim: ClaimView } | { kind: 'refund' };
 
 const TAB_LABELS: Record<Tab, string> = { submitted: '確認待ち', approved: '返金待ち', closed: '返金済み・差し戻し', mine: '自分の申請' };
 
 export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void }) {
   const [tab, setTab] = useState<Tab>(me.canView ? 'submitted' : 'mine');
+  /** 返金先と総合振込 (担当 A): shown only while 会計の設定 switches it on. */
+  const refundOn = me.features?.[CLAIMS_REFUND_FEATURE] === true;
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
   const [notice, setNotice] = useState<string | null>(null);
   // After a claim of 確認待ち is approved or sent back, the next one opens in its place (2026-12-03): what was decided,
@@ -132,11 +137,27 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
         </div>
       );
     }
+    if (pane.kind === 'refund') {
+      return (
+        <>
+          {back}
+          <RefundAccountForm
+            onSaved={(account) => {
+              reload();
+              setPane({ kind: 'none' });
+              setNotice(`返金先を保存しました（${account.method === 'cash' ? '現金で受け取る' : '振込'}）。`);
+            }}
+            onCancel={() => setPane({ kind: 'none' })}
+          />
+        </>
+      );
+    }
     if (pane.kind === 'new' || pane.kind === 'edit') {
       return (
         <>
           {back}
           <ClaimForm
+            showRefund={refundOn}
             key={pane.kind === 'edit' ? pane.claim.id : 'new'}
             editing={pane.kind === 'edit' ? pane.claim : null}
             accounts={data.accounts}
@@ -206,6 +227,11 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
           <button type="button" onClick={() => open({ kind: 'new' })} data-testid="claim-new">
             立替精算を申請する
           </button>
+          {refundOn && (
+            <button type="button" className="secondary" onClick={() => open({ kind: 'refund' })} data-testid="claim-refund">
+              返金先
+            </button>
+          )}
         </div>
       </div>
       {notice && (
@@ -249,6 +275,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
 // ---- the form (a new claim, or one sent back to fix)
 
 function ClaimForm({
+  showRefund,
   editing,
   accounts,
   departments,
@@ -256,6 +283,8 @@ function ClaimForm({
   onSaved,
   onCancel,
 }: {
+  /** 返金先と総合振込 (担当 A) is switched on: the form shows the member's own way of taking the money. */
+  showRefund: boolean;
   editing: ClaimView | null;
   accounts: AccountView[];
   departments: string[];
@@ -384,6 +413,7 @@ function ClaimForm({
           {fieldError('preapproval')}
         </>
       )}
+      {showRefund && <OwnRefund />}
       <ReceiptPicker
         files={files}
         onFiles={setFiles}
@@ -426,7 +456,7 @@ function ClaimPane({
   onDecided: (notice: string, short: string) => void;
   onEdit: (claim: ClaimView) => void;
 }) {
-  const load = useCallback((signal: AbortSignal) => api<{ claim: ClaimView; history: BooksHistoryView[] }>('GET', `/api/books/claims/${encodeURIComponent(id)}`, undefined, signal), [id]);
+  const load = useCallback((signal: AbortSignal) => api<{ claim: ClaimView; history: BooksHistoryView[] } & Partial<ClaimsRefundExtra>>('GET', `/api/books/claims/${encodeURIComponent(id)}`, undefined, signal), [id]);
   const loader = useLoader(load);
   const [asking, setAsking] = useState<'reject' | 'withdraw' | 'unapprove' | 'unpay' | null>(null);
   const [note, setNote] = useState('');
@@ -499,6 +529,7 @@ function ClaimPane({
           ['部局', c.department],
           ['科目', c.accountTitle ?? '（会計課が決めます）'],
           ['事前の承認', c.preapproval],
+          ['返金先', data.refunds && (c.state === 'submitted' || c.state === 'approved') ? <span data-testid="claim-refund-line">{refundText(data.refunds[c.claimantId])}</span> : ''],
           ['申請した日', fmtDate(c.submittedAt)],
           ['承認', c.approvedAt ? `${fmtDate(c.approvedAt)}・${c.approvedByName ?? ''}` : ''],
           ['返金', c.paidOn ? `${c.paidOn}・${c.paidFromTitle ?? ''}` : ''],
@@ -623,6 +654,11 @@ function PayBack({ data, onOpen, current, onPaid }: { data: Overview; onOpen: (i
   const [error, setError] = useState<string | null>(null);
   const chosen = approved.filter((c) => picked.has(c.id));
   const total = chosen.reduce((s, c) => s + c.amountYen, 0);
+  const refunds = data.refunds;
+  const transferable = chosen.filter((c) => {
+    const r = refunds?.[c.claimantId];
+    return !c.mine && r?.method === 'transfer' && r.registered;
+  });
   const byClaimant = useMemo(() => {
     const groups = new Map<string, ClaimView[]>();
     for (const c of approved) groups.set(c.claimantId, [...(groups.get(c.claimantId) ?? []), c]);
@@ -676,6 +712,11 @@ function PayBack({ data, onOpen, current, onPaid }: { data: Overview; onOpen: (i
               <span className="row-main">{group[0]!.claimantName}</span>
               <span className="pay-amount">{yen(group.reduce((s, c) => s + c.amountYen, 0))}</span>
               <span className="hint">{own ? `${group.length} 件・ご自身の申請なので、ほかの「会計の確定」の権限がある人が返金済みにします` : `${group.length} 件`}</span>
+              {refunds && (
+                <span className="hint books-refund-line" data-testid="payback-refund">
+                  {refundText(refunds[group[0]!.claimantId])}
+                </span>
+              )}
             </label>
             <ul className="pay-picks">
               {group.map((c) => (
@@ -723,6 +764,25 @@ function PayBack({ data, onOpen, current, onPaid }: { data: Overview; onOpen: (i
             </select>
           </label>
         </div>
+        {/* The bank's bulk transfer file (担当 A) for the chosen claims of members who take the money by transfer:
+            made here, uploaded to the bank, and the claims marked paid back once the money has gone. */}
+        {refunds && (
+          <div className="books-transfer">
+            {data.refundAvailable === false ? (
+              <span className="hint">返金先を保存する仕組みがサーバーで準備できていないため、総合振込のファイルは作れません。</span>
+            ) : transferable.length > 0 ? (
+              <a className="button secondary" href={`/api/books/claims/transfer-file?claims=${transferable.map((c) => encodeURIComponent(c.id)).join(',')}`} download data-testid="claims-transfer-file">
+                総合振込のファイル（{new Set(transferable.map((c) => c.claimantId)).size} 人・{yen(transferable.reduce((s, c) => s + c.amountYen, 0))}）
+              </a>
+            ) : (
+              <span className="hint">振込で受け取る人の申請を選ぶと、総合振込のファイルを作れます。</span>
+            )}
+            <span className="hint">
+              GMO あおぞらネット銀行の「総合振込」に読み込む CSV です。振り込んだあとで「返金済みにする」を押してください。
+              {chosen.length > transferable.length ? `選んだうち ${chosen.length - transferable.length} 件（現金・返金先が未登録など）はファイルに入りません。` : ''}
+            </span>
+          </div>
+        )}
         {error && (
           <p className="status error" role="alert">
             {error}

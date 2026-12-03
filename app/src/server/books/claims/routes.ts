@@ -4,6 +4,8 @@ import { ACCOUNT_ID, BOOKS_LIMITS, CLAIM_ID, fiscalRange, PREAPPROVAL_ABOVE_YEN,
 import { DomainError, notFound, type User } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { ownedBySelf, requireNotSelf } from '../not-self.js';
+import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra } from '../../../shared/books-claims.js';
+import { refundCipherOf, refundSummaries } from './refund-routes.js';
 import { BooksRefused, journalNumber, type AccountRow, type HistoryRow } from '../store.js';
 import { claimNumber, claimsStore, type ClaimRow } from './store.js';
 import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js';
@@ -92,7 +94,11 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
   };
   const spendingAccounts = (): AccountView[] => ctx.accountViews().filter((a) => a.active && a.kind === 'expense');
 
-  app.get('/api/books/claims', async (request): Promise<ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null }> => {
+  /** While the refund part is on (担当 A): the claimants' refund accounts as this viewer may see them. Absent while off. */
+  const refundExtra = (claimantIds: string[], viewer: User): ClaimsRefundExtra | Record<string, never> =>
+    ctx.featureOn(CLAIMS_REFUND_FEATURE) ? { refunds: refundSummaries(ctx, claimantIds, viewer), refundAvailable: refundCipherOf(ctx) !== null } : {};
+
+  app.get('/api/books/claims', async (request): Promise<ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null } & Partial<ClaimsRefundExtra>> => {
     const user = ctx.member(request);
     const q = deps.parse(yearQuery, request.query);
     const fiscalYear = q.fiscalYear ?? ctx.thisYear();
@@ -130,13 +136,14 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
       departments: ctx.departmentsOf(user),
       preapprovalAboveYen: PREAPPROVAL_ABOVE_YEN,
       moneyAccounts: ctx.can(user, 'accounting.confirm') ? ctx.accountViews().filter((a) => a.active && a.money) : null,
+      ...refundExtra([user.id, ...(submitted ?? []).map((c) => c.claimantId), ...(approved ?? []).map((c) => c.claimantId)], user),
     };
   });
 
   app.get('/api/books/claims/:claimId', async (request) => {
     const { claimId } = deps.parse(claimParams, request.params);
     const { user, row } = claimReader(request, claimId);
-    return { claim: claimOf(row, user.id), history: store.history('claim', claimId).map(ctx.historyView) };
+    return { claim: claimOf(row, user.id), history: store.history('claim', claimId).map(ctx.historyView), ...refundExtra([row.claimant_id], user) };
   });
 
   const claimInput = (raw: unknown) => {

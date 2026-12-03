@@ -338,6 +338,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     sheets: booksSheets,
     sheetsUrl: rt.config.booksSheets ? `https://docs.google.com/spreadsheets/d/${rt.config.booksSheets.spreadsheetId}/edit` : null,
     permissionsOf: (user) => (paymentsStore ? accountingPermissionsOf(paymentsStore, user) : []),
+    refundKey: rt.config.booksRefund?.key ?? null,
   });
 
   // The bank connection (GMO あおぞらネット銀行 API, 2026-11-06), when bank.json is next to the mail configuration:

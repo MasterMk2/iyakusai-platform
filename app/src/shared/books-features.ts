@@ -16,7 +16,9 @@ export interface BooksFeature {
  * The switches, in the order the settings show them. Each part adds its own line, e.g.
  * `{ key: 'cash', label: '現金出納帳・金庫', owner: 'B' },`
  */
-export const BOOKS_FEATURES: readonly BooksFeature[] = [];
+export const BOOKS_FEATURES: readonly BooksFeature[] = [
+  { key: 'claims-refund', label: '立替精算：返金先と総合振込のファイル', owner: 'A' },
+];
 
 export const BOOKS_FEATURE_KEY = /^[a-z][a-z0-9-]{0,39}$/;
 
