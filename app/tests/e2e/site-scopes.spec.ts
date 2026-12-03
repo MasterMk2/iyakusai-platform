@@ -33,7 +33,11 @@ async function open(page: Page, o: { types?: { id: string; label: string }[] | '
       case 'GET /api/site-editor/meta':
         return respond({ enabled: true, canEdit: true, canPublish: admin, canAdminister: admin, editorUrl: '/site-editor/editor/posts.html', siteUrl: null, ...o.meta } satisfies SiteEditorMetaResponse);
       case 'GET /site-editor/api/pages':
-        return respond({ ok: true, pages: [{ id: '20261130-a1b2', title: '合成の記事', date: '2026-11-30', published: false, savedAt: 1 }] });
+        return respond({
+          ok: true,
+          pages: [{ id: '20261130-a1b2', title: '合成の記事', date: '2026-11-30', published: false, savedAt: 1 }],
+          sitePages: [{ id: 'top', title: '合成のトップ', date: null, published: true, savedAt: 1, path: 'index.html', livePath: 'index.html' }],
+        });
       case 'GET /site-editor/api/deleted-pages':
         return respond({ wge: 1, ok: true, pages: [] });
       case 'GET /site-editor/api/ping':
@@ -135,12 +139,24 @@ test('an editor\'s server that cannot be reached says so for the types, with a w
 
 test('a member who writes a kind of their own only opens the editor, without the posts\' list', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await open(page, { meta: { canEdit: true, canPublish: false, canAdminister: false, canEditPosts: false } });
+  await open(page, { meta: { canEdit: true, canPublish: false, canAdminister: false, canEditPosts: false, canEditPages: false } });
   await expect(page.getByTestId('site-open')).toHaveText('エディタを開く');
+  await expect(page.getByTestId('site-open')).not.toHaveClass(/secondary/);
   await expect(page.getByTestId('site-new')).toHaveCount(0);
   await expect(page.getByTestId('site-scoped-hint')).toContainText('記事は書けません');
   await expect(page.getByTestId('site-post')).toHaveCount(0);
+  await expect(page.getByTestId('site-pages')).toHaveCount(0);
   await expect(page.getByTestId('site-access')).toHaveCount(0);
+});
+
+test('a member who writes the site\'s pages only sees them, without the posts (2026-12-03)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { meta: { canEdit: true, canPublish: false, canAdminister: false, canEditPosts: false, canEditPages: true } });
+  await expect(page.getByTestId('site-page')).toHaveCount(1);
+  await expect(page.getByTestId('site-page').getByRole('link', { name: '合成のトップ', exact: true })).toHaveAttribute('href', '/site-editor/editor/index.html#p=top');
+  await expect(page.getByTestId('site-post')).toHaveCount(0);
+  await expect(page.getByTestId('site-new')).toHaveCount(0);
+  await expect(page.getByTestId('site-open')).not.toHaveClass(/secondary/);
 });
 
 for (const width of [375, 320]) {

@@ -15,6 +15,18 @@ const POSTS: SiteEditorPagesResponse = {
   ],
 };
 
+// A site with a blog (2026-12-03): its own pages apart from the posts, two of them translated, one behind its original.
+const SITE: SiteEditorPagesResponse = {
+  ...POSTS,
+  sitePages: [
+    { id: 'top', title: '合成のトップ', date: null, published: true, savedAt: 1, path: 'index.html', livePath: 'index.html', lang: 'ja' },
+    { id: 'access', title: '合成のアクセス', date: null, published: true, savedAt: 1, path: 'access.html', livePath: 'access.html', lang: 'ja' },
+    { id: 'en-access', title: 'Synthetic access', date: null, published: true, savedAt: 1, path: 'en/access.html', livePath: 'en/access.html', lang: 'en', of: 'access', stale: true },
+    { id: 'en-top', title: 'Synthetic top', date: null, published: true, savedAt: 1, path: 'en/index.html', livePath: 'en/index.html', lang: 'en', of: 'top', stale: false },
+    { id: 'events', title: '合成の企画', date: null, published: false, savedAt: 1, path: 'events.html', livePath: null, lang: 'ja' },
+  ],
+};
+
 async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string } = {}) {
   const calls: string[] = [];
   // Deleting and restoring change these, as the editor's server does: only a post that is not published is deleted.
@@ -289,5 +301,68 @@ for (const width of [375, 320]) {
     const restore = await page.getByTestId('site-trash-restore').boundingBox();
     expect(restore!.x + restore!.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+test('the site\'s own pages come first, each and its translations open in the editor, and the rest is the editor\'s list', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { calls } = await open(page, { pages: SITE });
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText('Webサイト');
+  const pages = page.getByTestId('site-page');
+  await expect(pages).toHaveCount(3);
+  await expect(page.getByRole('heading', { name: /サイトのページ/ })).toContainText('5 件・公開中 4 件');
+  await expect(pages.nth(0)).toContainText('合成のトップ');
+  await expect(pages.nth(0)).toContainText('index.html');
+  await expect(pages.nth(0)).toContainText('公開中');
+  await expect(pages.nth(0).getByRole('link', { name: '合成のトップ', exact: true })).toHaveAttribute('href', '/site-editor/editor/index.html#p=top');
+  await expect(pages.nth(0).getByRole('link', { name: '合成のトップ', exact: true })).toHaveAttribute('target', '_blank');
+  await expect(pages.nth(0).getByTestId('site-page-translation')).toHaveText('英語版');
+  await expect(pages.nth(0).getByTestId('site-page-translation')).toHaveAttribute('href', '/site-editor/editor/index.html#p=en-top');
+  await expect(pages.nth(1).getByRole('link', { name: '「合成のアクセス」の英語版を開く（元のページより古い）' })).toHaveAttribute('href', '/site-editor/editor/index.html#p=en-access');
+  await expect(pages.nth(2)).toContainText('合成の企画');
+  await expect(pages.nth(2)).toContainText('下書き');
+  await expect(pages.nth(2).getByTestId('site-page-translation')).toHaveCount(0);
+  // Nothing on a site's page row changes the site: no delete, no taking it off.
+  await expect(pages.getByRole('button')).toHaveCount(0);
+  // Above the posts, which are listed as before.
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  expect((await page.getByTestId('site-pages').boundingBox())!.y).toBeLessThan((await page.getByTestId('site-post').first().boundingBox())!.y);
+  // The editor's own list for the header, the footer and the rest; 新しい記事を書く stays the main button.
+  await expect(page.getByTestId('site-open')).toHaveAttribute('href', '/site-editor/editor/posts.html');
+  await expect(page.getByTestId('site-open')).toHaveClass(/secondary/);
+  await expect(page.getByTestId('site-new')).not.toHaveClass(/secondary/);
+  await expect(page.getByTestId('site-pages')).toContainText('ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「エディタを開く」から直します。');
+  // One request lists both.
+  expect(calls.filter((c) => c === 'GET /site-editor/api/pages')).toHaveLength(1);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => calls.filter((c) => c === 'GET /site-editor/api/pages').length).toBe(2);
+});
+
+test('a blog alone lists no pages of its own', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page);
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  await expect(page.getByTestId('site-pages')).toHaveCount(0);
+  await expect(page.getByTestId('site-open')).toBeVisible();
+});
+
+test('a site with no pages yet says where to make one', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { pages: { ...POSTS, sitePages: [] } });
+  await expect(page.getByTestId('site-pages')).toContainText('まだページはありません。「エディタを開く」から作ります。');
+});
+
+for (const width of [375, 320]) {
+  test(`on a phone ${width}px wide the site's pages and their translations fit`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await open(page, { pages: SITE });
+    await expect(page.getByTestId('site-page')).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    for (const link of await page.getByTestId('site-page-translation').all()) {
+      const box = (await link.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.height).toBeGreaterThanOrEqual(36);
+    }
+    expect((await page.getByTestId('site-open').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   });
 }

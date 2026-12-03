@@ -154,7 +154,7 @@ describe('a data type of its own', () => {
     // The plugins stay the access administrators'.
     expect((await call(PLANNER, 'GET', '/site-editor/api/plugins')).json).toMatchObject({ reason: 'forbidden', message: expect.stringContaining('権限管理者だけ') });
     // The tab: the editor opens for them, the posts are not theirs.
-    expect((await call(PLANNER, 'GET', '/api/site-editor/meta')).json).toEqual({ enabled: true, canEdit: true, canPublish: false, canAdminister: false, editorUrl: '/site-editor/editor/posts.html', siteUrl: 'https://site.example.invalid/', canEditPosts: false });
+    expect((await call(PLANNER, 'GET', '/api/site-editor/meta')).json).toEqual({ enabled: true, canEdit: true, canPublish: false, canAdminister: false, editorUrl: '/site-editor/editor/posts.html', siteUrl: 'https://site.example.invalid/', canEditPosts: false, canEditPages: false });
     expect((await call(WRITER, 'GET', '/api/site-editor/meta')).json).toMatchObject({ canEdit: true, canPublish: false, canEditPosts: true });
     expect((await call(OUTSIDER, 'GET', '/api/site-editor/meta')).json).toMatchObject({ canEdit: false, canEditPosts: false, editorUrl: null });
   });
@@ -177,6 +177,12 @@ describe('posts and the site\'s pages', () => {
   beforeEach(async () => {
     save({ pages: rule(['合成甲部'], ['合成甲部']) });
     await build();
+  });
+
+  it('tells the tab who writes the site\'s pages and who the posts (2026-12-03)', async () => {
+    expect((await call(PLANNER, 'GET', '/api/site-editor/meta')).json).toMatchObject({ canEdit: true, canEditPosts: false, canEditPages: true, canPublish: false });
+    expect((await call(WRITER, 'GET', '/api/site-editor/meta')).json).toMatchObject({ canEdit: true, canEditPosts: true, canEditPages: false });
+    expect((await call(ADMIN, 'GET', '/api/site-editor/meta')).json).toMatchObject({ canEditPosts: true, canEditPages: true, canPublish: true });
   });
 
   it('asks the editor\'s list once when the two kinds would answer differently, and follows what it says', async () => {

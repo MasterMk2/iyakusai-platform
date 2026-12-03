@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   siteEditorPostHref,
+  siteLangName,
+  sitePageRows,
   sortSitePages,
   SITE_EDITOR_PREFIX,
   type SiteEditorAccess,
@@ -10,6 +12,7 @@ import {
   type SiteEditorPagesResponse,
   type SiteEditorResult,
   type SiteEditorScopeRule,
+  type SiteEditorSitePage,
   type SiteEditorVersion,
 } from '../../../shared/site-editor';
 import { api, toFailure } from '../../api';
@@ -18,11 +21,11 @@ import { RuleFields, ScopeRules, type TypesState } from './AccessRules';
 import './site-editor.css';
 
 /**
- * The Webサイト tab (2026-11-23; before, a part of the settings): the blog's posts and whether each is on the site, the
- * way to write a new one, and for the access administrators who may write and who may publish. The tab is there only
- * for people who may write (and access administrators), once the server says the editor is on (App.tsx). The editor
- * itself opens in a browser tab of its own (WebGenEngine, behind this app: docs/site-editor.md); coming back here reads
- * the list again.
+ * The Webサイト tab (2026-11-23; before, a part of the settings): the site's own pages (2026-12-03, since iyakusai.com is
+ * written by the editor) and the blog's posts, whether each is on the site, the way to write a new post, and for the
+ * access administrators who may write and who may publish. The tab is there only for people who may write (and access
+ * administrators), once the server says the editor is on (App.tsx). The editor itself opens in a browser tab of its own
+ * (WebGenEngine, behind this app: docs/site-editor.md); coming back here reads the lists again.
  */
 export function SiteView() {
   const [refresh, setRefresh] = useState(0);
@@ -40,12 +43,15 @@ export function SiteView() {
   // The posts are listed for a person who may write them; with kinds split off (2026-11-30), someone may write other
   // kinds only, and opens the editor for those.
   const editPosts = !!m && (m.canEditPosts ?? m.canEdit);
+  // The site's pages likewise (2026-12-03).
+  const editPages = !!m && (m.canEditPages ?? m.canEdit);
+  const editorUrl = m?.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`;
   return (
     <main className="main site-main" aria-label="Webサイト">
       {meta.loading && !m && <p className="status loading">読み込んでいます…</p>}
       {absent && (
         <section className="site-panel" data-testid="site-absent">
-          <h2 className="site-title">Webサイト（ブログ）</h2>
+          <h2 className="site-title">Webサイト</h2>
           <p className="hint">このサーバーでは Webサイトの編集を使っていないか、あなたには書く権限がありません。書けるようにするには、権限管理者に依頼してください。</p>
         </section>
       )}
@@ -53,7 +59,7 @@ export function SiteView() {
         <section className="site-panel" aria-labelledby="site-title" data-testid="site-panel">
           <div className="site-head">
             <h2 id="site-title" className="site-title">
-              Webサイト（ブログ）
+              Webサイト
             </h2>
             <div className="site-head-actions">
               {m.siteUrl && (
@@ -61,14 +67,16 @@ export function SiteView() {
                   サイトを見る
                 </a>
               )}
-              {editPosts && (
-                <a className="button" href={m.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`} target="_blank" rel="noopener" data-testid="site-new">
-                  新しい記事を書く
+              {/* The editor's own list: the header and footer, the things of the data types, a new page. The main
+                  button stays 新しい記事を書く for a person who writes posts (the same list, its form at the top). */}
+              {m.canEdit && (
+                <a className={editPosts ? 'button secondary' : 'button'} href={editorUrl} target="_blank" rel="noopener" data-testid="site-open">
+                  エディタを開く
                 </a>
               )}
-              {!editPosts && m.canEdit && (
-                <a className="button" href={m.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`} target="_blank" rel="noopener" data-testid="site-open">
-                  エディタを開く
+              {editPosts && (
+                <a className="button" href={editorUrl} target="_blank" rel="noopener" data-testid="site-new">
+                  新しい記事を書く
                 </a>
               )}
             </div>
@@ -76,16 +84,16 @@ export function SiteView() {
           {editPosts ? (
             <p className="hint">
               {m.canPublish ? 'あなたは書くことと公開（非公開に戻すことも）ができます。' : '書いた記事は、公開できる人か権限管理者が公開します。'}
-              記事はエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまでサイトには出ません。
+              記事もページもエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまでサイトには出ません。
             </p>
           ) : (
             m.canEdit && (
               <p className="hint" data-testid="site-scoped-hint">
-                あなたが書けるのは、権限管理者が範囲ごとに分けたうちの、あなたが選ばれている範囲だけです（記事は書けません）。エディタ（別のタブ）の一覧から開きます。
+                あなたが書けるのは、権限管理者が範囲ごとに分けたうちの、あなたが選ばれている範囲だけです（記事は書けません）。エディタ（別のタブ）で開きます。
               </p>
             )
           )}
-          {editPosts && <PostList canPublish={m.canPublish} />}
+          {(editPosts || editPages) && <SiteLists editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
           {m.canAdminister && <AccessEditor onSaved={() => setRefresh((n) => n + 1)} />}
         </section>
       )}
@@ -106,13 +114,13 @@ async function changeOnEditor(path: string, body: object = {}): Promise<SiteEdit
 
 const dayOf = (ms: number) => new Date(ms).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' });
 
+type PagesLoader = ReturnType<typeof useLoader<SiteEditorPagesResponse>>;
+
 /**
- * The posts, newest first. Read again when the person comes back from the editor's browser tab. A draft can be deleted
- * (2026-11-24): the editor's server keeps it, so deleting asks nothing first and offers 元に戻す instead; a published
- * post is made a draft first, so deleting never changes the site. A person who may publish makes a published post a
- * draft with 非公開に戻す (2026-11-26, WebGenEngine #26): it leaves the site at once, so it asks first.
+ * The site's pages and the blog's posts, from one list of the editor's server (GET /api/pages: the posts as `pages`, a
+ * site's pages apart as `sitePages`). Read again when the person comes back from the editor's browser tab.
  */
-function PostList({ canPublish }: { canPublish: boolean }) {
+function SiteLists({ editPosts, editPages, canPublish }: { editPosts: boolean; editPages: boolean; canPublish: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -122,6 +130,98 @@ function PostList({ canPublish }: { canPublish: boolean }) {
     [refresh],
   );
   const pages = useLoader(load);
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === 'visible') setRefresh((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, []);
+  // A blog alone has no pages of its own (no `sitePages`): then there is nothing to list for them.
+  const sitePages = editPages ? pages.data?.sitePages : undefined;
+  return (
+    <>
+      {sitePages && <SitePageList pages={sitePages} />}
+      {/* Without the posts' list, which says these itself, the state of the one request is said here. */}
+      {!editPosts && pages.error && (
+        <p className="status error" role="alert">
+          ページの一覧を読み込めませんでした。{pages.error.message}
+          <button type="button" className="secondary" onClick={pages.retry}>
+            もう一度読み込む
+          </button>
+        </p>
+      )}
+      {!editPosts && !pages.data && !pages.error && <p className="status loading">ページの一覧を読み込んでいます…</p>}
+      {editPosts && <PostList pages={pages} refresh={refresh} onChanged={() => setRefresh((n) => n + 1)} canPublish={canPublish} />}
+    </>
+  );
+}
+
+/**
+ * The site's own pages (2026-12-03): each opens in the editor; its translations are in its row. Changing them (deleting,
+ * taking one off the site, a new page, the header and footer) is the editor's: a page of the site is never taken off from
+ * here by a slip.
+ */
+function SitePageList({ pages }: { pages: SiteEditorSitePage[] }) {
+  const rows = useMemo(() => sitePageRows(pages), [pages]);
+  const published = pages.filter((p) => p.published).length;
+  const withTranslations = rows.some((r) => r.translations.length > 0);
+  const titleOf = (p: SiteEditorSitePage) => p.title?.trim() || '（題名なし）';
+  return (
+    <section className="site-posts site-pages" aria-labelledby="site-pages-title" data-testid="site-pages">
+      <h3 id="site-pages-title">
+        サイトのページ<span className="site-count">{`${pages.length} 件・公開中 ${published} 件`}</span>
+      </h3>
+      {rows.length === 0 && <p className="empty">まだページはありません。「エディタを開く」から作ります。</p>}
+      {rows.length > 0 && (
+        <ul className="site-post-list" data-testid="site-page-list">
+          {rows.map(({ page, translations }) => {
+            // A translation whose original is gone says its language (the editor lists it the same way).
+            const orphan = !!page.of && page.of !== page.id;
+            return (
+              <li key={page.id} className="site-post site-page" data-testid="site-page">
+                <a className="site-post-title" href={siteEditorPostHref(page.id)} target="_blank" rel="noopener" lang={orphan ? page.lang : undefined}>
+                  {titleOf(page)}
+                  {orphan && page.lang && <span className="site-page-lang-note">（{siteLangName(page.lang)}版）</span>}
+                </a>
+                <span className="site-post-date site-page-path">{page.path}</span>
+                <span className={`chip ${page.published ? 'site-chip-live' : 'site-chip-draft'}`}>{page.published ? '公開中' : '下書き'}</span>
+                {translations.length > 0 && (
+                  <span className="site-page-langs">
+                    {translations.map((t) => {
+                      const name = `${siteLangName(t.lang ?? '')}版`;
+                      const state = !t.published ? '下書き' : t.stale ? '元のページより古い' : null;
+                      return (
+                        <a key={t.id} href={siteEditorPostHref(t.id)} target="_blank" rel="noopener" aria-label={`「${titleOf(page)}」の${name}を開く${state ? `（${state}）` : ''}`} data-testid="site-page-translation">
+                          {name}
+                          {state && <span className="site-page-lang-note">（{state}）</span>}
+                        </a>
+                      );
+                    })}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {rows.length > 0 && (
+        <p className="hint">
+          題名を押すと、そのページがエディタ（別のタブ）で開きます。{withTranslations ? '翻訳は、その行の「英語版」などから開きます。' : ''}
+          ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「エディタを開く」から直します。
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The posts, newest first. A draft can be deleted (2026-11-24): the editor's server keeps it, so deleting asks nothing
+ * first and offers 元に戻す instead; a published post is made a draft first, so deleting never changes the site. A
+ * person who may publish makes a published post a draft with 非公開に戻す (2026-11-26, WebGenEngine #26): it leaves the
+ * site at once, so it asks first.
+ */
+function PostList({ pages, refresh, onChanged, canPublish }: { pages: PagesLoader; refresh: number; onChanged: () => void; canPublish: boolean }) {
   const loadDeleted = useCallback(
     (signal: AbortSignal) => {
       void refresh;
@@ -132,13 +232,6 @@ function PostList({ canPublish }: { canPublish: boolean }) {
   const deleted = useLoader(loadDeleted);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; ok: boolean; undo?: { id: string; title: string } } | null>(null);
-  useEffect(() => {
-    const again = () => {
-      if (document.visibilityState === 'visible') setRefresh((n) => n + 1);
-    };
-    document.addEventListener('visibilitychange', again);
-    return () => document.removeEventListener('visibilitychange', again);
-  }, []);
   // The post whose 非公開に戻す waits for a yes in its row.
   const [asking, setAsking] = useState<string | null>(null);
   const list = useMemo(() => sortSitePages(pages.data?.pages ?? []), [pages.data]);
@@ -160,7 +253,7 @@ function PostList({ canPublish }: { canPublish: boolean }) {
       res = { ok: false, message: toFailure(err).message };
     }
     setBusy(null);
-    setRefresh((n) => n + 1);
+    onChanged();
     // An editor's server older than WebGenEngine #26 ignores "unpublish" and goes back to the version before.
     if (res.ok && res.published) {
       setNotice({ text: `「${title}」は 1 つ前の公開版に戻っただけで、まだ公開中です。編集サーバーの版が古いため、システム課に連絡してください。`, ok: false });
@@ -182,7 +275,7 @@ function PostList({ canPublish }: { canPublish: boolean }) {
     setNotice(null);
     const res = await changeOnEditor(`/api/pages/${encodeURIComponent(id)}/${action}`);
     setBusy(null);
-    setRefresh((n) => n + 1);
+    onChanged();
     if (res.ok) {
       setNotice(action === 'delete' ? { text: `「${title}」を削除しました。`, ok: true, undo: { id, title } } : { text: `「${title}」を元に戻しました。下書きとして一覧にあります。`, ok: true });
       return;

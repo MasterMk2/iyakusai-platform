@@ -20,6 +20,11 @@ export interface SiteEditorMetaResponse {
    * when it is canEdit. The tab lists the posts only for a person who may write them.
    */
   canEditPosts?: boolean;
+  /**
+   * Writing the site's pages (2026-12-03), when the access administrators split the editing by kind of thing; absent
+   * without the split, when it is canEdit. The tab lists the site's pages only for a person who may write them.
+   */
+  canEditPages?: boolean;
   /** An access administrator: chooses who may write and who may publish. */
   canAdminister: boolean;
   /** The editor's page in this app (the list of posts), for a person who may edit. */
@@ -88,7 +93,7 @@ export const SITE_EDITOR_LIMITS = { departments: 50, people: 200, scopes: 40, la
 /** The website's tab inside the app (2026-11-23; #/settings/site, its first address under the settings, opens it too). */
 export const SITE_HREF = '#/site';
 
-/** A post as the editor's server lists it (GET /site-editor/api/pages, WebGenEngine's blog.md). */
+/** A post as the editor's server lists it (GET /site-editor/api/pages, WebGenEngine's blog.md); a site's page has more. */
 export interface SiteEditorPage {
   id: string;
   /** Null for a page that has no title yet. */
@@ -101,9 +106,29 @@ export interface SiteEditorPage {
   savedAt: number | null;
 }
 
+/**
+ * A site's page as the editor's server lists it (2026-12-03): a site with a blog lists them apart from the posts
+ * (`sitePages`, WebGenEngine's site.md §9), each with where it is written and, on a site in more than one language, its
+ * language and the page it translates (i18n.md §8).
+ */
+export interface SiteEditorSitePage extends SiteEditorPage {
+  /** Where it is written when next published (index.html, en/access.html, …). */
+  path: string;
+  /** Where it is on the site now; null when it is not published. */
+  livePath?: string | null;
+  /** Its language, on a site in more than one language. */
+  lang?: string;
+  /** The page it translates. */
+  of?: string;
+  /** Behind its original: the original was published again after this translation was. */
+  stale?: boolean;
+}
+
 export interface SiteEditorPagesResponse {
   ok: boolean;
   pages: SiteEditorPage[];
+  /** A site's own pages, apart from the posts (a site with a blog only); absent for a blog alone. */
+  sitePages?: SiteEditorSitePage[];
 }
 
 /** A deleted post (GET /site-editor/api/deleted-pages, 2026-11-24): kept by the editor's server until it is restored. */
@@ -141,6 +166,30 @@ export interface SiteEditorVersion {
 /** The editor opened on one post. */
 export function siteEditorPostHref(id: string): string {
   return `${SITE_EDITOR_PREFIX}/editor/index.html#p=${encodeURIComponent(id)}`;
+}
+
+/** One row of the site's pages on the tab: a page and the translations of it. */
+export interface SitePageRow {
+  page: SiteEditorSitePage;
+  translations: SiteEditorSitePage[];
+}
+
+/**
+ * The site's pages as the tab lists them (2026-12-03), in the editor's order (the top page first, then by where each is
+ * written): each page with its translations in its row; a translation whose original is not in the list has a row of its
+ * own.
+ */
+export function sitePageRows(pages: SiteEditorSitePage[]): SitePageRow[] {
+  const ids = new Set(pages.map((p) => p.id));
+  const translations = new Map<string, SiteEditorSitePage[]>();
+  for (const p of pages) if (p.of && p.of !== p.id && ids.has(p.of)) translations.set(p.of, [...(translations.get(p.of) ?? []), p]);
+  return pages.filter((p) => !(p.of && p.of !== p.id && ids.has(p.of))).map((page) => ({ page, translations: translations.get(page.id) ?? [] }));
+}
+
+/** A language as the tab names it (英語版, …); a language without a name here by its code. */
+export function siteLangName(lang: string): string {
+  const names: Record<string, string> = { ja: '日本語', en: '英語', zh: '中国語', ko: '韓国語' };
+  return names[lang] ?? lang;
 }
 
 /** Newest first: by the post's date, then by the last save; a post without a date last. */
