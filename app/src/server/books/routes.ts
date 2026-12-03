@@ -56,8 +56,9 @@ import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksR
 import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
 import { bookMode } from './ledger/mode.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
+import { LedgerStore } from './ledger/store.js';
 import { SHEETS_FAILURE_LABELS } from './sheets.js';
-import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine } from './store.js';
+import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
 import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv } from './yayoi.js';
 
@@ -477,10 +478,10 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   // ---- receipts (領収書): on a claim (its member while it can still change, or the accounting section) or a journal
 
-  const receiptWriter = (user: User, ownerKind: 'claim' | 'journal', ownerId: string) => {
-    if (ownerKind === 'journal') {
+  const receiptWriter = (user: User, ownerKind: ReceiptOwnerKind, ownerId: string) => {
+    if (ownerKind === 'journal' || ownerKind === 'tx') {
       if (!can(user, 'accounting.confirm')) throw new DomainError('forbidden', '帳簿を付ける権限がありません。');
-      if (!store.journal(ownerId)) throw notFound();
+      if (!(ownerKind === 'journal' ? store.journal(ownerId) : LedgerStore.of(store).tx(ownerId))) throw notFound();
       return;
     }
     checkClaimReceiptWrite(ctx, user, ownerId);

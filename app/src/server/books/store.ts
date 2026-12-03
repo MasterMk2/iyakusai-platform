@@ -193,9 +193,12 @@ export interface JournalRow {
   updated_by: string;
 }
 
+/** What a receipt belongs to: a claim, a double-entry journal, or a transaction of the single-entry book (ledger/). */
+export type ReceiptOwnerKind = 'claim' | 'journal' | 'tx';
+
 export interface ReceiptRow {
   id: string;
-  owner_kind: 'claim' | 'journal';
+  owner_kind: ReceiptOwnerKind;
   owner_id: string;
   name: string;
   type: ReceiptType;
@@ -671,11 +674,11 @@ export class BooksStore {
 
   // ---- receipts
 
-  receipts(ownerKind: 'claim' | 'journal', ownerId: string): ReceiptRow[] {
+  receipts(ownerKind: ReceiptOwnerKind, ownerId: string): ReceiptRow[] {
     return this.db.prepare('SELECT * FROM receipts WHERE owner_kind=? AND owner_id=? AND removed_at IS NULL ORDER BY uploaded_at, id').all(ownerKind, ownerId).map(receiptRow);
   }
 
-  receiptsOf(ownerKind: 'claim' | 'journal', ownerIds: string[]): Map<string, ReceiptRow[]> {
+  receiptsOf(ownerKind: ReceiptOwnerKind, ownerIds: string[]): Map<string, ReceiptRow[]> {
     const out = new Map<string, ReceiptRow[]>();
     for (let i = 0; i < ownerIds.length; i += 500) {
       const part = ownerIds.slice(i, i + 500);
@@ -699,7 +702,7 @@ export class BooksStore {
   }
 
   /** Keeps a receipt's file (written first, renamed into place) and its row. At most `max` live receipts an owner. */
-  addReceipt(ownerKind: 'claim' | 'journal', ownerId: string, file: { name: string; type: ReceiptType; data: Buffer }, max: number, actor: string, now: string): ReceiptRow {
+  addReceipt(ownerKind: ReceiptOwnerKind, ownerId: string, file: { name: string; type: ReceiptType; data: Buffer }, max: number, actor: string, now: string): ReceiptRow {
     mkdirSync(this.receiptsDir, { recursive: true });
     const id = newId('rc');
     const target = path.join(this.receiptsDir, id);
