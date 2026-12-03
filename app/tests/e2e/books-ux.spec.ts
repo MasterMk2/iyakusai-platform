@@ -96,6 +96,40 @@ test('checking claims: the receipt photo is shown, and approving opens the next 
   await expect(page.locator('.books-advanced')).toHaveCount(0);
 });
 
+test('a claim of the accountant: no approve button, and the next-claim step skips it (paying it back is refused by the server: books-http.test.ts)', async ({ page, playwright, baseURL }) => {
+  const member = await as(playwright, baseURL!, 'u-noaccess-d');
+  const theirs = `合成の軍手 ${RUN}`;
+  await fileClaim(member, theirs, true);
+  await member.dispose();
+  const self = await as(playwright, baseURL!, 'u-editor-c');
+  const mine = `合成の会計の文具 ${RUN}`;
+  await fileClaim(self, mine, true);
+  await self.dispose();
+
+  await openBooks(page, 'u-editor-c', 'claims');
+  const list = page.locator('.pay-list');
+  await list.locator('li', { hasText: mine }).getByRole('button').click();
+  const pane = page.getByTestId('claim-pane');
+  await expect(pane.getByTestId('claim-own-note')).toBeVisible();
+  await expect(pane.getByTestId('claim-approve')).toHaveCount(0);
+
+  // Approving the other claims never opens one's own as the next one.
+  for (let i = 0; i < 20; i++) {
+    // Every claim of 編集担当C is its own (earlier runs leave theirs in the e2e books too).
+    const row = list.locator('li').filter({ hasNotText: '編集担当C' }).first();
+    if ((await row.count()) === 0) break;
+    await row.getByRole('button').click();
+    const approve = page.getByTestId('claim-pane').getByTestId('claim-approve');
+    const account = page.getByTestId('claim-pane').getByTestId('claim-approve-account');
+    if (!(await account.inputValue())) await account.selectOption({ label: '消耗品費' });
+    await approve.click();
+    await expect(page.locator('.books-advanced, .status.ok').first()).toBeVisible();
+    await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).not.toHaveText(mine);
+    if ((await page.locator('.books-advanced').count()) === 0) break;
+  }
+  await expect(page.locator('.status.ok').first()).toContainText('確認できる確認待ちはこれで全部です');
+});
+
 test('a claim form keeps the receipts of two picks, each can be taken off, and they are sent with the claim', async ({ page }) => {
   // A member without the accounting permission has no switch: 会計 opens on the claims.
   await loginAs(page, 'u-noaccess-d');

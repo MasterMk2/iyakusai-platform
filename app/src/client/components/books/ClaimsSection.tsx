@@ -54,14 +54,17 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
   const tabs: Tab[] = me.canView ? ['submitted', 'approved', 'closed', 'mine'] : ['mine'];
   const listOf = (t: Tab): ClaimView[] => (!data ? [] : t === 'mine' ? data.mine : (data[t] ?? []));
 
-  /** A claim of 確認待ち approved or sent back: the next one of the list opens (from 確認待ち only). */
+  /**
+   * A claim of 確認待ち approved or sent back: the next one of the list opens (from 確認待ち only). One's own claims are
+   * skipped: another member checks them (the server refuses), so opening one would leave nothing to do.
+   */
   const decided = (doneId: string, text: string, short: string) => {
     reload();
-    const waiting = listOf('submitted');
+    const waiting = listOf('submitted').filter((c) => c.id === doneId || !c.mine);
     const rest = waiting.filter((c) => c.id !== doneId);
     if (tab !== 'submitted' || rest.length === 0) {
       setAdvanced(null);
-      setNotice(tab === 'submitted' ? `${text} 確認待ちはこれで全部です。` : text);
+      setNotice(tab === 'submitted' ? `${text} 確認できる確認待ちはこれで全部です。` : text);
       return;
     }
     const at = waiting.findIndex((c) => c.id === doneId);
@@ -509,7 +512,14 @@ function ClaimPane({
         </p>
       )}
 
-      {me.canEdit && c.state === 'submitted' && (
+      {/* One's own claim is checked and paid back by another member with 会計の確定 (2026-12-03): said where the buttons would be. */}
+      {me.canEdit && c.mine && (c.state === 'submitted' || c.state === 'approved' || c.state === 'paid') && (
+        <p className="hint" data-testid="claim-own-note">
+          ご自身の申請なので、承認・返金はほかの「会計の確定」の権限がある人が行います。
+        </p>
+      )}
+
+      {me.canEdit && !c.mine && c.state === 'submitted' && (
         <section className="pay-section" aria-label="確認">
           <h3>確認する</h3>
           {c.receipts.length === 0 && <p className="status warning">領収書が付いていません。付けてもらうなら差し戻してください。</p>}
@@ -556,7 +566,7 @@ function ClaimPane({
         </section>
       )}
 
-      {me.canEdit && c.state === 'paid' && (
+      {me.canEdit && !c.mine && c.state === 'paid' && (
         <section className="pay-section" aria-label="返金の取り消し">
           {asking === 'unpay' ? (
             reasonForm('取り消しの理由', '返金を取り消す', 'unpay', `${c.number} の返金を取り消しました（返金待ちに戻しました）。`, false)
@@ -657,19 +667,21 @@ function PayBack({ data, onOpen, current, onPaid }: { data: Overview; onOpen: (i
       {byClaimant.map((group) => {
         const ids = group.map((c) => c.id);
         const all = ids.every((id) => picked.has(id));
+        // One's own claims are paid back by another member (the server refuses them): shown, not chosen.
+        const own = group[0]!.mine;
         return (
           <section key={group[0]!.claimantId} className="books-owed" aria-label={`${group[0]!.claimantName}さんへの返金`}>
             <label className="books-owed-head">
-              <input type="checkbox" checked={all} onChange={(e) => toggle(ids, e.target.checked)} />
+              <input type="checkbox" checked={all} disabled={own} onChange={(e) => toggle(ids, e.target.checked)} />
               <span className="row-main">{group[0]!.claimantName}</span>
               <span className="pay-amount">{yen(group.reduce((s, c) => s + c.amountYen, 0))}</span>
-              <span className="hint">{group.length} 件</span>
+              <span className="hint">{own ? `${group.length} 件・ご自身の申請なので、ほかの「会計の確定」の権限がある人が返金済みにします` : `${group.length} 件`}</span>
             </label>
             <ul className="pay-picks">
               {group.map((c) => (
                 <li key={c.id} className="pay-pick books-pick">
                   <label>
-                    <input type="checkbox" checked={picked.has(c.id)} onChange={(e) => toggle([c.id], e.target.checked)} aria-label={`${c.number} ${c.purpose}`} />
+                    <input type="checkbox" checked={picked.has(c.id)} disabled={own} onChange={(e) => toggle([c.id], e.target.checked)} aria-label={`${c.number} ${c.purpose}`} />
                     <span className="pay-pick-main">
                       <span className="pay-row-top">
                         <span>{c.purpose}</span>
