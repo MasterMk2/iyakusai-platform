@@ -1,6 +1,7 @@
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, accountTitle, CLAIM_STATE_LABELS, fiscalRange, JOURNAL_SOURCE_LABELS, normalSide, yen, type AccountKind } from '../../shared/books.js';
 import type { Cell, SheetTab } from './sheets.js';
-import { claimNumber, journalNumber, type BooksStore, type JournalRow } from './store.js';
+import { claimNumber, claimsStore } from './claims/store.js';
+import { journalNumber, type BooksStore, type JournalRow } from './store.js';
 import { accountTotals, budgetRows, moneyBalances, plainOf, type Books } from './views.js';
 
 // The master spreadsheet's tabs (2026-11-05). The sheet is what is left to read if the app is gone, so each tab stands
@@ -134,7 +135,7 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
     }
   }
 
-  const claimRows = store.allClaims();
+  const claimRows = claimsStore(store).allClaims();
   const claimReceipts = store.receiptsOf('claim', claimRows.map((c) => c.id));
   const claims: Cell[][] = [['番号', '年度', '申請日', '申請者', '部局', '支払日', '支払先', '品名・用途', '金額（円）', '科目', '状態', '事前の承認', '承認日', '返金日', '返金した口座', 'メモ（差し戻しの理由など）', '領収書（枚）']];
   for (const c of [...claimRows].sort((x, y) => y.fiscal_year - x.fiscal_year || y.seq - x.seq)) {

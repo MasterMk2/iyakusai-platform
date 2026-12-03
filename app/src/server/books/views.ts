@@ -1,21 +1,10 @@
-import {
-  accountTitle,
-  CLAIM_STATE_LABELS,
-  JOURNAL_SOURCE_LABELS,
-  normalSide,
-  type AccountView,
-  type BudgetRow,
-  type ClaimView,
-  type EntryInput,
-  type JournalView,
-  type MoneyBalance,
-  type ReceiptView,
-} from '../../shared/books.js';
-import { claimNumber, journalNumber, taxOf, type AccountRow, type BooksStore, type ClaimRow, type JournalRow, type LineRow, type NewJournal, type NewLine, type ReceiptRow } from './store.js';
+import { accountTitle, JOURNAL_SOURCE_LABELS, normalSide, type AccountView, type BudgetRow, type EntryInput, type JournalView, type MoneyBalance, type ReceiptView } from '../../shared/books.js';
+import { journalNumber, taxOf, type AccountRow, type BooksStore, type JournalRow, type LineRow, type NewJournal, type NewLine, type ReceiptRow } from './store.js';
 import type { ExportJournal } from './yayoi.js';
 
 // The books as the screens and the 弥生 file see them (the spreadsheet's tabs are in sheet-tabs.ts): the views of the rows, the journals the plain
-// forms make, the balances of the money accounts and the budget against the actual figures.
+// forms make, the balances of the money accounts and the budget against the actual figures. The claims' views and
+// journals are in claims/views.ts (2026-12-03, P0a).
 
 export type NameOf = (userId: string) => string;
 
@@ -39,7 +28,7 @@ export const receiptView = (r: ReceiptRow): ReceiptView => ({ id: r.id, name: r.
 // ---- the plain forms → journals
 
 /** One line. 弥生's 部門 is left empty (the committee's 弥生 has none; the 部局 stays on the journal). */
-const line = (side: 'debit' | 'credit', a: AccountRow, amountYen: number, partner = ''): NewLine => ({ side, accountId: a.id, amountYen, taxClass: taxOf(a), department: '', partner });
+export const line = (side: 'debit' | 'credit', a: AccountRow, amountYen: number, partner = ''): NewLine => ({ side, accountId: a.id, amountYen, taxClass: taxOf(a), department: '', partner });
 
 /**
  * The two lines of a plain entry: 収入 (the money account against the income), 支出 (the spending against the money
@@ -91,47 +80,6 @@ export function entryJournal(e: EntryInput, account: (id: string | null) => Acco
 
 export class MissingAccount extends Error {}
 export class NotMoney extends Error {}
-
-/** A claim approved: the spending against the claim account (立替金 or 未払金), the member's name as 取引先. */
-export function claimAccrualJournal(c: ClaimRow, spending: AccountRow, owed: AccountRow, fiscalYear: number): NewJournal {
-  const memo = `立替精算 ${claimNumber(c.fiscal_year, c.seq)} ${c.purpose}${c.payee ? `（${c.payee}）` : ''} ${c.claimant_name}`.slice(0, 200);
-  return {
-    date: c.spent_on,
-    fiscalYear,
-    form: 'journal',
-    entry: null,
-    counterparty: c.claimant_name,
-    memo,
-    department: c.department,
-    source: 'claim',
-    sourceRef: `${c.id}:accrual`,
-    claimId: c.id,
-    yayoiNo: '',
-    yayoiKey: null,
-    sticky: 0,
-    lines: [line('debit', spending, c.amount_yen, c.payee), line('credit', owed, c.amount_yen, c.claimant_name)],
-  };
-}
-
-/** A claim paid back: the claim account against the money account it was paid from. */
-export function claimPaymentJournal(c: ClaimRow, owed: AccountRow, money: AccountRow, paidOn: string, fiscalYear: number): NewJournal {
-  return {
-    date: paidOn,
-    fiscalYear,
-    form: 'journal',
-    entry: null,
-    counterparty: c.claimant_name,
-    memo: `立替精算の返金 ${claimNumber(c.fiscal_year, c.seq)} ${c.claimant_name}`.slice(0, 200),
-    department: c.department,
-    source: 'claim',
-    sourceRef: `${c.id}:payment`,
-    claimId: c.id,
-    yayoiNo: '',
-    yayoiKey: null,
-    sticky: 0,
-    lines: [line('debit', owed, c.amount_yen, c.claimant_name), line('credit', money, c.amount_yen)],
-  };
-}
 
 /** A confirmed deposit: the money account against the income of the organization's kind. */
 export function depositJournal(d: { depositId: string; bookedOn: string; amountYen: number; orgName: string; invoiceNumber: string }, money: AccountRow, income: AccountRow, fiscalYear: number): NewJournal {
@@ -222,43 +170,6 @@ export function journalViews(store: BooksStore, b: Books, rows: JournalRow[]): J
   const lines = store.linesOf(ids);
   const receipts = store.receiptsOf('journal', ids);
   return rows.map((r) => journalView(b, r, lines.get(r.id) ?? [], receipts.get(r.id) ?? []));
-}
-
-export function claimView(b: Books, c: ClaimRow, receipts: ReceiptRow[], viewerId: string): ClaimView {
-  const account = c.account_id ? b.accounts.get(c.account_id) : undefined;
-  const from = c.paid_from ? b.accounts.get(c.paid_from) : undefined;
-  return {
-    id: c.id,
-    number: claimNumber(c.fiscal_year, c.seq),
-    fiscalYear: c.fiscal_year,
-    claimantId: c.claimant_id,
-    claimantName: c.claimant_name,
-    mine: c.claimant_id === viewerId,
-    spentOn: c.spent_on,
-    amountYen: c.amount_yen,
-    payee: c.payee,
-    purpose: c.purpose,
-    department: c.department,
-    accountId: c.account_id,
-    accountTitle: account ? accountTitle(account) : null,
-    preapproval: c.preapproval,
-    state: c.state,
-    stateLabel: CLAIM_STATE_LABELS[c.state],
-    note: c.note,
-    approvedAt: c.approved_at,
-    approvedByName: c.approved_by ? b.nameOf(c.approved_by) : null,
-    paidOn: c.paid_on,
-    paidFromTitle: from ? accountTitle(from) : null,
-    receipts: receipts.map(receiptView),
-    version: c.version,
-    submittedAt: c.created_at,
-    updatedAt: c.updated_at,
-  };
-}
-
-export function claimViews(store: BooksStore, b: Books, rows: ClaimRow[], viewerId: string): ClaimView[] {
-  const receipts = store.receiptsOf('claim', rows.map((r) => r.id));
-  return rows.map((r) => claimView(b, r, receipts.get(r.id) ?? [], viewerId));
 }
 
 // ---- reports

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
+import { BOOKS_BACKUP_TABLES } from '../books/tables.js';
 
 // Backup of the unified app's data, safe while the app runs (run inside the container):
 //   docker exec iyakusai-app node dist/server/ops/backup.js
@@ -216,7 +217,9 @@ async function main(): Promise<void> {
     try {
       const check = copy.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
       if (check.integrity_check !== 'ok') throw new Error('会計の帳簿の複製の整合性を確認できませんでした。');
-      for (const table of ['accounts', 'journals', 'lines', 'claims', 'receipts', 'history']) {
+      // The tables each part of 会計 counts (books/tables.ts). A table an earlier version did not make is left out.
+      const present = new Set((copy.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
+      for (const table of BOOKS_BACKUP_TABLES.filter((t) => present.has(t))) {
         manifest.counts[`books.${table}`] = Number((copy.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
       }
       for (const row of copy.prepare('SELECT id, sha256 FROM receipts ORDER BY id').all() as { id: string; sha256: string }[]) {

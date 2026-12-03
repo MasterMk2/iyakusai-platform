@@ -3,18 +3,8 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { SheetsFailure } from './sheets.js';
-import {
-  DEFAULT_FISCAL_START_MONTH,
-  DEFAULT_TAX_CLASS,
-  type AccountInput,
-  type AccountKind,
-  type ClaimInput,
-  type ClaimState,
-  type EntryForm,
-  type EntryInput,
-  type JournalSource,
-  type ReceiptType,
-} from '../../shared/books.js';
+import { BOOKS_MODULE_SCHEMAS } from './tables.js';
+import { DEFAULT_FISCAL_START_MONTH, DEFAULT_TAX_CLASS, type AccountInput, type AccountKind, type EntryForm, type EntryInput, type JournalSource, type ReceiptType } from '../../shared/books.js';
 
 // Books (会計の帳簿, 2026-11-05): one SQLite file (books.sqlite3) in the mail folder next to payments.sqlite3, so the
 // folder's backup carries it, and the receipts' files in books-receipts/ beside it.
@@ -25,6 +15,8 @@ import {
 // - Every change of a journal or a claim checks its version inside BEGIN IMMEDIATE ('conflict' from an older screen).
 // - 弥生: a journal sent to 弥生 keeps the batch it went in; a change after that marks it so the accounting section
 //   fixes it in 弥生 by hand (nothing is sent twice). A journal that came from 弥生 is never sent back.
+// - Each part of the books keeps its own tables and code in its own folder (2026-12-03, P0a): the claims (立替精算) are
+//   in claims/. Their tables are created here when the file opens (tables.ts), in the same file and transactions.
 
 export const BOOKS_FILE = 'books.sqlite3';
 export const RECEIPTS_DIR = 'books-receipts';
@@ -91,35 +83,6 @@ CREATE TABLE IF NOT EXISTS lines(
   PRIMARY KEY(journal_id, line_no)
 );
 CREATE INDEX IF NOT EXISTS lines_account ON lines(account_id);
-CREATE TABLE IF NOT EXISTS claims(
-  id TEXT PRIMARY KEY,
-  seq INTEGER NOT NULL,
-  client_token TEXT UNIQUE,
-  fiscal_year INTEGER NOT NULL,
-  claimant_id TEXT NOT NULL,
-  claimant_name TEXT NOT NULL,
-  spent_on TEXT NOT NULL,
-  amount_yen INTEGER NOT NULL,
-  payee TEXT NOT NULL,
-  purpose TEXT NOT NULL,
-  department TEXT NOT NULL,
-  account_id TEXT,
-  preapproval TEXT NOT NULL,
-  state TEXT NOT NULL,
-  note TEXT NOT NULL DEFAULT '',
-  accrual_journal_id TEXT,
-  payment_journal_id TEXT,
-  approved_at TEXT,
-  approved_by TEXT,
-  paid_on TEXT,
-  paid_from TEXT,
-  version INTEGER NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  updated_by TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS claims_seq ON claims(fiscal_year, seq);
-CREATE INDEX IF NOT EXISTS claims_claimant ON claims(claimant_id);
 CREATE TABLE IF NOT EXISTS receipts(
   id TEXT PRIMARY KEY,
   owner_kind TEXT NOT NULL,
@@ -223,34 +186,6 @@ export interface JournalRow {
   updated_by: string;
 }
 
-export interface ClaimRow {
-  id: string;
-  seq: number;
-  client_token: string | null;
-  fiscal_year: number;
-  claimant_id: string;
-  claimant_name: string;
-  spent_on: string;
-  amount_yen: number;
-  payee: string;
-  purpose: string;
-  department: string;
-  account_id: string | null;
-  preapproval: string;
-  state: ClaimState;
-  note: string;
-  accrual_journal_id: string | null;
-  payment_journal_id: string | null;
-  approved_at: string | null;
-  approved_by: string | null;
-  paid_on: string | null;
-  paid_from: string | null;
-  version: number;
-  created_at: string;
-  updated_at: string;
-  updated_by: string;
-}
-
 export interface ReceiptRow {
   id: string;
   owner_kind: 'claim' | 'journal';
@@ -340,21 +275,16 @@ const lineRow = (raw: unknown): LineRow => {
   num(r, 'line_no', 'amount_yen');
   return r as unknown as LineRow;
 };
-const claimRow = (raw: unknown): ClaimRow => {
-  const r = raw as Record<string, unknown>;
-  num(r, 'seq', 'fiscal_year', 'amount_yen', 'version');
-  return r as unknown as ClaimRow;
-};
 const receiptRow = (raw: unknown): ReceiptRow => {
   const r = raw as Record<string, unknown>;
   num(r, 'bytes');
   return r as unknown as ReceiptRow;
 };
 
-const newId = (prefix: string) => `${prefix}_${randomBytes(8).toString('hex')}`;
+/** A new row id: its kind's prefix and 16 hex characters. */
+export const newId = (prefix: string) => `${prefix}_${randomBytes(8).toString('hex')}`;
 
 export const journalNumber = (seq: number) => `J-${String(seq).padStart(6, '0')}`;
-export const claimNumber = (year: number, seq: number) => `TK-${year}-${String(seq).padStart(3, '0')}`;
 
 export class BooksStore {
   readonly db: DatabaseSync;
@@ -367,6 +297,7 @@ export class BooksStore {
     try {
       this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
       this.db.exec(SCHEMA);
+      for (const schema of BOOKS_MODULE_SCHEMAS) this.db.exec(schema);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
       else if (version.value !== SCHEMA_VERSION) throw new Error('books schema version');
@@ -713,149 +644,6 @@ export class BooksStore {
       this.addHistory('journal', id, actor, now, 'journal_restored', null);
       this.bumpRevision();
       return this.journal(id);
-    });
-  }
-
-  // ---- claims
-
-  claim(id: string): ClaimRow | null {
-    const raw = this.db.prepare('SELECT * FROM claims WHERE id=?').get(id);
-    return raw ? claimRow(raw) : null;
-  }
-
-  claimByToken(token: string): ClaimRow | null {
-    const raw = this.db.prepare('SELECT * FROM claims WHERE client_token=?').get(token);
-    return raw ? claimRow(raw) : null;
-  }
-
-  claimsOfYear(fiscalYear: number): ClaimRow[] {
-    return this.db.prepare('SELECT * FROM claims WHERE fiscal_year=? ORDER BY seq DESC').all(fiscalYear).map(claimRow);
-  }
-
-  claimsOf(claimantId: string, fiscalYear: number): ClaimRow[] {
-    return this.db.prepare('SELECT * FROM claims WHERE claimant_id=? AND fiscal_year=? ORDER BY seq DESC').all(claimantId, fiscalYear).map(claimRow);
-  }
-
-  allClaims(): ClaimRow[] {
-    return this.db.prepare('SELECT * FROM claims ORDER BY fiscal_year, seq').all().map(claimRow);
-  }
-
-  /** Approved claims not yet paid back, any year (a claim of December is paid in January). */
-  owedClaims(): ClaimRow[] {
-    return this.db.prepare("SELECT * FROM claims WHERE state='approved' ORDER BY claimant_name, spent_on, seq").all().map(claimRow);
-  }
-
-  createClaim(input: ClaimInput, fiscalYear: number, claimant: { id: string; name: string }, clientToken: string, now: string): ClaimRow {
-    return this.tx(() => {
-      const again = this.claimByToken(clientToken);
-      if (again) return again;
-      const id = newId('cl');
-      const seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM claims WHERE fiscal_year=?').get(fiscalYear) as { n: number }).n);
-      this.db
-        .prepare(
-          `INSERT INTO claims(id,seq,client_token,fiscal_year,claimant_id,claimant_name,spent_on,amount_yen,payee,purpose,department,account_id,preapproval,state,version,created_at,updated_at,updated_by)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'submitted',1,?,?,?)`,
-        )
-        .run(id, seq, clientToken, fiscalYear, claimant.id, claimant.name, input.spentOn, input.amountYen, input.payee, input.purpose, input.department, input.accountId, input.preapproval, now, now, claimant.id);
-      this.addHistory('claim', id, claimant.id, now, 'claim_submitted', { amountYen: input.amountYen });
-      this.bumpRevision();
-      return this.claim(id)!;
-    });
-  }
-
-  private checkedClaim(id: string, expectedVersion: number): ClaimRow {
-    const row = this.claim(id);
-    if (!row || row.version !== expectedVersion) throw new BooksRefused('conflict');
-    return row;
-  }
-
-  /** The member changes a claim while it waits (確認待ち) or after it was turned down (差し戻し: it waits again). */
-  updateClaim(id: string, expectedVersion: number, input: ClaimInput, fiscalYear: number, actor: string, now: string): ClaimRow | null {
-    return this.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (before.state !== 'submitted' && before.state !== 'rejected') throw new BooksRefused('claim_state');
-      let seq = before.seq;
-      if (fiscalYear !== before.fiscal_year) seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM claims WHERE fiscal_year=?').get(fiscalYear) as { n: number }).n);
-      this.db
-        .prepare(
-          `UPDATE claims SET fiscal_year=?,seq=?,spent_on=?,amount_yen=?,payee=?,purpose=?,department=?,account_id=?,preapproval=?,state='submitted',note='',version=version+1,updated_at=?,updated_by=? WHERE id=?`,
-        )
-        .run(fiscalYear, seq, input.spentOn, input.amountYen, input.payee, input.purpose, input.department, input.accountId, input.preapproval, now, actor, id);
-      this.addHistory('claim', id, actor, now, before.state === 'rejected' ? 'claim_resubmitted' : 'claim_updated', { amountYen: input.amountYen });
-      this.bumpRevision();
-      return this.claim(id);
-    });
-  }
-
-  setClaimState(id: string, expectedVersion: number, from: ClaimState[], to: ClaimState, note: string, actor: string, now: string, action: string): ClaimRow | null {
-    return this.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (!from.includes(before.state)) throw new BooksRefused('claim_state');
-      this.db.prepare('UPDATE claims SET state=?, note=?, version=version+1, updated_at=?, updated_by=? WHERE id=?').run(to, note, now, actor, id);
-      this.addHistory('claim', id, actor, now, action, note ? { note } : null);
-      this.bumpRevision();
-      return this.claim(id);
-    });
-  }
-
-  /** Approves a claim: its spending goes into the books (the account against the claim account) in one transaction. */
-  approveClaim(id: string, expectedVersion: number, accountId: string, journal: (claim: ClaimRow) => NewJournal, actor: string, now: string): ClaimRow | null {
-    return this.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (before.state !== 'submitted') throw new BooksRefused('claim_state');
-      const j = this.insertJournal(journal({ ...before, account_id: accountId }), null, actor, now);
-      this.db
-        .prepare("UPDATE claims SET state='approved', account_id=?, accrual_journal_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
-        .run(accountId, j.id, now, actor, now, actor, id);
-      this.addHistory('claim', id, actor, now, 'claim_approved', { journal: j.seq });
-      return this.claim(id);
-    });
-  }
-
-  /** Takes an approval back (承認を取り消す): its journal is withdrawn and the claim waits again. Not after it was paid. */
-  unapproveClaim(id: string, expectedVersion: number, note: string, actor: string, now: string): ClaimRow | null {
-    return this.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (before.state !== 'approved') throw new BooksRefused('claim_state');
-      if (before.accrual_journal_id) this.voidJournalIn(before.accrual_journal_id, note || '承認の取り消し', actor, now);
-      this.db.prepare("UPDATE claims SET state='submitted', accrual_journal_id=NULL, approved_at=NULL, approved_by=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);
-      this.addHistory('claim', id, actor, now, 'claim_unapproved', note ? { note } : null);
-      return this.claim(id);
-    });
-  }
-
-  /** Pays approved claims back (返金): one journal each, the same day and account. All or nothing. */
-  payClaims(items: { id: string; expectedVersion: number }[], paidOn: string, moneyAccountId: string, journal: (claim: ClaimRow) => NewJournal, actor: string, now: string): ClaimRow[] {
-    return this.tx(() => {
-      const out: ClaimRow[] = [];
-      for (const item of items) {
-        const before = this.checkedClaim(item.id, item.expectedVersion);
-        if (before.state !== 'approved') throw new BooksRefused('claim_state');
-        const j = this.insertJournal(journal(before), null, actor, now);
-        this.db
-          .prepare("UPDATE claims SET state='paid', payment_journal_id=?, paid_on=?, paid_from=?, version=version+1, updated_at=?, updated_by=? WHERE id=?")
-          .run(j.id, paidOn, moneyAccountId, now, actor, item.id);
-        this.addHistory('claim', item.id, actor, now, 'claim_paid', { journal: j.seq, paidOn });
-        out.push(this.claim(item.id)!);
-      }
-      return out;
-    });
-  }
-
-  /** Takes a payment back (返金を取り消す): its journal is withdrawn and the claim is owed again. */
-  unpayClaim(id: string, expectedVersion: number, note: string, actor: string, now: string): ClaimRow | null {
-    return this.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (before.state !== 'paid') throw new BooksRefused('claim_state');
-      if (before.payment_journal_id) this.voidJournalIn(before.payment_journal_id, note || '返金の取り消し', actor, now);
-      this.db.prepare("UPDATE claims SET state='approved', payment_journal_id=NULL, paid_on=NULL, paid_from=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);
-      this.addHistory('claim', id, actor, now, 'claim_unpaid', note ? { note } : null);
-      return this.claim(id);
     });
   }
 
