@@ -14,6 +14,9 @@ import {
   type EntryInput,
   type JournalSource,
   type ReceiptType,
+  type RefundAccountInput,
+  type RefundAccountType,
+  type RefundMethod,
 } from '../../shared/books.js';
 
 // Books (会計の帳簿, 2026-11-05): one SQLite file (books.sqlite3) in the mail folder next to payments.sqlite3, so the
@@ -155,6 +158,20 @@ CREATE TABLE IF NOT EXISTS yayoi_exports(
 );
 CREATE TABLE IF NOT EXISTS yayoi_imports(id TEXT PRIMARY KEY, at TEXT NOT NULL, actor_id TEXT NOT NULL, label TEXT NOT NULL, kind TEXT NOT NULL, added INTEGER NOT NULL, changed INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS refund_accounts(
+  user_id TEXT PRIMARY KEY,
+  method TEXT NOT NULL,
+  bank_code TEXT NOT NULL,
+  bank_name TEXT NOT NULL,
+  branch_code TEXT NOT NULL,
+  branch_name TEXT NOT NULL,
+  account_type INTEGER NOT NULL,
+  account_number TEXT NOT NULL,
+  holder TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS history(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   subject TEXT NOT NULL,
@@ -219,6 +236,25 @@ export interface JournalRow {
   version: number;
   created_at: string;
   created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+/**
+ * A member's refund account (返金先, 2026-12-03), one per member. The account itself is kept out of the history (only
+ * that it was set, and the way of taking money back) and never logged.
+ */
+export interface RefundAccountRow {
+  user_id: string;
+  method: RefundMethod;
+  bank_code: string;
+  bank_name: string;
+  branch_code: string;
+  branch_name: string;
+  account_type: RefundAccountType;
+  account_number: string;
+  holder: string;
+  version: number;
   updated_at: string;
   updated_by: string;
 }
@@ -340,6 +376,24 @@ const lineRow = (raw: unknown): LineRow => {
   num(r, 'line_no', 'amount_yen');
   return r as unknown as LineRow;
 };
+const refundAccountRow = (raw: unknown): RefundAccountRow => {
+  const r = raw as Record<string, unknown>;
+  return {
+    user_id: String(r.user_id),
+    method: String(r.method) as RefundMethod,
+    bank_code: String(r.bank_code),
+    bank_name: String(r.bank_name),
+    branch_code: String(r.branch_code),
+    branch_name: String(r.branch_name),
+    account_type: Number(r.account_type) as RefundAccountType,
+    account_number: String(r.account_number),
+    holder: String(r.holder),
+    version: Number(r.version),
+    updated_at: String(r.updated_at),
+    updated_by: String(r.updated_by),
+  };
+};
+
 const claimRow = (raw: unknown): ClaimRow => {
   const r = raw as Record<string, unknown>;
   num(r, 'seq', 'fiscal_year', 'amount_yen', 'version');
@@ -721,6 +775,32 @@ export class BooksStore {
   claim(id: string): ClaimRow | null {
     const raw = this.db.prepare('SELECT * FROM claims WHERE id=?').get(id);
     return raw ? claimRow(raw) : null;
+  }
+
+  // ---- refund accounts (返金先)
+
+  refundAccount(userId: string): RefundAccountRow | null {
+    const raw = this.db.prepare('SELECT * FROM refund_accounts WHERE user_id=?').get(userId);
+    return raw ? refundAccountRow(raw) : null;
+  }
+
+  /** Sets a member's refund account. expectedVersion 0: there is none yet. Refused as 'conflict' when it changed. */
+  setRefundAccount(userId: string, expectedVersion: number, input: RefundAccountInput, actor: string, now: string): RefundAccountRow {
+    return this.tx(() => {
+      const before = this.refundAccount(userId);
+      if ((before?.version ?? 0) !== expectedVersion) throw new BooksRefused('conflict');
+      if (before) {
+        this.db
+          .prepare('UPDATE refund_accounts SET method=?, bank_code=?, bank_name=?, branch_code=?, branch_name=?, account_type=?, account_number=?, holder=?, version=version+1, updated_at=?, updated_by=? WHERE user_id=?')
+          .run(input.method, input.bankCode, input.bankName, input.branchCode, input.branchName, input.accountType, input.accountNumber, input.holder, now, actor, userId);
+      } else {
+        this.db
+          .prepare('INSERT INTO refund_accounts(user_id, method, bank_code, bank_name, branch_code, branch_name, account_type, account_number, holder, version, updated_at, updated_by) VALUES(?,?,?,?,?,?,?,?,?,1,?,?)')
+          .run(userId, input.method, input.bankCode, input.bankName, input.branchCode, input.branchName, input.accountType, input.accountNumber, input.holder, now, actor);
+      }
+      this.addHistory('refund_account', userId, actor, now, before ? 'refund_account_changed' : 'refund_account_set', { method: input.method });
+      return this.refundAccount(userId)!;
+    });
   }
 
   claimByToken(token: string): ClaimRow | null {

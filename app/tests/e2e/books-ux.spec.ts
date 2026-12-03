@@ -130,6 +130,50 @@ test('a claim of the accountant: no approve button, and the next-claim step skip
   await expect(page.locator('.status.ok').first()).toContainText('確認できる確認待ちはこれで全部です');
 });
 
+test('返金先: the member registers it once, 会計の確定 sees the account and makes the bank’s transfer file, 会計を見る sees only that there is one', async ({ page, browser }) => {
+  await loginAs(page, 'u-noaccess-d');
+  await openTab(page, 'books');
+  await page.getByTestId('claim-refund').click();
+  await page.getByTestId('refund-bank-code').fill('0310');
+  await page.getByTestId('refund-bank-name').fill('合成銀行');
+  await page.getByTestId('refund-branch-code').fill('101');
+  await page.getByTestId('refund-number').fill('123456');
+  await page.getByTestId('refund-holder').fill('ごうせい いいん');
+  await expect(page.getByTestId('refund-form')).toContainText('振込では「ｺﾞｳｾｲ ｲｲﾝ」と書きます。');
+  await page.getByTestId('refund-submit').click();
+  await expect(page.locator('.status.ok')).toContainText('返金先を保存しました（振込）');
+  await page.getByTestId('claim-new').click();
+  await expect(page.getByTestId('claim-own-refund')).toContainText('振込（合成銀行 101 普通 0123456）');
+  const purpose = `合成の付箋 ${RUN}`;
+  await page.getByTestId('claim-amount').fill('1200');
+  await page.getByTestId('claim-payee').fill('合成文具店');
+  await page.getByTestId('claim-purpose').fill(purpose);
+  await page.getByTestId('claim-submit').click();
+  await expect(page.getByTestId('claim-refund-line')).toContainText('0310 合成銀行 / 101 / 普通 0123456 / ｺﾞｳｾｲ ｲｲﾝ');
+
+  const viewer = await browser.newPage();
+  await loginAs(viewer, 'u-viewer-b');
+  await openTab(viewer, 'books');
+  await viewer.getByTestId('books-section-claims').click();
+  await viewer.locator('.pay-list li', { hasText: purpose }).getByRole('button').click();
+  await expect(viewer.getByTestId('claim-refund-line')).toHaveText('振込（口座は登録済み）');
+  await viewer.close();
+
+  await openBooks(page, 'u-editor-c', 'claims');
+  await page.locator('.pay-list li', { hasText: purpose }).getByRole('button').click();
+  await expect(page.getByTestId('claim-refund-line')).toContainText('0123456');
+  await page.getByTestId('claim-approve-account').selectOption({ label: '事務用品費' });
+  await page.getByTestId('claim-approve').click();
+  await page.getByRole('button', { name: /^返金待ち/ }).click();
+  const group = page.locator('.books-owed', { hasText: '委員D' });
+  await expect(group.getByTestId('payback-refund')).toContainText('ｺﾞｳｾｲ ｲｲﾝ');
+  await group.locator('li', { hasText: purpose }).locator('input[type=checkbox]').check();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('claims-transfer-file').click()]);
+  expect(download.suggestedFilename()).toMatch(/^総合振込_立替精算_\d{8}\.csv$/);
+  const bytes = await (await download.createReadStream()).toArray();
+  expect(new TextDecoder('shift_jis').decode(Buffer.concat(bytes))).toBe('0310,101,1,0123456,ｺﾞｳｾｲ ｲｲﾝ,1200,,\r\n');
+});
+
 test('a claim form keeps the receipts of two picks, each can be taken off, and they are sent with the claim', async ({ page }) => {
   // A member without the accounting permission has no switch: 会計 opens on the claims.
   await loginAs(page, 'u-noaccess-d');

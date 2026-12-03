@@ -322,6 +322,56 @@ describe('books: reimbursement claims (立替精算)', () => {
     expect(journals.filter((j) => j.source === 'claim')).toHaveLength(2);
   });
 
+  it('keeps a member’s refund account for that member and 会計の確定 only, and writes the bank’s transfer file from claims waiting', async () => {
+    await build();
+    const { chair, accountant, id } = await setUpBooks();
+    const member = await signIn(MEMBER, '21000002');
+    const viewer = await signIn(OTHER, '21000003');
+    await grant(chair.cookie, { userId: viewer.id }, 'accounting.view');
+    expect((await call('GET', '/api/books/refund-account', { cookie: member.cookie })).json).toEqual({ account: null });
+
+    const account = { method: 'transfer', bankCode: '０３１０', bankName: '合成銀行', branchCode: '101', branchName: '合成支店', accountType: 1, accountNumber: '123456', holder: 'ごうせい　たろう' };
+    const bad = await call('PUT', '/api/books/refund-account', { cookie: member.cookie, body: { expectedVersion: 0, account: { ...account, bankCode: '31' } } });
+    expect(bad.status).toBe(422);
+    expect(bad.json.details).toMatchObject({ field: 'bankCode' });
+    const badName = await call('PUT', '/api/books/refund-account', { cookie: member.cookie, body: { expectedVersion: 0, account: { ...account, holder: '合成太郎' } } });
+    expect(badName.status).toBe(422);
+    expect(badName.json.details).toMatchObject({ field: 'holder' });
+    // Full-width digits, hiragana and a full-width space become what a transfer takes; a 6-digit number gets its 0.
+    const saved = await call('PUT', '/api/books/refund-account', { cookie: member.cookie, body: { expectedVersion: 0, account } });
+    expect(saved.status).toBe(200);
+    expect(saved.json.account).toMatchObject({ bankCode: '0310', accountNumber: '0123456', holder: 'ｺﾞｳｾｲ ﾀﾛｳ', version: 1 });
+    expect((await call('PUT', '/api/books/refund-account', { cookie: member.cookie, body: { expectedVersion: 0, account } })).status).toBe(409);
+
+    const filed = await call('POST', '/api/books/claims', { cookie: member.cookie, body: { clientToken: token(), claim: { spentOn: '2026-08-20', amountYen: 1_980, payee: '合成文具店', purpose: '受付用のペン', department: '', accountId: id('事務用品費'), preapproval: '' } } });
+    const claim = filed.json.claim;
+    const approved = await call('POST', `/api/books/claims/${claim.id}/approve`, { cookie: accountant.cookie, body: { expectedVersion: claim.version, accountId: id('事務用品費') } });
+    expect(approved.status).toBe(200);
+
+    // The number goes to the member and to 会計の確定; 会計を見る learns only that there is one.
+    const line = '0310 合成銀行 / 101 合成支店 / 普通 0123456 / ｺﾞｳｾｲ ﾀﾛｳ';
+    expect((await call('GET', `/api/books/claims/${claim.id}`, { cookie: accountant.cookie })).json.refund).toEqual({ method: 'transfer', registered: true, line });
+    expect((await call('GET', `/api/books/claims/${claim.id}`, { cookie: member.cookie })).json.refund).toEqual({ method: 'transfer', registered: true, line });
+    expect((await call('GET', `/api/books/claims/${claim.id}`, { cookie: viewer.cookie })).json.refund).toEqual({ method: 'transfer', registered: true, line: null });
+    const seen = JSON.stringify((await call('GET', '/api/books/claims?fiscalYear=2026', { cookie: viewer.cookie })).json);
+    expect(seen).not.toContain('0123456');
+    expect((await call('GET', '/api/books/claims?fiscalYear=2026', { cookie: accountant.cookie })).json.refunds[member.id]).toEqual({ method: 'transfer', registered: true, line });
+
+    // The bank's file: Shift_JIS, no header, one line a member.
+    const file = await call('GET', `/api/books/claims/transfer-file?claims=${claim.id}`, { cookie: accountant.cookie });
+    expect(file.status).toBe(200);
+    expect(String(file.headers['content-type'])).toContain('shift_jis');
+    expect(new TextDecoder('shift_jis').decode(file.raw)).toBe('0310,101,1,0123456,ｺﾞｳｾｲ ﾀﾛｳ,1980,,\r\n');
+    expect((await call('GET', `/api/books/claims/transfer-file?claims=${claim.id}`, { cookie: viewer.cookie })).status).toBe(403);
+
+    // Taking the money in cash keeps the claim out of the file, with the reason.
+    const cash = await call('PUT', '/api/books/refund-account', { cookie: member.cookie, body: { expectedVersion: 1, account: { ...account, method: 'cash' } } });
+    expect(cash.status).toBe(200);
+    const refused = await call('GET', `/api/books/claims/transfer-file?claims=${claim.id}`, { cookie: accountant.cookie });
+    expect(refused.status).toBe(422);
+    expect(refused.json.message).toContain('TK-2026-001（合成 太郎さんは現金で受け取る）');
+  });
+
   it('refuses to approve before the claim account is set, and a rejection needs a reason the member sees', async () => {
     await build();
     const chair = await signIn(CHAIR, '21000001');
