@@ -14,11 +14,14 @@ async function as(playwright: { request: { newContext: (o: { baseURL: string }) 
   return ctx;
 }
 
+// The books stay in the e2e data folder between runs (the demo reset leaves them): each run uses its own request
+// tokens (a token sent again returns the claim made the first time) and its own names.
+const RUN = Date.now().toString(36);
 let token = 0;
 async function fileClaim(ctx: APIRequestContext, purpose: string, withReceipt: boolean): Promise<string> {
   token += 1;
   const res = await ctx.post('/api/books/claims', {
-    data: { clientToken: `e2e-books-ux-${String(token).padStart(12, '0')}`, claim: { spentOn: '2026-01-10', amountYen: 1000 + token, payee: '合成ホームセンター', purpose, department: '', accountId: null, preapproval: '' } },
+    data: { clientToken: `e2e-books-ux-${RUN}-${String(token).padStart(4, '0')}`, claim: { spentOn: '2026-01-10', amountYen: 1000 + token, payee: '合成ホームセンター', purpose, department: '', accountId: null, preapproval: '' } },
   });
   expect(res.ok()).toBe(true);
   const claim = (await res.json()).claim as { id: string; number: string };
@@ -62,15 +65,17 @@ test('one year across 会計: the payments screen follows the year chosen in the
 
 test('checking claims: the receipt photo is shown, and approving opens the next claim waiting', async ({ page, playwright, baseURL }) => {
   const member = await as(playwright, baseURL!, 'u-noaccess-d');
-  const first = await fileClaim(member, '合成の養生テープ', true);
-  await fileClaim(member, '合成の模造紙', false);
+  const tape = `合成の養生テープ ${RUN}`;
+  const paper = `合成の模造紙 ${RUN}`;
+  const first = await fileClaim(member, tape, true);
+  await fileClaim(member, paper, false);
   await member.dispose();
 
   await openBooks(page, 'u-editor-c', 'claims');
   const list = page.locator('.pay-list');
   // An open claim without a receipt says so as a 注意 tag.
-  await expect(list.locator('li', { hasText: '合成の模造紙' }).locator('.pay-badge.partial', { hasText: '領収書なし' })).toBeVisible();
-  await list.locator('li', { hasText: '合成の養生テープ' }).getByRole('button').click();
+  await expect(list.locator('li', { hasText: paper }).locator('.pay-badge.partial', { hasText: '領収書なし' })).toBeVisible();
+  await list.locator('li', { hasText: tape }).getByRole('button').click();
   const pane = page.getByTestId('claim-pane');
   const photo = pane.locator('.books-receipt-photo img');
   await expect(photo).toBeVisible();
@@ -81,12 +86,12 @@ test('checking claims: the receipt photo is shown, and approving opens the next 
   const note = page.locator('.books-advanced');
   await expect(note).toContainText(`${first} を承認して帳簿に入れました。`);
   await expect(note).toContainText('次の確認待ちを開きました');
-  await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).not.toHaveText('合成の養生テープ');
+  await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).not.toHaveText(tape);
   await expect(page.getByTestId('claim-pane').locator('.pay-badge').first()).toHaveText('確認待ち');
 
   // The way back to the one approved.
   await note.getByRole('button', { name: '前の申請に戻る' }).click();
-  await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).toHaveText('合成の養生テープ');
+  await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).toHaveText(tape);
   await expect(page.getByTestId('claim-pane').locator('.pay-badge').first()).toHaveText('返金待ち');
   await expect(page.locator('.books-advanced')).toHaveCount(0);
 });
