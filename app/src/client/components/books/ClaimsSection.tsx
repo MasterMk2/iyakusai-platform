@@ -468,6 +468,8 @@ function ClaimPane({
   const c = data.claim;
   const chosenAccount = accountId ?? c.accountId ?? '';
   const ownOpen = c.mine && (c.state === 'submitted' || c.state === 'rejected');
+  // The single-entry book (版 '2') keeps why an approval or a payment was taken back: the reason is required there.
+  const ledger = me.bookMode === 'ledger';
 
   const act = async (path: string, body: unknown, done: string) => {
     if (busy) return;
@@ -586,7 +588,7 @@ function ClaimPane({
         <section className="pay-section" aria-label="承認の取り消し">
           <p className="hint">返金は「返金待ち」で、ほかの申請とまとめて返金済みにできます。</p>
           {asking === 'unapprove' ? (
-            reasonForm('取り消しの理由', '承認を取り消す', 'unapprove', `${c.number} の承認を取り消しました（帳簿の仕訳も取り消しました）。`, false)
+            reasonForm('取り消しの理由', '承認を取り消す', 'unapprove', `${c.number} の承認を取り消しました（${ledger ? '返金待ち（未払）から外しました' : '帳簿の仕訳も取り消しました'}）。`, ledger)
           ) : (
             <div className="actions">
               <button type="button" className="secondary" onClick={() => setAsking('unapprove')}>
@@ -600,7 +602,7 @@ function ClaimPane({
       {me.canEdit && !c.mine && c.state === 'paid' && (
         <section className="pay-section" aria-label="返金の取り消し">
           {asking === 'unpay' ? (
-            reasonForm('取り消しの理由', '返金を取り消す', 'unpay', `${c.number} の返金を取り消しました（返金待ちに戻しました）。`, false)
+            reasonForm('取り消しの理由', '返金を取り消す', 'unpay', `${c.number} の返金を取り消しました（返金待ちに戻しました）。`, ledger)
           ) : (
             <div className="actions">
               <button type="button" className="secondary" onClick={() => setAsking('unpay')}>
