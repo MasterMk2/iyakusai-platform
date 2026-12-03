@@ -149,6 +149,15 @@ test('a member who writes a kind of their own only opens the editor, without the
   await expect(page.getByTestId('site-access')).toHaveCount(0);
 });
 
+test('a member who writes the posts but not the site\'s pages sees the posts only, and the hint says posts (2026-12-03)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { meta: { canEdit: true, canPublish: false, canAdminister: false, canEditPosts: true, canEditPages: false } });
+  await expect(page.getByTestId('site-post')).toHaveCount(1);
+  await expect(page.getByTestId('site-pages')).toHaveCount(0);
+  await expect(page.getByTestId('site-panel')).toContainText('記事はエディタ（別のタブ）で書きます。');
+  await expect(page.getByTestId('site-new')).toBeVisible();
+});
+
 test('a member who writes the site\'s pages only sees them, without the posts (2026-12-03)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { meta: { canEdit: true, canPublish: false, canAdminister: false, canEditPosts: false, canEditPages: true } });

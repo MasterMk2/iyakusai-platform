@@ -119,9 +119,9 @@ export interface SiteEditorSitePage extends SiteEditorPage {
   /** Its language, on a site in more than one language. */
   lang?: string;
   /** The page it translates. */
-  of?: string;
+  of?: string | null;
   /** Behind its original: the original was published again after this translation was. */
-  stale?: boolean;
+  stale?: boolean | null;
 }
 
 export interface SiteEditorPagesResponse {

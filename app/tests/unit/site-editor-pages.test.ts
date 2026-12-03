@@ -8,8 +8,8 @@ const page = (id: string, path: string, more: Partial<SiteEditorSitePage> = {}):
 describe('the rows of the site\'s pages', () => {
   it('keep the editor\'s order and put each translation in its original\'s row', () => {
     const pages = [
-      page('top', 'index.html', { lang: 'ja' }),
-      page('access', 'access.html', { lang: 'ja' }),
+      page('top', 'index.html', { lang: 'ja', of: null, stale: null }),
+      page('access', 'access.html', { lang: 'ja', of: null, stale: null }),
       page('en-access', 'en/access.html', { lang: 'en', of: 'access', stale: true }),
       page('en-top', 'en/index.html', { lang: 'en', of: 'top', published: false }),
       page('events', 'events.html', { lang: 'ja' }),
