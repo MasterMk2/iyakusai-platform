@@ -510,6 +510,8 @@ export interface DepositView {
   /** The invoice this deposit was put on, or null. */
   invoiceId: string | null;
   invoiceLabel: string | null;
+  /** Received in cash on the invoice's screen (現金で受け取った, 2026-12-03), not a line of a bank statement. */
+  cash: boolean;
 }
 
 export interface DepositCandidate {
@@ -536,6 +538,7 @@ export type PaymentHistoryAction =
   | 'deposit_excluded'
   | 'deposit_included'
   | 'statement_imported'
+  | 'cash_received'
   | 'import_removed';
 
 export interface PaymentHistoryView {

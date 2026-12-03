@@ -45,7 +45,7 @@ import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
 import type { OrganizationsStore } from '../organizations/store.js';
-import { PaymentRefused, stateOf, type DepositRow, type HistoryRow, type InvoiceRow, type NewDeposit, type PaymentsStore, type WriteRefusal } from './store.js';
+import { CASH_DEPOSIT_KEY, PaymentRefused, stateOf, type DepositRow, type HistoryRow, type InvoiceRow, type NewDeposit, type PaymentsStore, type WriteRefusal } from './store.js';
 
 // Payments (入金確認, 2026-11-03), at /api/payments next to the organizations (the committee mailbox's people and
 // sign-in). Permissions, checked on the server for every request:
@@ -189,6 +189,8 @@ function historyText(h: HistoryRow): string {
       return '照合の対象に戻しました';
     case 'statement_imported':
       return `明細を取り込みました（${n('added')} 件）`;
+    case 'cash_received':
+      return '現金での受け取りを記録しました';
     case 'import_removed':
       return '取り込みを取り消しました';
   }
@@ -292,6 +294,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     excludedNote: d.excluded_note,
     invoiceId: d.invoice_id,
     invoiceLabel: d.invoice_id ? (labels.get(d.invoice_id) ?? null) : null,
+    cash: d.dup_key.startsWith(CASH_DEPOSIT_KEY),
   });
 
   /** The import times and the invoice labels the deposit views show. */
@@ -567,6 +570,28 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
       paidYen: result.after.paid_yen,
     };
     const org = body.depositIds.length > 0 || becamePaid ? syncOrg(result.after, user.id, now, { action: 'payment_confirmed', detail }) : 'unchanged';
+    return { invoice: invoiceDetail(result.after), org };
+  });
+
+  /**
+   * Money received in cash for an invoice (現金で受け取った, 2026-12-03; the chair's decision that the app is the cash
+   * book): kept as a deposit of its own and confirmed on the invoice at once, instead of withdrawing the invoice as was
+   * done before. The organization moves on as with a transfer; the books take it into the cash account (入金から記帳).
+   */
+  app.post('/api/payments/invoices/:invoiceId/cash', async (request): Promise<ConfirmResponse> => {
+    const user = confirmer(request);
+    const { invoiceId } = deps.parse(invoiceParams, request.params);
+    const body = deps.parse(
+      z.strictObject({ expectedVersion: z.number().int().min(1), receivedOn: isoDay, amountYen: z.number().int().min(1).max(999_999_999), note: z.string().max(400) }),
+      request.body,
+    );
+    if (Number.isNaN(Date.parse(`${body.receivedOn}T00:00:00Z`)) || body.receivedOn > today()) throw new DomainError('validation', '受け取った日を選び直してください（まだ来ていない日は選べません）。', { field: 'receivedOn' });
+    const note = checked(() => validateNote(body.note, 'メモ'));
+    const now = deps.clock();
+    const result = checked(() => store.receiveCash(invoiceId, body.expectedVersion, body.receivedOn, body.amountYen, note, user.id, now));
+    if (!result) throw notFound();
+    const detail: OrgPaymentDetail = { amountYen: result.amountYen, date: result.lastOn ?? body.receivedOn, invoiceNumber: result.after.number, acceptShort: false, paidYen: result.after.paid_yen };
+    const org = syncOrg(result.after, user.id, now, { action: 'payment_confirmed', detail });
     return { invoice: invoiceDetail(result.after), org };
   });
 

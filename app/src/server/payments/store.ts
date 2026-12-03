@@ -187,6 +187,9 @@ export interface HistoryRow {
   detail: Record<string, unknown> | null;
 }
 
+/** The key that marks a deposit received in cash (現金で受け取った): no line of a bank statement has it. */
+export const CASH_DEPOSIT_KEY = 'cash:';
+
 export interface NewDeposit {
   line: number;
   bookedOn: string;
@@ -443,7 +446,35 @@ export class PaymentsStore {
    * sent with no deposit when the invoice already has some. Returns the invoice before and after.
    */
   confirm(id: string, expectedVersion: number, depositIds: string[], acceptShort: { note: string } | null, actor: string, now: string): { before: InvoiceRow; after: InvoiceRow; amountYen: number; lastOn: string | null } | null {
+    return this.tx(() => this.confirmIn(id, expectedVersion, depositIds, acceptShort, actor, now));
+  }
+
+  /**
+   * Money received in cash for an invoice (現金で受け取った, 2026-12-03): kept as a deposit of its own import (its key
+   * starts with `cash:`, so it is never taken for a line of a bank statement) and confirmed on the invoice at once, in one
+   * transaction. The books then take it as income into the cash account (入金から記帳). Taking it back is the same as for
+   * any deposit (確定を外す, then the import is taken back).
+   */
+  receiveCash(id: string, expectedVersion: number, receivedOn: string, amountYen: number, note: string, actor: string, now: string): { before: InvoiceRow; after: InvoiceRow; amountYen: number; lastOn: string | null } | null {
     return this.tx(() => {
+      const invoice = this.invoice(id);
+      if (!invoice) return null;
+      this.checkedInvoice(id, expectedVersion);
+      if (invoice.voided === 1) throw new PaymentRefused('void');
+      const importId = `si_${randomBytes(8).toString('hex')}`;
+      const depositId = `dp_${randomBytes(8).toString('hex')}`;
+      const description = `現金で受け取り（請求 ${invoice.number}${note ? `・${note}` : ''}）`;
+      this.db.prepare('INSERT INTO imports(id,at,actor_id,label,added) VALUES(?,?,?,?,?)').run(importId, now, actor, `現金での受け取り（請求 ${invoice.number}）`, 1);
+      this.db
+        .prepare('INSERT INTO deposits(id,import_id,line,booked_on,description,payer_key,dup_key,amount_yen,balance_yen,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(depositId, importId, 1, receivedOn, description, '', `${CASH_DEPOSIT_KEY}${randomBytes(8).toString('hex')}`, amountYen, null, now);
+      this.addHistory('import', importId, actor, now, 'cash_received', null, { added: 1, invoiceId: id });
+      return this.confirmIn(id, expectedVersion, [depositId], null, actor, now);
+    });
+  }
+
+  private confirmIn(id: string, expectedVersion: number, depositIds: string[], acceptShort: { note: string } | null, actor: string, now: string): { before: InvoiceRow; after: InvoiceRow; amountYen: number; lastOn: string | null } | null {
+    {
       if (!this.invoice(id)) return null;
       const before = this.checkedInvoice(id, expectedVersion);
       if (before.voided === 1) throw new PaymentRefused('void');
@@ -468,7 +499,7 @@ export class PaymentsStore {
       this.addHistory('invoice', id, actor, now, 'confirmed', null, { depositIds, amountYen: amount, lastOn, acceptShort: acceptShort !== null, note: acceptShort?.note ?? '' });
       for (const depositId of depositIds) this.addHistory('deposit', depositId, actor, now, 'confirmed', null, { invoiceId: id, number: before.number });
       return { before, after: this.invoice(id)!, amountYen: amount, lastOn };
-    });
+    }
   }
 
   /**
