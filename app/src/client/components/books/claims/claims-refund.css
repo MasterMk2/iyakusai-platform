@@ -1,0 +1,8 @@
+/* 返金先と総合振込 (2026-12-03, 担当 A): the account's line under the member's name, the transfer file next to the sum. */
+.books-owed-head .books-refund-line { font-weight: 400; overflow-wrap: anywhere; }
+.books-transfer { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 4px 0 8px; }
+.books-transfer .hint { margin: 0; flex: 1 1 260px; }
+.books-transfer .button { min-height: 44px; display: inline-flex; align-items: center; }
+/* A code and its name side by side on a wide screen (金融機関コード・金融機関名), one above the other on a phone. */
+.books-refund-pair { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 0 12px; align-items: start; }
+@media (max-width: 680px) { .books-refund-pair { grid-template-columns: minmax(0, 1fr); } }

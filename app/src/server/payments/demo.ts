@@ -12,6 +12,7 @@ import { DomainError, type User } from '../domain/types.js';
 import { registerOrganizationRoutes } from '../organizations/routes.js';
 import { OrganizationsStore } from '../organizations/store.js';
 import { accountingPermissionsOf, registerPaymentRoutes } from './routes.js';
+import { DEMO_REFUND_KEY } from '../books/claims/refund-cipher.js';
 import { PaymentsStore } from './store.js';
 
 // The contacts, the organizations and the payments on synthetic data in the demo (SMM_AUTH_MODE=demo, 2026-11-03), so
@@ -102,7 +103,7 @@ export function registerDemoBooks(app: FastifyInstance, books: DemoBooks, deps: 
     },
   };
   registerPaymentRoutes(app, books.payments, { ...accounting, organizations: books.organizations, contacts: books.contacts, now });
-  registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
+  registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, refundKey: DEMO_REFUND_KEY, permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
   app.addHook('onClose', async () => {
     books.ledger.close();
     books.payments.close();

@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { ConfigError } from '../auth.js';
 import { loadBankConfig, type BankConfig } from '../bank/config.js';
 import { loadAvailabilityConfig, type AvailabilityConfig } from '../availability/config.js';
+import { loadBooksRefundConfig, type BooksRefundConfig } from '../books/claims/refund-config.js';
 import { loadBooksSheetsConfig, type BooksSheetsConfig } from '../books/sheets-config.js';
 import { loadLineConfig, type LineOaConfig } from '../line/oa-config.js';
 import { loadMinutesConfig, type MinutesConfig } from '../minutes/config.js';
@@ -68,6 +69,8 @@ export interface MailboxConfig {
   vault?: VaultConfig | null;
   /** The website editor (site-editor.json next to this file, 2026-11-23); absent or null when it is off. */
   siteEditor?: SiteEditorConfig | null;
+  /** The key of the members' refund accounts (books-refund.json next to this file, 2026-12-03); absent or null when off. */
+  booksRefund?: BooksRefundConfig | null;
 }
 
 /**
@@ -250,7 +253,24 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
   const bank = bankOrOff(file, resolve(dir));
   const vault = vaultOrOff(file, [key, ...(bank ? [bank.tokenKey] : [])]);
   const siteEditor = siteEditorOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : [])]);
-  return { ...validateMailboxConfig(raw, resolve(dir), key, password), line: lineOrOff(file, resolve(dir)), minutes: minutesOrOff(file, resolve(dir)), booksSheets: booksSheetsOrOff(file), bank, availability: availabilityOrOff(file), vault, siteEditor };
+  const booksRefund = booksRefundOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : [])]);
+  return { ...validateMailboxConfig(raw, resolve(dir), key, password), line: lineOrOff(file, resolve(dir)), minutes: minutesOrOff(file, resolve(dir)), booksSheets: booksSheetsOrOff(file), bank, availability: availabilityOrOff(file), vault, siteEditor, booksRefund };
+}
+
+/**
+ * A books-refund.json that cannot be used turns off the members' refund accounts only (立替精算 A; no secret named).
+ * Its key must differ from the other keys of the mail configuration.
+ */
+function booksRefundOrOff(file: string, otherKeys: Buffer[]): BooksRefundConfig | null {
+  try {
+    const config = loadBooksRefundConfig(file);
+    if (config && otherKeys.some((k) => config.key.equals(k))) throw new ConfigError('返金先の鍵が、メールの取り込み・銀行のトークン・パスワード帳・Webサイトの編集のどれかの鍵と同じです。別のランダム値のファイルにしてください。');
+    return config;
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    console.error(`立替精算の返金先は無効のまま起動しました: ${err.message}`);
+    return null;
+  }
 }
 
 /**

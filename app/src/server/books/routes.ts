@@ -50,6 +50,7 @@ import { committeeMember } from '../contacts/routes.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
+import { registerClaimRefundRoutes } from './claims/refund-routes.js';
 import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } from './claims/routes.js';
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
@@ -80,6 +81,7 @@ export type { BooksRouteDeps } from './context.js';
 const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerFeatureRoutes, // 機能の切り替え (features.ts)
   registerClaimsRoutes, // 立替精算 (claims/)
+  registerClaimRefundRoutes, // 立替精算の返金先と総合振込 (claims/refund-routes.ts, 担当 A)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
