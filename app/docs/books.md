@@ -10,6 +10,8 @@
 - `app/src/shared/books.ts`：入力の検査、科目の種類、型
 - `app/src/client/components/books/`：画面
 
+会計の機能ごとの置き場所と、新しい機能の足し方（経路・画面の区画・表・機能の切り替え・デモ・バックアップの件数・本人以外の確認）は [books-p0a.md](books-p0a.md)（2026-12-03 から。立替精算は `app/src/server/books/claims/`）。
+
 ## 1. できること
 
 | 画面 | 中身 | 使える人 |

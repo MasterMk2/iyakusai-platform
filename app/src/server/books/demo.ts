@@ -1,10 +1,30 @@
 import { DEFAULT_ACCOUNTS, fiscalYearOf, tokyoDate, type EntryInput } from '../../shared/books.js';
 import type { User } from '../domain/types.js';
+import { seedClaimsDemo } from './claims/demo.js';
 import type { BooksStore } from './store.js';
 import { entryJournal } from './views.js';
 
 // Synthetic books for the demo (SMM_AUTH_MODE=demo, 2026-11-05): 弥生's usual accounts, the settings, an opening
 // balance, a budget, four entries and one claim waiting for a check. Only into an empty book; made-up names only.
+// Each part of 会計 keeps its own synthetic rows in its folder (<part>/demo.ts) and adds one line to BOOKS_DEMO_SEEDS
+// (2026-12-03, P0a). A part whose switch is off still seeds; its screens stay hidden until the switch is on.
+
+/** What a part's demo rows may use: the year, a day of it (never after today), an account's id by name, who writes. */
+export interface BooksDemoContext {
+  users: User[];
+  now: string;
+  actor: string;
+  year: number;
+  day: (monthDay: string) => string;
+  id: (accountName: string) => string;
+}
+
+export type BooksDemoSeed = (store: BooksStore, demo: BooksDemoContext) => void;
+
+/** Every part's synthetic rows, after the accounts, the settings and the entries above. One line each. */
+const BOOKS_DEMO_SEEDS: readonly BooksDemoSeed[] = [
+  seedClaimsDemo, // 立替精算 (claims/demo.ts)
+];
 
 export function seedDemoLedger(store: BooksStore, users: User[], now: string): void {
   if (store.accounts().length > 0) return;
@@ -58,14 +78,5 @@ export function seedDemoLedger(store: BooksStore, users: User[], now: string): v
   entries.forEach((e, i) => {
     store.createJournal(entryJournal(e, (accountId) => (accountId ? store.account(accountId) : null), fiscalYearOf(e.date, store.fiscalStartMonth())), `demo-journal-${String(i + 1).padStart(9, '0')}`, actor, now);
   });
-  const claimant = users.find((u) => u.id === 'u-viewer-b') ?? users[0];
-  if (claimant) {
-    store.createClaim(
-      { spentOn: day('08-20'), amountYen: 1_980, payee: '合成文具店', purpose: '受付用のペンとクリップ', department: '', accountId: id('事務用品費'), preapproval: '' },
-      year,
-      { id: claimant.id, name: claimant.displayName },
-      'demo-claim-0000000001',
-      now,
-    );
-  }
+  for (const seed of BOOKS_DEMO_SEEDS) seed(store, { users, now, actor, year, day, id });
 }

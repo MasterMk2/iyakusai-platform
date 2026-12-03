@@ -436,6 +436,8 @@ export interface BooksMe {
   fiscalStartMonth: number;
   /** The spreadsheet is set up on the server (books-sheets.json). */
   sheetsConfigured: boolean;
+  /** The parts switched on (books-features.ts), by key; a part not listed or false is off. */
+  features: Record<string, boolean>;
 }
 
 export interface AccountView {
@@ -595,6 +597,8 @@ export interface BooksSummary {
   yayoi: { unexported: number; changedAfterExport: number; lastExportAt: string | null };
   sheets: SheetsStatus;
   today: string;
+  /** The counts the parts put on their sections' switches, by the section's key (context.ts addSummaryCount). */
+  sectionCounts: Record<string, number>;
 }
 
 export interface SheetsStatus {
