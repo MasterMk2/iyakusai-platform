@@ -7,6 +7,7 @@ import { api, fmtListDate } from '../api';
 import { useLoader } from '../useLoader';
 import { LineLabelEditor } from './LineLabelEditor';
 import { LoadStatus } from './LoadStatus';
+import { MailIcon } from './MailIcons';
 import { ThreadStatusButtons } from './ThreadStatusButtons';
 
 interface Filters {
@@ -102,19 +103,21 @@ function Item({ item, selectedId, filtered, showSource, showMailbox, onSelect }:
         onClick={() => onSelect({ kind: 'thread', id: item.threadId })}
         data-thread-id={item.threadId}
       >
-        <span className="row-line">
-          <span className="subject" title={item.subject}>
-            {item.subject || '（件名なし）'}
-          </span>
-          <span className="date">{fmtListDate(item.latestReceivedAt)}</span>
-        </span>
-        <span className="row-meta">
+        {/* Gmail-like (2026-12-03): the sender on top with the date, then the subject, then the opening words.
+            A mail still to be handled is in bold, as an unread one is in a mail app; the chip under it says it in words. */}
+        <span className="row-line mail-row-from">
           {showSource && <span className="source-badge source-email">メール</span>}
           <span className="senders" title={item.senders.join('、')}>
             {item.senders[0] ?? ''}
             {item.senders.length > 1 ? ` ほか${item.senders.length - 1}` : ''}
           </span>
           {item.receiptCount > 1 && <span className="receipt-count">{item.receiptCount} 通{filtered && item.matchCount !== item.receiptCount ? `（一致 ${item.matchCount}）` : ''}</span>}
+          <span className="date">{fmtListDate(item.latestReceivedAt)}</span>
+        </span>
+        <span className="row-line mail-row-subject">
+          <span className="subject" title={item.subject}>
+            {item.subject || '（件名なし）'}
+          </span>
           {showMailbox && <span className="mailbox-names">{(item.mailboxes ?? [item.mailbox]).map((m) => m.name).join('・')}</span>}
         </span>
         <span className="snippet">{item.snippet}</span>
@@ -274,7 +277,7 @@ export function ThreadList(props: {
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   return (
-    <div className="thread-list">
+    <div className={`thread-list ${lineOnly ? '' : 'mail-list'}`}>
       <header className="pane-head">
         <div className="pane-title">
           <h2>{title}</h2>
@@ -284,6 +287,7 @@ export function ThreadList(props: {
       </header>
       <form className="list-tools filters" onSubmit={submit} role="search" aria-label={lineOnly ? '公式LINE の検索' : 'メール検索'}>
         <div className="search-row">
+          {!lineOnly && <MailIcon name="search" />}
           <input
             type="search"
             className="list-search"
