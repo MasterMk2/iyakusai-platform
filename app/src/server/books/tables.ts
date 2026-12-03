@@ -1,4 +1,5 @@
 import { CLAIMS_SCHEMA } from './claims/schema.js';
+import { LEDGER_SCHEMA, LEDGER_TABLES } from './ledger/schema.js';
 
 // The tables each part of the books adds to books.sqlite3 (2026-12-03, P0a), so a part does not touch store.ts.
 // - BooksStore runs every schema below when it opens the file, after its own. Write "CREATE TABLE IF NOT EXISTS" /
@@ -6,10 +7,12 @@ import { CLAIMS_SCHEMA } from './claims/schema.js';
 //   never change journals or lines. The file's version (meta 'schema' = '1') stays as it is: an earlier image opens a
 //   file with more tables, and the books open after a roll back.
 // - A part adds its schema and the tables the backup counts, one line each.
+// - Import a part's schema file directly (not its index), so this file does not pull the part's store into store.ts.
 
 /** The SQL each part runs when the books open. */
 export const BOOKS_MODULE_SCHEMAS: readonly string[] = [
   CLAIMS_SCHEMA, // 立替精算 (claims/)
+  LEDGER_SCHEMA, // 単式の帳簿 (ledger/, P0b-2): made at start, written from the switch (版 '2') on
 ];
 
 /**
@@ -23,4 +26,5 @@ export const BOOKS_BACKUP_TABLES: readonly string[] = [
   'claims', // 立替精算
   'receipts',
   'history',
+  ...LEDGER_TABLES, // 単式の帳簿
 ];

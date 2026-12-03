@@ -438,6 +438,11 @@ export interface BooksMe {
   sheetsConfigured: boolean;
   /** The parts switched on (books-features.ts), by key; a part not listed or false is off. */
   features: Record<string, boolean>;
+  /**
+   * Which book the books tab works on (the file's version): 'journals' the double-entry journals (版 '1', until the
+   * switch), 'ledger' the single-entry book (版 '2'). P1's screens follow it; until then it is always 'journals'.
+   */
+  bookMode: 'journals' | 'ledger';
 }
 
 export interface AccountView {

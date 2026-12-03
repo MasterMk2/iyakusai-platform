@@ -10,6 +10,7 @@
 - `app/src/shared/books.ts`：入力の検査、科目の種類、型
 - `app/src/client/components/books/`：画面
 - 単式への作り直し（2026-12・作業中）：古い仕訳を単式の取引に直す計画と下見は [books-p1.md](books-p1.md)
+- 単式の帳簿の表・書き込み口と、帳簿の版（`'1'`＝仕訳・`'2'`＝単式。版 `'2'` では仕訳は読むだけ）は [books-p0b.md](books-p0b.md)
 
 会計の機能ごとの置き場所と、新しい機能の足し方（経路・画面の区画・表・機能の切り替え・デモ・バックアップの件数・本人以外の確認）は [books-p0a.md](books-p0a.md)（2026-12-03 から。立替精算は `app/src/server/books/claims/`）。
 
@@ -102,7 +103,7 @@
 ## 5. データの置き場所
 
 - `SMM_MAIL_DIR` の `books.sqlite3`（`payments.sqlite3` の隣）。
-  - テーブル：`accounts`（科目）、`journals`・`lines`（仕訳と明細）、`claims`（立替精算）、`receipts`（領収書の記録）、`budgets`、`openings`（期首残高）、`deposit_links`（入金確認の入金との対応）、`yayoi_exports`（書き出したファイルそのもの。もう一度保存できる）、`yayoi_imports`、`settings`、`history`、`meta`。
+  - テーブル：`accounts`（科目）、`journals`・`lines`（仕訳と明細）、`claims`（立替精算）、`receipts`（領収書の記録）、`budgets`、`openings`（期首残高）、`deposit_links`（入金確認の入金との対応）、`yayoi_exports`（書き出したファイルそのもの。もう一度保存できる）、`yayoi_imports`、`settings`、`history`、`meta`。単式の帳簿の `ledger_` で始まる 5 つ（[books-p0b.md](books-p0b.md)）。
 - 領収書のファイルは `books-receipts/` に置く。中身の形式（JPEG・PNG・WebP・PDF）は先頭のバイトで確かめる。開くときは `nosniff` と `sandbox` を付けて返す。
 - 統合アプリのバックアップ（`ops/backup.ts`）に含める。整合性の確認と件数を `manifest.json` に記録し、領収書は SHA-256 を照らしてから写す。
 - 金額・名前・領収書はサーバーのログに出さない。

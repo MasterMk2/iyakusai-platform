@@ -17,10 +17,17 @@ import { DEFAULT_FISCAL_START_MONTH, DEFAULT_TAX_CLASS, type AccountInput, type 
 //   fixes it in 弥生 by hand (nothing is sent twice). A journal that came from 弥生 is never sent back.
 // - Each part of the books keeps its own tables and code in its own folder (2026-12-03, P0a): the claims (立替精算) are
 //   in claims/. Their tables are created here when the file opens (tables.ts), in the same file and transactions.
+// - The file's version (meta 'schema', 2026-12-03, P0b-2): '1' keeps the double-entry journals; '2' is set at the
+//   switch to the single-entry book (ledger/), after which the journals, lines, opening balances, deposit links and the
+//   弥生 records here are read only ('switched'). A new file starts at '1'. An older image opens '1' only, so after the
+//   switch it answers 503 for the books alone.
 
 export const BOOKS_FILE = 'books.sqlite3';
 export const RECEIPTS_DIR = 'books-receipts';
+/** A new file's version. */
 const SCHEMA_VERSION = '1';
+/** The versions this code opens. */
+const OPENS = new Set(['1', '2']);
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -249,7 +256,8 @@ export type BooksRefusal =
   | 'not_editable'
   | 'receipts_full'
   | 'claim_account_unset'
-  | 'deposit_booked';
+  | 'deposit_booked'
+  | 'switched';
 
 export class BooksRefused extends Error {
   constructor(readonly reason: BooksRefusal) {
@@ -300,7 +308,7 @@ export class BooksStore {
       for (const schema of BOOKS_MODULE_SCHEMAS) this.db.exec(schema);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
-      else if (version.value !== SCHEMA_VERSION) throw new Error('books schema version');
+      else if (!OPENS.has(version.value)) throw new Error('books schema version');
     } catch (err) {
       this.db.close();
       throw err;
@@ -386,6 +394,15 @@ export class BooksStore {
 
   revision(): number {
     return Number(this.meta('revision') ?? '0');
+  }
+
+  /**
+   * Stops a write of the double-entry journals and the records that go with them once the file is at version '2'
+   * (the switch to the single-entry book): they are read only then, so nothing is written in two places. Read at every
+   * write, so a switch takes effect without a restart. Accounts, budgets, settings, claims and receipts stay open.
+   */
+  private journalsOpen(): void {
+    if (this.meta('schema') === '2') throw new BooksRefused('switched');
   }
 
   /** The spreadsheet's last write, kept with the book (the status shown in the app survives a restart). */
@@ -557,6 +574,7 @@ export class BooksStore {
 
   /** Adds a journal (inside the caller's transaction). Accounts must exist; the inactive ones are refused for new input. */
   insertJournal(j: NewJournal, clientToken: string | null, actor: string, now: string, allowInactive = false): JournalRow {
+    this.journalsOpen();
     this.checkLines(j.lines);
     if (!allowInactive && j.lines.some((l) => this.account(l.accountId)?.active === 0)) throw new BooksRefused('account_inactive');
     const id = newId('jn');
@@ -591,6 +609,7 @@ export class BooksStore {
   /** Changes an entry made from a form (収入・支出…). Journals of claims, deposits and 弥生 are changed through those. */
   updateJournal(id: string, expectedVersion: number, j: NewJournal, actor: string, now: string): JournalRow | null {
     return this.tx(() => {
+      this.journalsOpen();
       if (!this.journal(id)) return null;
       const before = this.checked(id, expectedVersion);
       if (before.voided === 1) throw new BooksRefused('voided');
@@ -613,6 +632,7 @@ export class BooksStore {
 
   /** Withdraws a journal (取り消し). Inside the caller's transaction. */
   voidJournalIn(id: string, note: string, actor: string, now: string): void {
+    this.journalsOpen();
     this.db
       .prepare('UPDATE journals SET voided=1, void_note=?, version=version+1, updated_at=?, updated_by=?, yayoi_dirty=CASE WHEN yayoi_batch IS NULL THEN 0 ELSE 1 END WHERE id=?')
       .run(note, now, actor, id);
@@ -622,6 +642,7 @@ export class BooksStore {
 
   voidJournal(id: string, expectedVersion: number, note: string, actor: string, now: string, allowSources: JournalSource[] = ['manual', 'deposit', 'yayoi']): JournalRow | null {
     return this.tx(() => {
+      this.journalsOpen();
       if (!this.journal(id)) return null;
       const before = this.checked(id, expectedVersion);
       if (before.voided === 1) throw new BooksRefused('voided');
@@ -634,6 +655,7 @@ export class BooksStore {
 
   restoreJournal(id: string, expectedVersion: number, actor: string, now: string): JournalRow | null {
     return this.tx(() => {
+      this.journalsOpen();
       if (!this.journal(id)) return null;
       const before = this.checked(id, expectedVersion);
       if (before.voided !== 1) throw new BooksRefused('not_voided');
@@ -756,6 +778,7 @@ export class BooksStore {
   /** Replaces the opening balances of a year. Signed as a debit balance: positive on the debit side, negative on the credit side. */
   setOpenings(fiscalYear: number, rows: { accountId: string; amountYen: number }[], actor: string, now: string, inTx = false): void {
     const run = () => {
+      this.journalsOpen();
       this.db.prepare('DELETE FROM openings WHERE fiscal_year=?').run(fiscalYear);
       const insert = this.db.prepare('INSERT INTO openings(fiscal_year,account_id,amount_yen,updated_at,updated_by) VALUES(?,?,?,?,?)');
       for (const r of rows) if (r.amountYen !== 0) insert.run(fiscalYear, r.accountId, r.amountYen, now, actor);
@@ -776,6 +799,7 @@ export class BooksStore {
   /** Books a confirmed deposit: a new journal, or a mark that it is in the books already (a 弥生 journal, with a note). */
   linkDeposit(depositId: string, make: (() => NewJournal) | null, note: string, actor: string, now: string): JournalRow | null {
     return this.tx(() => {
+      this.journalsOpen();
       if (this.db.prepare('SELECT 1 FROM deposit_links WHERE deposit_id=?').get(depositId)) throw new BooksRefused('deposit_booked');
       const journal = make ? this.insertJournal(make(), null, actor, now) : null;
       this.db.prepare('INSERT INTO deposit_links(deposit_id,journal_id,note,at,actor_id) VALUES(?,?,?,?,?)').run(depositId, journal?.id ?? null, note, now, actor);
@@ -788,6 +812,7 @@ export class BooksStore {
   /** Takes a "booked elsewhere" mark back (a journal made from a deposit is withdrawn instead). */
   unlinkDeposit(depositId: string, actor: string, now: string): boolean {
     return this.tx(() => {
+      this.journalsOpen();
       const row = this.db.prepare('SELECT journal_id FROM deposit_links WHERE deposit_id=?').get(depositId) as { journal_id: string | null } | undefined;
       if (!row || row.journal_id !== null) return false;
       this.db.prepare('DELETE FROM deposit_links WHERE deposit_id=?').run(depositId);
@@ -815,6 +840,7 @@ export class BooksStore {
   /** The accounting section fixed it in 弥生 by hand: the mark goes. */
   clearExportChange(id: string, actor: string, now: string): boolean {
     return this.tx(() => {
+      this.journalsOpen();
       const r = this.db.prepare('UPDATE journals SET yayoi_dirty=0 WHERE id=? AND yayoi_dirty=1').run(id);
       if (Number(r.changes) === 0) return false;
       this.addHistory('journal', id, actor, now, 'yayoi_change_cleared', null);
@@ -824,6 +850,7 @@ export class BooksStore {
 
   recordExport(fiscalYear: number, journalIds: string[], range: { from: string | null; to: string | null }, csv: Buffer, actor: string, now: string): string {
     return this.tx(() => {
+      this.journalsOpen();
       const id = newId('yx');
       this.db.prepare('INSERT INTO yayoi_exports(id,at,actor_id,fiscal_year,count,date_from,date_to,csv) VALUES(?,?,?,?,?,?,?,?)').run(id, now, actor, fiscalYear, journalIds.length, range.from, range.to, csv);
       const mark = this.db.prepare('UPDATE journals SET yayoi_batch=?, yayoi_dirty=0 WHERE id=? AND yayoi_batch IS NULL');
@@ -865,11 +892,13 @@ export class BooksStore {
 
   /** Notes 弥生's 伝票No of a journal made here, seen in 弥生's file (inside the caller's transaction). */
   setYayoiNo(id: string, yayoiNo: string, yayoiKey: string): void {
+    this.journalsOpen();
     this.db.prepare('UPDATE journals SET yayoi_no=?, yayoi_key=? WHERE id=?').run(yayoiNo, yayoiKey, id);
   }
 
   /** Replaces the content of a journal that came from 弥生 with what 弥生's newer file says (inside the caller's transaction). */
   replaceFromYayoi(id: string, j: NewJournal, actor: string, now: string): void {
+    this.journalsOpen();
     this.checkLines(j.lines);
     this.db
       .prepare('UPDATE journals SET fiscal_year=?,date=?,form=?,counterparty=?,memo=?,department=?,sticky=?,voided=0,void_note=\'\',version=version+1,updated_at=?,updated_by=? WHERE id=?')
@@ -880,6 +909,7 @@ export class BooksStore {
   }
 
   recordYayoiImport(kind: 'journals' | 'openings', label: string, added: number, changed: number, actor: string, now: string): string {
+    this.journalsOpen();
     const id = newId('yi');
     this.db.prepare('INSERT INTO yayoi_imports(id,at,actor_id,label,kind,added,changed) VALUES(?,?,?,?,?,?,?)').run(id, now, actor, label, kind, added, changed);
     this.addHistory('yayoi_import', id, actor, now, 'yayoi_imported', { kind, added, changed });

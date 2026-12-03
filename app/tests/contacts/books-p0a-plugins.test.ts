@@ -63,7 +63,10 @@ describe('books p0a: the tables', () => {
     try {
       expect(BOOKS_MODULE_SCHEMAS.length).toBeGreaterThan(0);
       const tables = (store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
-      expect(tables).toEqual(['accounts', 'budgets', 'claims', 'deposit_links', 'history', 'journals', 'lines', 'meta', 'openings', 'receipts', 'settings', 'yayoi_exports', 'yayoi_imports']);
+      // The tables of before the move are all there; any other is a part's own (its name prefix), added beside them.
+      const before = ['accounts', 'budgets', 'claims', 'deposit_links', 'history', 'journals', 'lines', 'meta', 'openings', 'receipts', 'settings', 'yayoi_exports', 'yayoi_imports'];
+      expect(tables).toEqual(expect.arrayContaining(before));
+      for (const t of tables.filter((n) => !before.includes(n))) expect(t).toMatch(/^(ledger|claim|cash|stmt|doc|purchase|sub|yayoi)_/);
       const claimColumns = (store.db.prepare('PRAGMA table_info(claims)').all() as { name: string }[]).map((r) => r.name);
       expect(claimColumns).toEqual([
         'id', 'seq', 'client_token', 'fiscal_year', 'claimant_id', 'claimant_name', 'spent_on', 'amount_yen', 'payee', 'purpose', 'department', 'account_id', 'preapproval', 'state', 'note',
@@ -204,7 +207,9 @@ describe('books p0a: the backup counts', () => {
     const db = new DatabaseSync(path.join(dir, 'books.sqlite3'), { readOnly: true });
     try {
       const present = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
-      expect(BOOKS_BACKUP_TABLES.filter((t) => present.has(t))).toEqual(['accounts', 'journals', 'lines', 'claims', 'receipts', 'history']);
+      // The tables of before the move first, in their order; the parts' tables after them.
+      expect(BOOKS_BACKUP_TABLES.filter((t) => present.has(t)).slice(0, 6)).toEqual(['accounts', 'journals', 'lines', 'claims', 'receipts', 'history']);
+      expect(BOOKS_BACKUP_TABLES.every((t) => present.has(t))).toBe(true);
     } finally {
       db.close();
     }
