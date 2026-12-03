@@ -16,14 +16,12 @@ import {
   JOURNAL_ID,
   KIND_GROUPS,
   normalSide,
-  PREAPPROVAL_ABOVE_YEN,
   RECEIPT_ID,
   receiptName,
   sniffReceiptType,
   tokyoDate,
   validateAccount,
   validateBudget,
-  validateClaim,
   validateEntry,
   validateNote,
   validateSettings,
@@ -36,8 +34,6 @@ import {
   type BooksMe,
   type BooksSettings,
   type BooksSummary,
-  type ClaimsOverview,
-  type ClaimView,
   type DepositToBook,
   type JournalList,
   type JournalView,
@@ -50,31 +46,17 @@ import {
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import { ORG_KIND_LABELS } from '../../shared/organizations.js';
 import type { AccountingPermission } from '../../shared/payments.js';
-import { committeeMember, type ContactRouteDeps } from '../contacts/routes.js';
+import { committeeMember } from '../contacts/routes.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
-import type { OrganizationsStore } from '../organizations/store.js';
-import type { PaymentsStore } from '../payments/store.js';
-import { SHEETS_FAILURE_LABELS, type SheetsSync } from './sheets.js';
-import { BooksRefused, claimNumber, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type ClaimRow, type HistoryRow, type NewJournal, type NewLine } from './store.js';
-import {
-  accountTotals,
-  accountView,
-  booksOf,
-  budgetRows,
-  claimAccrualJournal,
-  claimPaymentJournal,
-  claimViews,
-  depositJournal,
-  entryJournal,
-  exportJournal,
-  journalViews,
-  MissingAccount,
-  moneyBalances,
-  NotMoney,
-  type Books,
-} from './views.js';
+import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } from './claims/routes.js';
+import { claimsStore } from './claims/store.js';
+import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
+import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
+import { SHEETS_FAILURE_LABELS } from './sheets.js';
+import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine } from './store.js';
+import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
 import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv } from './yayoi.js';
 
 // Books (会計の帳簿, 2026-11-05), at /api/books in the committee mailbox's app (its people and sign-in). Permissions,
@@ -83,18 +65,19 @@ import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, ya
 // - 会計を見る (accounting.view, the payments' permission): the books, every claim, the reports, the 弥生 batches;
 // - 会計の確定 (accounting.confirm): entries, approving and paying claims, the accounts, the budget, 弥生, the sheet.
 // Amounts, names and receipts are never logged (the app's logger is off).
+// Each part of 会計 adds its own routes from its own folder (2026-12-03, P0a): BOOKS_ROUTE_MODULES below, with the
+// context of context.ts. The claims (立替精算) are in claims/routes.ts.
 
-export interface BooksRouteDeps extends ContactRouteDeps {
-  payments: PaymentsStore | null;
-  organizations: OrganizationsStore | null;
-  now: () => number;
-  /** The spreadsheet's writer, when books-sheets.json is set up. */
-  sheets: SheetsSync | null;
-  /** The spreadsheet's address, for the link on the settings screen (only shown to the accounting section). */
-  sheetsUrl?: string | null;
-  /** The accounting permissions of a person (the payments' grants); none when the payments are off. */
-  permissionsOf: (user: User) => AccountingPermission[];
-}
+export type { BooksRouteDeps } from './context.js';
+
+/**
+ * Every part's routes, called once the book is open. A part adds its register<Part>Routes here, one line each.
+ * While its switch is off (BOOKS_FEATURES), a new part answers 404 (ctx.requireFeature).
+ */
+const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
+  registerFeatureRoutes, // 機能の切り替え (features.ts)
+  registerClaimsRoutes, // 立替精算 (claims/)
+];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
   conflict: { code: 'conflict', message: 'ほかの人が先に変更しました。最新の内容を読み込み直してから、もう一度操作してください。' },
@@ -126,12 +109,6 @@ function checked<T>(fn: () => T): T {
     throw err;
   }
 }
-
-// Someone other than the claimant checks a claim (2026-12-03, the chair's decision; the draft by-laws ask that a payment
-// to a person is checked by someone other than that person): an accountant's own claim is approved and paid back by
-// another member with 会計の確定, and its payment is not undone by its claimant either. Taking it back (取り下げ) stays.
-const NOT_OWN_APPROVAL = 'ご自身の申請は承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
-const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
 
 const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const version = z.number().int().min(1);
@@ -214,11 +191,13 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     url: sheets ? (deps.sheetsUrl ?? null) : null,
   });
 
+  /** The parts' words for their own history entries (ctx.addHistoryText). */
+  const historyTexts: ((h: HistoryRow) => string | null)[] = [];
+  /** The parts' counts on their sections' switches (ctx.addSummaryCount). */
+  const summaryCounts = new Map<string, (fiscalYear: number) => number>();
+
   const historyText = (h: HistoryRow): string => {
-    const d = h.detail ?? {};
-    const n = (k: string) => (typeof d[k] === 'number' ? (d[k] as number) : 0);
-    const s = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
-    const withNote = (text: string) => (s('note') ? `${text}（${s('note')}）` : text);
+    const { d, n, s, withNote } = historyDetail(h);
     switch (h.action) {
       case 'journal_created':
         return `記帳しました（${yen(n('amountYen'))}）`;
@@ -236,25 +215,11 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
         return `領収書を付けました（${s('name')}）`;
       case 'receipt_removed':
         return `領収書を外しました（${s('name')}）`;
-      case 'claim_submitted':
-        return `申請しました（${yen(n('amountYen'))}）`;
-      case 'claim_updated':
-        return `申請を直しました（${yen(n('amountYen'))}）`;
-      case 'claim_resubmitted':
-        return `直して出し直しました（${yen(n('amountYen'))}）`;
-      case 'claim_withdrawn':
-        return '取り下げました';
-      case 'claim_rejected':
-        return withNote('差し戻しました');
-      case 'claim_approved':
-        return `承認して帳簿に入れました（${journalNumber(n('journal'))}）`;
-      case 'claim_unapproved':
-        return withNote('承認を取り消しました');
-      case 'claim_paid':
-        return `返金しました（${s('paidOn')}・${journalNumber(n('journal'))}）`;
-      case 'claim_unpaid':
-        return withNote('返金を取り消しました');
       default:
+        for (const text of historyTexts) {
+          const words = text(h);
+          if (words !== null) return words;
+        }
         return h.action;
     }
   };
@@ -272,6 +237,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       fiscalYear: thisYear(),
       fiscalStartMonth: startMonth(),
       sheetsConfigured: sheets !== null,
+      features: featureFlags(store),
     };
   });
 
@@ -280,6 +246,33 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   const accountViews = (): AccountView[] => {
     const used = store.usedAccountIds();
     return store.accounts().map((a) => accountView(a, used));
+  };
+
+  // ---- what each part's routes get (context.ts)
+
+  const ctx: BooksRouteContext = {
+    store,
+    deps,
+    member,
+    viewer,
+    editor,
+    can,
+    checked,
+    nameOf,
+    departmentsOf,
+    today,
+    thisYear,
+    yearOf,
+    books,
+    changed: () => void changed(),
+    accountViews,
+    historyView,
+    featureOn: (key) => featureOn(store, key),
+    requireFeature: (key) => {
+      if (!featureOn(store, key)) throw new DomainError('not_found', 'この機能は、会計の設定で「使う」になっていません。');
+    },
+    addHistoryText: (text) => void historyTexts.push(text),
+    addSummaryCount: (key, count) => void summaryCounts.set(key, count),
   };
 
   app.get('/api/books/settings', async (request) => {
@@ -354,7 +347,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const totals = accountTotals(store, fiscalYear);
     const budget = budgetRows(b, totals, store.budget(fiscalYear));
     const { from, to } = fiscalRange(fiscalYear, startMonth());
-    const owed = store.owedClaims().reduce((s, c) => s + c.amount_yen, 0);
+    const claims = claimsStore(store);
+    const owed = claims.owedClaims().reduce((s, c) => s + c.amount_yen, 0);
     void user;
     return {
       fiscalYear,
@@ -365,11 +359,12 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       expenseYen: budget.filter((r) => r.kind === 'expense').reduce((s, r) => s + r.actualYen, 0),
       budget,
       owedYen: owed,
-      claimsWaiting: store.allClaims().filter((c) => c.state === 'submitted').length,
+      claimsWaiting: claims.allClaims().filter((c) => c.state === 'submitted').length,
       depositsToBook: depositsToBook().filter((d) => d.journalId === null && !linked().has(d.depositId)).length,
       yayoi: { unexported: store.unexported(fiscalYear, null).length, changedAfterExport: store.changedAfterExport().length, lastExportAt: store.lastExportAt() },
       sheets: sheetsStatus(),
       today: today(),
+      sectionCounts: Object.fromEntries([...summaryCounts].map(([key, count]) => [key, count(fiscalYear)])),
     };
   });
 
@@ -472,195 +467,6 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     return { journal: journalOf(journalId) };
   });
 
-  // ---- reimbursements (立替精算)
-
-  const claimRow = (id: string): ClaimRow => {
-    const row = store.claim(id);
-    if (!row) throw notFound();
-    return row;
-  };
-  const claimOf = (row: ClaimRow, viewerId: string): ClaimView => claimViews(store, books(), [row], viewerId)[0]!;
-  /** The claimant, or someone who sees the books. Anyone else gets 404 (a claim's number says nothing). */
-  const claimReader = (request: FastifyRequest, id: string): { user: User; row: ClaimRow } => {
-    const user = member(request);
-    const row = claimRow(id);
-    if (row.claimant_id !== user.id && !can(user, 'accounting.view')) throw notFound();
-    return { user, row };
-  };
-  const spendingAccounts = (): AccountView[] => accountViews().filter((a) => a.active && a.kind === 'expense');
-
-  app.get('/api/books/claims', async (request): Promise<ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null }> => {
-    const user = member(request);
-    const q = deps.parse(yearQuery, request.query);
-    const fiscalYear = q.fiscalYear ?? thisYear();
-    const b = books();
-    const mine = claimViews(store, b, store.claimsOf(user.id, fiscalYear), user.id);
-    const sees = can(user, 'accounting.view');
-    let submitted: ClaimView[] | null = null;
-    let approved: ClaimView[] | null = null;
-    let closed: ClaimView[] | null = null;
-    let owed: ClaimsOverview['owed'] = null;
-    if (sees) {
-      const all = claimViews(store, b, store.claimsOfYear(fiscalYear), user.id);
-      // Waiting for a check: of any year (a claim filed at the turn of the year is not lost in the other year).
-      submitted = claimViews(store, b, store.allClaims().filter((c) => c.state === 'submitted'), user.id);
-      closed = all.filter((c) => c.state === 'paid' || c.state === 'rejected' || c.state === 'withdrawn');
-      // Owed: approved claims of any year (December's are paid in January).
-      approved = claimViews(store, b, store.owedClaims(), user.id);
-      const by = new Map<string, { claimantId: string; claimantName: string; count: number; amountYen: number }>();
-      for (const c of approved) {
-        const o = by.get(c.claimantId) ?? { claimantId: c.claimantId, claimantName: c.claimantName, count: 0, amountYen: 0 };
-        o.count += 1;
-        o.amountYen += c.amountYen;
-        by.set(c.claimantId, o);
-      }
-      owed = [...by.values()].sort((x, y) => x.claimantName.localeCompare(y.claimantName, 'ja'));
-    }
-    return {
-      fiscalYear,
-      mine,
-      submitted,
-      approved,
-      closed,
-      owed,
-      accounts: spendingAccounts(),
-      departments: departmentsOf(user),
-      preapprovalAboveYen: PREAPPROVAL_ABOVE_YEN,
-      moneyAccounts: can(user, 'accounting.confirm') ? accountViews().filter((a) => a.active && a.money) : null,
-    };
-  });
-
-  app.get('/api/books/claims/:claimId', async (request) => {
-    const { claimId } = deps.parse(claimParams, request.params);
-    const { user, row } = claimReader(request, claimId);
-    return { claim: claimOf(row, user.id), history: store.history('claim', claimId).map(historyView) };
-  });
-
-  const claimInput = (raw: unknown) => {
-    const input = checked(() => validateClaim(raw));
-    if (input.accountId) {
-      const a = store.account(input.accountId);
-      if (!a || a.kind !== 'expense' || a.active !== 1) throw new DomainError('validation', '科目を選び直してください（支出の科目）。', { field: 'accountId' });
-    }
-    return input;
-  };
-
-  app.post('/api/books/claims', async (request, reply) => {
-    const user = member(request);
-    const body = deps.parse(z.strictObject({ clientToken: token, claim: z.unknown() }), request.body);
-    const input = claimInput(body.claim);
-    const row = checked(() => store.createClaim(input, yearOf(input.spentOn), { id: user.id, name: user.displayName }, body.clientToken, deps.clock()));
-    changed();
-    return reply.code(201).send({ claim: claimOf(row, user.id) });
-  });
-
-  app.put('/api/books/claims/:claimId', async (request) => {
-    const user = member(request);
-    const { claimId } = deps.parse(claimParams, request.params);
-    const body = deps.parse(z.strictObject({ expectedVersion: version, claim: z.unknown() }), request.body);
-    const before = claimRow(claimId);
-    if (before.claimant_id !== user.id) throw notFound();
-    const input = claimInput(body.claim);
-    const row = checked(() => store.updateClaim(claimId, body.expectedVersion, input, yearOf(input.spentOn), user.id, deps.clock()));
-    if (!row) throw notFound();
-    changed();
-    return { claim: claimOf(row, user.id) };
-  });
-
-  app.post('/api/books/claims/:claimId/withdraw', async (request) => {
-    const user = member(request);
-    const { claimId } = deps.parse(claimParams, request.params);
-    const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
-    if (claimRow(claimId).claimant_id !== user.id) throw notFound();
-    const row = checked(() => store.setClaimState(claimId, body.expectedVersion, ['submitted', 'rejected'], 'withdrawn', '', user.id, deps.clock(), 'claim_withdrawn'));
-    if (!row) throw notFound();
-    changed();
-    return { claim: claimOf(row, user.id) };
-  });
-
-  app.post('/api/books/claims/:claimId/reject', async (request) => {
-    const user = editor(request);
-    const { claimId } = deps.parse(claimParams, request.params);
-    const body = deps.parse(z.strictObject({ expectedVersion: version, note }), request.body);
-    const text = checked(() => validateNote(body.note, '差し戻しの理由'));
-    if (!text) throw new DomainError('validation', '差し戻しの理由を書いてください（申請した人に見えます）。', { field: 'note' });
-    const row = checked(() => store.setClaimState(claimId, body.expectedVersion, ['submitted'], 'rejected', text, user.id, deps.clock(), 'claim_rejected'));
-    if (!row) throw notFound();
-    changed();
-    return { claim: claimOf(row, user.id) };
-  });
-
-  const claimAccount = (): AccountRow => {
-    const id = store.setting<string | null>('claimAccountId', null);
-    const a = id ? store.account(id) : null;
-    if (!a) throw new BooksRefused('claim_account_unset');
-    return a;
-  };
-
-  app.post('/api/books/claims/:claimId/approve', async (request) => {
-    const user = editor(request);
-    const { claimId } = deps.parse(claimParams, request.params);
-    const body = deps.parse(z.strictObject({ expectedVersion: version, accountId: z.string().regex(ACCOUNT_ID) }), request.body);
-    const spending = store.account(body.accountId);
-    if (!spending || spending.active !== 1 || spending.money === 1) throw new DomainError('validation', '科目を選び直してください。', { field: 'accountId' });
-    if (store.claim(claimId)?.claimant_id === user.id) throw new DomainError('forbidden', NOT_OWN_APPROVAL);
-    const row = checked(() => {
-      const owed = claimAccount();
-      return store.approveClaim(claimId, body.expectedVersion, body.accountId, (c) => claimAccrualJournal(c, spending, owed, yearOf(c.spent_on)), user.id, deps.clock());
-    });
-    if (!row) throw notFound();
-    changed();
-    return { claim: claimOf(row, user.id) };
-  });
-
-  app.post('/api/books/claims/:claimId/unapprove', async (request) => {
-    const user = editor(request);
-    const { claimId } = deps.parse(claimParams, request.params);
-    const body = deps.parse(z.strictObject({ expectedVersion: version, note }), request.body);
-    const text = checked(() => validateNote(body.note, '取り消しの理由'));
-    const row = checked(() => store.unapproveClaim(claimId, body.expectedVersion, text, user.id, deps.clock()));
-    if (!row) throw notFound();
-    changed();
-    return { claim: claimOf(row, user.id) };
-  });
-
-  app.post('/api/books/claims/pay', async (request) => {
-    const user = editor(request);
-    const body = deps.parse(
-      z.strictObject({
-        paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        moneyAccountId: z.string().regex(ACCOUNT_ID),
-        claims: z.array(z.strictObject({ id: z.string().regex(CLAIM_ID), expectedVersion: version })).min(1).max(BOOKS_LIMITS.settleMax),
-      }),
-      request.body,
-    );
-    if (new Set(body.claims.map((c) => c.id)).size !== body.claims.length) throw new DomainError('validation', '同じ申請が 2 回選ばれています。');
-    const own = body.claims.map((c) => store.claim(c.id)).filter((c) => c?.claimant_id === user.id);
-    if (own.length > 0) throw new DomainError('forbidden', `${own.map((c) => claimNumber(c!.fiscal_year, c!.seq)).join('・')} はご自身の申請です。${NOT_OWN_PAYMENT}`);
-    const money = store.account(body.moneyAccountId);
-    if (!money || money.money !== 1 || money.active !== 1) throw new DomainError('validation', '返金した口座を選び直してください。', { field: 'moneyAccountId' });
-    if (!fiscalRange(yearOf(body.paidOn), startMonth()) || Number.isNaN(Date.parse(`${body.paidOn}T00:00:00Z`))) throw new DomainError('validation', '返金した日を選び直してください。', { field: 'paidOn' });
-    const rows = checked(() => {
-      const owed = claimAccount();
-      return store.payClaims(body.claims, body.paidOn, money.id, (c) => claimPaymentJournal(c, owed, money, body.paidOn, yearOf(body.paidOn)), user.id, deps.clock());
-    });
-    changed();
-    return { claims: claimViews(store, books(), rows, user.id), totalYen: rows.reduce((s, r) => s + r.amount_yen, 0) };
-  });
-
-  app.post('/api/books/claims/:claimId/unpay', async (request) => {
-    const user = editor(request);
-    const { claimId } = deps.parse(claimParams, request.params);
-    const body = deps.parse(z.strictObject({ expectedVersion: version, note }), request.body);
-    const text = checked(() => validateNote(body.note, '取り消しの理由'));
-    // Undoing the payment of one's own claim would put it back among the claims to pay: the same rule as paying it.
-    if (store.claim(claimId)?.claimant_id === user.id) throw new DomainError('forbidden', NOT_OWN_PAYMENT.replace('返金済みにできません', '返金を取り消せません'));
-    const row = checked(() => store.unpayClaim(claimId, body.expectedVersion, text, user.id, deps.clock()));
-    if (!row) throw notFound();
-    changed();
-    return { claim: claimOf(row, user.id) };
-  });
-
   // ---- receipts (領収書): on a claim (its member while it can still change, or the accounting section) or a journal
 
   const receiptWriter = (user: User, ownerKind: 'claim' | 'journal', ownerId: string) => {
@@ -669,12 +475,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       if (!store.journal(ownerId)) throw notFound();
       return;
     }
-    const row = claimRow(ownerId);
-    const own = row.claimant_id === user.id && (row.state === 'submitted' || row.state === 'rejected');
-    if (!own && !can(user, 'accounting.confirm')) {
-      if (row.claimant_id !== user.id && !can(user, 'accounting.view')) throw notFound();
-      throw new DomainError('forbidden', '確認が済んだ申請の領収書は、会計課だけが付け外しできます。');
-    }
+    checkClaimReceiptWrite(ctx, user, ownerId);
   };
 
   void app.register(async (scope) => {
@@ -744,8 +545,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const row = store.receipt(receiptId);
     if (!row || row.removed_at !== null) throw notFound();
     if (row.owner_kind === 'claim') {
-      const c = store.claim(row.owner_id);
-      if (!c || (c.claimant_id !== user.id && !can(user, 'accounting.view'))) throw notFound();
+      if (!canReadClaimReceipt(ctx, user, row.owner_id)) throw notFound();
     } else if (!can(user, 'accounting.view')) throw notFound();
     let data: Buffer;
     try {
@@ -1209,4 +1009,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     await sheets.run();
     return sheetsStatus();
   });
+
+  // ---- each part's own routes (claims/, and the parts added to BOOKS_ROUTE_MODULES)
+
+  for (const register of BOOKS_ROUTE_MODULES) register(app, ctx);
 }

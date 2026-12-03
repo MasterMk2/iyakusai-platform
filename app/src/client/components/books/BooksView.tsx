@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { BooksMe, BooksSummary } from '../../../shared/books';
 import type { PaymentsMe } from '../../../shared/payments';
 import { api } from '../../api';
@@ -7,6 +7,7 @@ import { LoadStatus } from '../LoadStatus';
 import { AccountingView } from '../payments/AccountingView';
 import { ClaimsSection } from './ClaimsSection';
 import { CurrentYearContext } from './common';
+import { FeatureSwitches } from './FeatureSwitches';
 import { LedgerSection } from './LedgerSection';
 import { ReportsSection } from './ReportsSection';
 import { BooksSettingsSection } from './SettingsSection';
@@ -20,22 +21,72 @@ import './books.css';
 // waiting for the accounting section (claims to check, deposits to book, entries not yet sent to 弥生).
 // One year for the whole tab (2026-12-03): the payments screen takes it too, and every year picker lists the years
 // around this fiscal year (CurrentYearContext), so a year looked at elsewhere is the year shown here.
+// The sections are one list (2026-12-03, P0a): each part of 会計 adds its own line to BOOKS_SECTIONS below.
 
-export type BooksSection = 'claims' | 'ledger' | 'reports' | 'payments' | 'yayoi' | 'settings';
-const SECTIONS: BooksSection[] = ['claims', 'ledger', 'reports', 'payments', 'yayoi', 'settings'];
+/** A section's key: the URL (#/books/<key>) and the switch's test id (books-section-<key>). */
+export type BooksSection = string;
 
-export function parseBooksSection(value: string | undefined): BooksSection | null {
-  return SECTIONS.includes(value as BooksSection) ? (value as BooksSection) : null;
+/** What a section's screen gets. */
+export interface BooksSectionProps {
+  me: BooksMe;
+  year: number;
+  onYear: (year: number) => void;
+  /** The summary of the year (会計を見る only; null before it is read or without the permission). */
+  summary: BooksSummary | null;
+  /** After a write: the counts and the summary are read again. */
+  onChanged: () => void;
+  /** The payments screen's permissions (入金確認), once read. */
+  payments: PaymentsMe | null;
 }
 
-const LABELS: Record<BooksSection, string> = {
-  claims: '立替精算',
-  ledger: '帳簿',
-  reports: '残高と予算',
-  payments: '入金確認',
-  yayoi: '弥生',
-  settings: '科目と設定',
-};
+export interface BooksSectionDef {
+  key: BooksSection;
+  /** The name on the switch. */
+  label: string;
+  /** Who sees it (the server checks every request again). */
+  visible: (me: BooksMe, payments: PaymentsMe | null) => boolean;
+  /** A part that is switched on one by one (books-features.ts): hidden while off. */
+  feature?: string;
+  /** The count on the switch (nothing at 0), and what it counts, for the screen reader. */
+  count?: (summary: BooksSummary) => number;
+  countMeaning?: string;
+  render: (p: BooksSectionProps) => ReactNode;
+}
+
+/**
+ * The sections in the order of the switch. A part adds one entry, e.g.
+ * `{ key: 'cash', label: '現金出納帳', feature: 'cash', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '…', render: (p) => <CashSection {...p} /> },`
+ */
+const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
+  { key: 'claims', label: '立替精算', visible: () => true, count: (s) => s.claimsWaiting, countMeaning: '確認待ち', render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'ledger', label: '帳簿', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
+  { key: 'reports', label: '残高と予算', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
+  {
+    key: 'payments',
+    label: '入金確認',
+    visible: (me, payments) => me.canView && payments?.canView === true,
+    render: (p) => p.payments && <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />,
+  },
+  { key: 'yayoi', label: '弥生', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  {
+    key: 'settings',
+    label: '科目と設定',
+    visible: (me) => me.canView,
+    render: (p) => (
+      <>
+        <BooksSettingsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} />
+        <FeatureSwitches me={p.me} onChanged={p.onChanged} />
+      </>
+    ),
+  },
+];
+
+export function parseBooksSection(value: string | undefined): BooksSection | null {
+  return BOOKS_SECTIONS.some((s) => s.key === value) ? (value as BooksSection) : null;
+}
+
+/** Whether a part is switched on for this person's screens (an answer without the switches: off). */
+const switchedOn = (me: BooksMe, feature: string) => (me.features as Record<string, boolean> | undefined)?.[feature] === true;
 
 export function BooksView({ section, onSection }: { section: BooksSection | null; onSection: (section: BooksSection) => void }) {
   const loadMe = useCallback((signal: AbortSignal) => api<BooksMe>('GET', '/api/books/me', undefined, signal), []);
@@ -72,39 +123,35 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
     );
   }
   const who = me.data;
-  const available = SECTIONS.filter((s) => (s === 'claims' ? true : s === 'yayoi' ? who.canEdit : s === 'payments' ? who.canView && payments?.canView === true : who.canView));
-  const current: BooksSection = section && available.includes(section) ? section : who.canView ? 'ledger' : 'claims';
-  const counts: Partial<Record<BooksSection, number>> = summary
-    ? { claims: summary.claimsWaiting, ledger: summary.depositsToBook, yayoi: summary.yayoi.unexported + summary.yayoi.changedAfterExport }
-    : {};
-  // What each count is, for the reader that hears it (the number alone is shown).
-  const countMeaning: Partial<Record<BooksSection, string>> = { claims: '確認待ち', ledger: '帳簿に入れる入金', yayoi: '弥生へ書き出す・直す仕訳' };
+  const available = BOOKS_SECTIONS.filter((s) => s.visible(who, payments) && (!s.feature || switchedOn(who, s.feature)));
+  const current: BooksSection = section && available.some((s) => s.key === section) ? section : who.canView ? 'ledger' : 'claims';
+  const shown = BOOKS_SECTIONS.find((s) => s.key === current);
+  const props: BooksSectionProps = { me: who, year: shownYear, onYear: setYear, summary, onChanged: changed, payments };
 
   return (
     <CurrentYearContext.Provider value={who.fiscalYear}>
       <main className="main books-view" data-testid="books">
         {available.length > 1 && (
           <nav className="books-sections filter-chips" aria-label="会計の画面">
-            {available.map((s) => (
-              <button key={s} type="button" className="filter-chip" aria-pressed={current === s} onClick={() => onSection(s)} data-testid={`books-section-${s}`}>
-                {LABELS[s]}
-                {counts[s] ? (
-                  <span className="option-count" title={`${countMeaning[s]} ${counts[s]} 件`}>
-                    {' '}
-                    <span aria-hidden="true">{counts[s]}</span>
-                    <span className="sr-only">（{countMeaning[s]} {counts[s]} 件）</span>
-                  </span>
-                ) : null}
-              </button>
-            ))}
+            {available.map((s) => {
+              // What each count is, for the reader that hears it (the number alone is shown).
+              const count = summary && s.count ? s.count(summary) : 0;
+              return (
+                <button key={s.key} type="button" className="filter-chip" aria-pressed={current === s.key} onClick={() => onSection(s.key)} data-testid={`books-section-${s.key}`}>
+                  {s.label}
+                  {count ? (
+                    <span className="option-count" title={`${s.countMeaning} ${count} 件`}>
+                      {' '}
+                      <span aria-hidden="true">{count}</span>
+                      <span className="sr-only">（{s.countMeaning} {count} 件）</span>
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </nav>
         )}
-        {current === 'claims' && <ClaimsSection me={who} year={shownYear} onYear={setYear} onChanged={changed} />}
-        {current === 'ledger' && <LedgerSection me={who} year={shownYear} onYear={setYear} summary={summary} onChanged={changed} />}
-        {current === 'reports' && <ReportsSection me={who} year={shownYear} onYear={setYear} summary={summary} onChanged={changed} />}
-        {current === 'payments' && payments && <AccountingView me={payments} year={shownYear} onYear={setYear} currentYear={who.fiscalYear} title="入金確認" />}
-        {current === 'yayoi' && <YayoiSection year={shownYear} onYear={setYear} onChanged={changed} />}
-        {current === 'settings' && <BooksSettingsSection me={who} year={shownYear} onYear={setYear} summary={summary} onChanged={changed} />}
+        {shown && <Fragment key={shown.key}>{shown.render(props)}</Fragment>}
       </main>
     </CurrentYearContext.Provider>
   );
