@@ -152,9 +152,11 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
     const viewer = deps.viewer(request);
     if (!runtime || !viewer) return { enabled: false, canEdit: false, canPublish: false, canAdminister: false, editorUrl: null, siteUrl: null };
     const access = accessNow();
-    // The tab lists the posts: publishing there is publishing posts. Without kinds of their own both are the whole site's.
+    // The tab lists the posts and the site's pages (2026-12-03): publishing there is publishing posts. Without kinds of
+    // their own all of them are the whole site's.
     const canEdit = canEditAnything(access, viewer);
     const posts = scopeRights(access, viewer, 'posts');
+    const sitePages = scopeRights(access, viewer, 'pages');
     return {
       enabled: true,
       canEdit,
@@ -162,7 +164,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
       canAdminister: viewer.user.canManageAccess,
       editorUrl: canEdit ? `${P}/editor/posts.html` : null,
       siteUrl: canEdit ? runtime.config.siteUrl : null,
-      ...(Object.keys(access.scopes ?? {}).length > 0 ? { canEditPosts: posts.canEdit } : {}),
+      ...(Object.keys(access.scopes ?? {}).length > 0 ? { canEditPosts: posts.canEdit, canEditPages: sitePages.canEdit } : {}),
     };
   });
   if (!runtime) return;
