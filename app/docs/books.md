@@ -9,6 +9,7 @@
 - `app/src/server/books/`：保存、API、弥生のファイル、スプレッドシート、デモ
 - `app/src/shared/books.ts`：入力の検査、科目の種類、型
 - `app/src/client/components/books/`：画面
+- 単式への作り直し（2026-12・作業中）：古い仕訳を単式の取引に直す計画と下見は [books-p1.md](books-p1.md)
 
 会計の機能ごとの置き場所と、新しい機能の足し方（経路・画面の区画・表・機能の切り替え・デモ・バックアップの件数・本人以外の確認）は [books-p0a.md](books-p0a.md)（2026-12-03 から。立替精算は `app/src/server/books/claims/`）。
 
