@@ -97,13 +97,6 @@
 .books-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; padding-left: 24px; }
 .books-sum-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 12px; }
 .books-sum-fields input, .books-sum-fields select { width: 100%; }
-/* 返金先 (2026-12-03): the account's line under the member's name, the transfer file next to the sum. */
-.books-owed-head .books-refund-line { font-weight: 400; overflow-wrap: anywhere; }
-.books-transfer { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 4px 0 8px; }
-.books-transfer .hint { margin: 0; flex: 1 1 260px; }
-/* A code and its name side by side on a wide screen (金融機関コード・金融機関名), one above the other on a phone. */
-.books-refund-pair { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 0 12px; align-items: start; }
-@media (max-width: 680px) { .books-refund-pair { grid-template-columns: minmax(0, 1fr); } }
 
 .books-deposit { display: grid; gap: 0; }
 .books-deposit-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; padding: 0 4px 10px 40px; }

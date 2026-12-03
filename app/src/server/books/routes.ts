@@ -19,7 +19,6 @@ import {
   PREAPPROVAL_ABOVE_YEN,
   RECEIPT_ID,
   receiptName,
-  refundLine,
   sniffReceiptType,
   tokyoDate,
   validateAccount,
@@ -27,7 +26,6 @@ import {
   validateClaim,
   validateEntry,
   validateNote,
-  validateRefundAccount,
   validateSettings,
   yen,
   type AccountBook,
@@ -44,8 +42,6 @@ import {
   type JournalList,
   type JournalView,
   type OpeningRow,
-  type RefundAccountView,
-  type RefundSummary,
   type SheetsStatus,
   type YayoiExportPlan,
   type YayoiImportResponse,
@@ -61,7 +57,7 @@ import { HttpError } from '../http/http-error.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import type { PaymentsStore } from '../payments/store.js';
 import { SHEETS_FAILURE_LABELS, type SheetsSync } from './sheets.js';
-import { BooksRefused, claimNumber, journalNumber, type AccountRow, type RefundAccountRow, type BooksRefusal, type BooksStore, type ClaimRow, type HistoryRow, type NewJournal, type NewLine } from './store.js';
+import { BooksRefused, claimNumber, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type ClaimRow, type HistoryRow, type NewJournal, type NewLine } from './store.js';
 import {
   accountTotals,
   accountView,
@@ -493,81 +489,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   };
   const spendingAccounts = (): AccountView[] => accountViews().filter((a) => a.active && a.kind === 'expense');
 
-  // ---- refund accounts (返金先, 2026-12-03): the member's own, and what a claim's screens show of it
-
-  const refundInput = (r: RefundAccountRow) => ({
-    method: r.method,
-    bankCode: r.bank_code,
-    bankName: r.bank_name,
-    branchCode: r.branch_code,
-    branchName: r.branch_name,
-    accountType: r.account_type,
-    accountNumber: r.account_number,
-    holder: r.holder,
-  });
-  const refundView = (r: RefundAccountRow): RefundAccountView => ({ ...refundInput(r), version: r.version, updatedAt: r.updated_at });
-  /** The account's line goes to its member and to 会計の確定 only; 会計を見る learns whether one is there. */
-  const refundSummary = (claimantId: string, viewer: User): RefundSummary => {
-    const r = store.refundAccount(claimantId);
-    const line = r ? refundLine(refundInput(r)) : null;
-    return { method: r?.method ?? null, registered: line !== null, line: claimantId === viewer.id || can(viewer, 'accounting.confirm') ? line : null };
-  };
-
-  app.get('/api/books/refund-account', async (request): Promise<{ account: RefundAccountView | null }> => {
-    const user = member(request);
-    const r = store.refundAccount(user.id);
-    return { account: r ? refundView(r) : null };
-  });
-
-  app.put('/api/books/refund-account', async (request): Promise<{ account: RefundAccountView }> => {
-    const user = member(request);
-    const body = deps.parse(z.strictObject({ expectedVersion: z.number().int().min(0), account: z.unknown() }), request.body);
-    const input = checked(() => validateRefundAccount(body.account));
-    const row = checked(() => store.setRefundAccount(user.id, body.expectedVersion, input, user.id, deps.clock()));
-    return { account: refundView(row) };
-  });
-
-  /**
-   * GMO あおぞらネット銀行's bulk transfer file (総合振込, CSV 当社所定: Shift_JIS, no header, one line a transfer:
-   * bank code, branch code, kind, number, holder, amount, and two empty optional fields) for claims waiting to be paid
-   * back, one line for each member (their claims added up). Every claim must be waiting (返金待ち), not one's own,
-   * and its member must take the money by transfer to a registered account; otherwise nothing is made, and the reason
-   * names the claims. Making the file changes nothing: the claims are marked paid back (返金済みにする) after the
-   * transfer.
-   */
-  app.get('/api/books/claims/transfer-file', async (request, reply: FastifyReply) => {
-    const user = editor(request);
-    const q = deps.parse(z.strictObject({ claims: z.string().max(2000) }), request.query);
-    const ids = [...new Set(q.claims.split(',').filter(Boolean))];
-    if (ids.length === 0 || ids.length > BOOKS_LIMITS.settleMax || ids.some((id) => !CLAIM_ID.test(id))) throw new DomainError('validation', '返金する申請を選び直してください。');
-    const rows = ids.map((id) => store.claim(id));
-    const problems: string[] = [];
-    const byMember = new Map<string, { account: RefundAccountRow; amountYen: number }>();
-    for (const c of rows) {
-      if (!c) throw notFound();
-      const number = claimNumber(c.fiscal_year, c.seq);
-      if (c.state !== 'approved') problems.push(`${number}（返金待ちではない）`);
-      else if (c.claimant_id === user.id) problems.push(`${number}（ご自身の申請）`);
-      else {
-        const account = store.refundAccount(c.claimant_id);
-        if (!account || account.method !== 'transfer' || !account.bank_code) problems.push(`${number}（${c.claimant_name}さんは${account?.method === 'cash' ? '現金で受け取る' : '返金先が未登録'}）`);
-        else {
-          const o = byMember.get(c.claimant_id) ?? { account, amountYen: 0 };
-          o.amountYen += c.amount_yen;
-          byMember.set(c.claimant_id, o);
-        }
-      }
-    }
-    if (problems.length > 0) throw new DomainError('validation', `次の申請は振込のファイルに入れられません：${problems.join('、')}`);
-    const lines = [...byMember.values()].map(({ account: a, amountYen }) => [a.bank_code, a.branch_code, String(a.account_type), a.account_number, a.holder, String(amountYen), '', ''].join(','));
-    const stamp = tokyoDate(deps.now()).replace(/-/g, '');
-    reply.header('Content-Type', 'text/csv; charset=shift_jis');
-    reply.header('Content-Disposition', attachmentDisposition(`総合振込_立替精算_${stamp}.csv`, `transfer_${stamp}.csv`));
-    reply.header('Cache-Control', 'no-store');
-    return reply.send(encodeShiftJis(lines.map((l) => `${l}\r\n`).join('')));
-  });
-
-  app.get('/api/books/claims', async (request): Promise<ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null; refunds: Record<string, RefundSummary> | null }> => {
+  app.get('/api/books/claims', async (request): Promise<ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null }> => {
     const user = member(request);
     const q = deps.parse(yearQuery, request.query);
     const fiscalYear = q.fiscalYear ?? thisYear();
@@ -594,8 +516,6 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       }
       owed = [...by.values()].sort((x, y) => x.claimantName.localeCompare(y.claimantName, 'ja'));
     }
-    const claimants = new Set([...(submitted ?? []), ...(approved ?? [])].map((c) => c.claimantId));
-    const refunds = sees ? Object.fromEntries([...claimants].map((id) => [id, refundSummary(id, user)])) : null;
     return {
       fiscalYear,
       mine,
@@ -603,7 +523,6 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       approved,
       closed,
       owed,
-      refunds,
       accounts: spendingAccounts(),
       departments: departmentsOf(user),
       preapprovalAboveYen: PREAPPROVAL_ABOVE_YEN,
@@ -614,7 +533,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   app.get('/api/books/claims/:claimId', async (request) => {
     const { claimId } = deps.parse(claimParams, request.params);
     const { user, row } = claimReader(request, claimId);
-    return { claim: claimOf(row, user.id), history: store.history('claim', claimId).map(historyView), refund: refundSummary(row.claimant_id, user) };
+    return { claim: claimOf(row, user.id), history: store.history('claim', claimId).map(historyView) };
   });
 
   const claimInput = (raw: unknown) => {
