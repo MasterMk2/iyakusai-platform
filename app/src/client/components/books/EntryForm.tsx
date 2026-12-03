@@ -37,11 +37,15 @@ function AccountOptions({ accounts, first }: { accounts: AccountView[]; first: A
   );
 }
 
-export function EntryForm({ accounts, editing, onSaved, onCancel }: { accounts: AccountView[]; editing: JournalView | null; onSaved: (journal: JournalView) => void; onCancel: () => void }) {
-  const start: EntryInput | null = editing?.entry ?? null;
+/**
+ * `preset` fills a new entry (2026-12-03): the account of the cash book opened (現金出納帳 → 記帳する starts on 現金), or
+ * the difference of a cash count. An entry being changed starts from itself.
+ */
+export function EntryForm({ accounts, editing, preset, onSaved, onCancel }: { accounts: AccountView[]; editing: JournalView | null; preset?: Partial<EntryInput>; onSaved: (journal: JournalView) => void; onCancel: () => void }) {
+  const start: Partial<EntryInput> | null = editing?.entry ?? preset ?? null;
   const [form, setForm] = useState<Form>(start?.form ?? 'expense');
   const [date, setDate] = useState(start?.date ?? todayInJapan());
-  const [amount, setAmount] = useState(start ? String(start.amountYen) : '');
+  const [amount, setAmount] = useState(start?.amountYen ? String(start.amountYen) : '');
   const [moneyId, setMoneyId] = useState(start?.moneyAccountId ?? '');
   const [accountId, setAccountId] = useState(start?.accountId ?? '');
   const [toId, setToId] = useState(start?.toMoneyAccountId ?? '');

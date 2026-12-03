@@ -14,6 +14,7 @@ import {
   type EntryInput,
   type JournalSource,
   type ReceiptType,
+  type CashCountInput,
   type RefundAccountInput,
   type RefundAccountType,
   type RefundMethod,
@@ -172,6 +173,20 @@ CREATE TABLE IF NOT EXISTS refund_accounts(
   updated_at TEXT NOT NULL,
   updated_by TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cash_counts(
+  id TEXT PRIMARY KEY,
+  client_token TEXT UNIQUE,
+  account_id TEXT NOT NULL,
+  counted_on TEXT NOT NULL,
+  counted_yen INTEGER NOT NULL,
+  book_yen INTEGER NOT NULL,
+  denominations_json TEXT,
+  witnesses TEXT NOT NULL,
+  note TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  created_by TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cash_counts_account ON cash_counts(account_id, counted_on);
 CREATE TABLE IF NOT EXISTS history(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   subject TEXT NOT NULL,
@@ -257,6 +272,20 @@ export interface RefundAccountRow {
   version: number;
   updated_at: string;
   updated_by: string;
+}
+
+/** A count of the cash (実査, 2026-12-03): what was in the safe, and the book's balance of that day when it was kept. */
+export interface CashCountRow {
+  id: string;
+  account_id: string;
+  counted_on: string;
+  counted_yen: number;
+  book_yen: number;
+  denominations: Record<string, number> | null;
+  witnesses: string;
+  note: string;
+  created_at: string;
+  created_by: string;
 }
 
 export interface ClaimRow {
@@ -376,6 +405,22 @@ const lineRow = (raw: unknown): LineRow => {
   num(r, 'line_no', 'amount_yen');
   return r as unknown as LineRow;
 };
+const cashCountRow = (raw: unknown): CashCountRow => {
+  const r = raw as Record<string, unknown>;
+  return {
+    id: String(r.id),
+    account_id: String(r.account_id),
+    counted_on: String(r.counted_on),
+    counted_yen: Number(r.counted_yen),
+    book_yen: Number(r.book_yen),
+    denominations: r.denominations_json ? (JSON.parse(String(r.denominations_json)) as Record<string, number>) : null,
+    witnesses: String(r.witnesses),
+    note: String(r.note),
+    created_at: String(r.created_at),
+    created_by: String(r.created_by),
+  };
+};
+
 const refundAccountRow = (raw: unknown): RefundAccountRow => {
   const r = raw as Record<string, unknown>;
   return {
@@ -775,6 +820,36 @@ export class BooksStore {
   claim(id: string): ClaimRow | null {
     const raw = this.db.prepare('SELECT * FROM claims WHERE id=?').get(id);
     return raw ? claimRow(raw) : null;
+  }
+
+  // ---- counting the cash (実査)
+
+  /** An account's balance at the end of a day: its opening of the fiscal year and the journals up to that day. */
+  balanceOn(accountId: string, fiscalYear: number, day: string): number {
+    const opening = this.openings(fiscalYear).reduce((s, o) => s + (o.account_id === accountId ? o.amount_yen : 0), 0);
+    const r = this.db
+      .prepare("SELECT COALESCE(SUM(CASE WHEN l.side='debit' THEN l.amount_yen ELSE -l.amount_yen END), 0) AS n FROM lines l JOIN journals j ON j.id=l.journal_id WHERE j.fiscal_year=? AND j.voided=0 AND j.date<=? AND l.account_id=?")
+      .get(fiscalYear, day, accountId) as { n: number };
+    return opening + Number(r.n);
+  }
+
+  /** Keeps a count (the same token again returns the first one). */
+  addCashCount(input: CashCountInput, bookYen: number, token: string, actor: string, now: string): CashCountRow {
+    return this.tx(() => {
+      const again = this.db.prepare('SELECT * FROM cash_counts WHERE client_token=?').get(token);
+      if (again) return cashCountRow(again);
+      const id = newId('cc');
+      this.db
+        .prepare('INSERT INTO cash_counts(id, client_token, account_id, counted_on, counted_yen, book_yen, denominations_json, witnesses, note, created_at, created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+        .run(id, token, input.accountId, input.countedOn, input.countedYen, bookYen, input.denominations ? JSON.stringify(input.denominations) : null, input.witnesses, input.note, now, actor);
+      this.addHistory('cash_count', id, actor, now, 'cash_counted', { accountId: input.accountId, countedYen: input.countedYen, bookYen });
+      return cashCountRow(this.db.prepare('SELECT * FROM cash_counts WHERE id=?').get(id));
+    });
+  }
+
+  /** The counts of an account, the latest first. */
+  cashCounts(accountId: string, limit = 50): CashCountRow[] {
+    return this.db.prepare('SELECT * FROM cash_counts WHERE account_id=? ORDER BY counted_on DESC, created_at DESC LIMIT ?').all(accountId, limit).map(cashCountRow);
   }
 
   // ---- refund accounts (返金先)

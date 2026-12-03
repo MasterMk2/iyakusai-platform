@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BOOKS_LIMITS, yen, type AccountView, type BooksHistoryView, type BooksMe, type BooksSettings, type BooksSummary, type JournalList, type JournalView } from '../../../shared/books';
+import { BOOKS_LIMITS, yen, type AccountView, type BooksHistoryView, type BooksMe, type BooksSettings, type BooksSummary, type CashCountView, type EntryInput, type JournalList, type JournalView } from '../../../shared/books';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { changeYen, Facts, failureOf, History, Receipts, signedYen, YearSelect } from './common';
+import { CashCountPane } from './CashCount';
 import { DepositsPane } from './DepositsPane';
 import { EntryForm } from './EntryForm';
 
@@ -13,7 +14,7 @@ import { EntryForm } from './EntryForm';
 // next to the list; an entry opens with its lines, its receipts and its history. 入金から記帳 books the deposits the
 // payments screen confirmed.
 
-type Pane = { kind: 'none' } | { kind: 'journal'; id: string } | { kind: 'new' } | { kind: 'edit'; journal: JournalView } | { kind: 'deposits' };
+type Pane = { kind: 'none' } | { kind: 'journal'; id: string } | { kind: 'new'; preset?: Partial<EntryInput> } | { kind: 'edit'; journal: JournalView } | { kind: 'deposits' } | { kind: 'count' };
 
 export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; summary: BooksSummary | null; onChanged: () => void }) {
   const [typed, setTyped] = useState('');
@@ -67,6 +68,9 @@ export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: Bo
   const book = data?.account ?? null;
   const filtered = q !== '' || accountId !== '' || voided;
   const moneyAccounts = accounts.filter((a) => a.money);
+  // With a cash book open (an account of 口座 chosen), a new entry starts on that account (2026-12-03): 現金出納帳 →
+  // 記帳する is the cash book's own entry.
+  const newPreset: Partial<EntryInput> | undefined = book?.money ? { moneyAccountId: book.accountId } : undefined;
   const otherAccounts = accounts.filter((a) => !a.money);
 
   const row = (j: JournalView) => {
@@ -117,15 +121,43 @@ export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: Bo
         <>
           {back}
           <EntryForm
-            key={pane.kind === 'edit' ? pane.journal.id : `new-${refresh}`}
+            key={pane.kind === 'edit' ? pane.journal.id : `new-${refresh}-${JSON.stringify(pane.preset ?? {})}`}
             accounts={accounts}
             editing={pane.kind === 'edit' ? pane.journal : null}
+            preset={pane.kind === 'new' ? pane.preset : undefined}
             onSaved={(journal) => {
               reload();
               setPane({ kind: 'journal', id: journal.id });
               setNotice({ text: `${journal.number} を${pane.kind === 'edit' ? '直しました' : '記帳しました'}（${yen(journal.amountYen)}）。`, again: pane.kind === 'new' });
             }}
             onCancel={() => setPane(pane.kind === 'edit' ? { kind: 'journal', id: pane.journal.id } : { kind: 'none' })}
+          />
+        </>
+      );
+    }
+    if (pane.kind === 'count') {
+      if (!book?.money) {
+        return (
+          <>
+            {back}
+            <p className="hint">「口座・科目」で現金などの口座を選ぶと、実査を記録できます。</p>
+          </>
+        );
+      }
+      return (
+        <>
+          {back}
+          <CashCountPane
+            accountId={book.accountId}
+            accountTitle={book.title}
+            canEdit={me.canEdit}
+            onCounted={() => onChanged()}
+            onBookDifference={(c: CashCountView) =>
+              open({
+                kind: 'new',
+                preset: { form: c.differenceYen > 0 ? 'income' : 'expense', amountYen: Math.abs(c.differenceYen), moneyAccountId: c.accountId, date: c.countedOn, memo: `実査の差額（${c.countedOn}）` },
+              })
+            }
           />
         </>
       );
@@ -170,7 +202,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: Bo
           />
           {me.canEdit && (
             <>
-              <button type="button" onClick={() => open({ kind: 'new' })} data-testid="ledger-new">
+              <button type="button" onClick={() => open({ kind: 'new', preset: newPreset })} data-testid="ledger-new">
                 記帳する
               </button>
               <button type="button" className="secondary" onClick={() => open({ kind: 'deposits' })} data-testid="ledger-deposits">
@@ -203,7 +235,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: Bo
         <p className="status ok" role="status">
           {notice.text}
           {notice.again && (
-            <button type="button" className="secondary" onClick={() => open({ kind: 'new' })}>
+            <button type="button" className="secondary" onClick={() => open({ kind: 'new', preset: newPreset })}>
               続けて記帳する
             </button>
           )}
@@ -257,6 +289,11 @@ export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: Bo
                   残高 <strong className="pay-amount">{yen(book.closingYen)}</strong>
                 </span>
                 {book.money && <span className="hint">手元の現金や通帳の残高と見比べてください</span>}
+                {book.money && (
+                  <button type="button" className="secondary" onClick={() => open({ kind: 'count' })} data-testid="ledger-cash-count">
+                    {me.canEdit ? '実査を記録する' : '実査の記録'}
+                  </button>
+                )}
               </p>
             )}
             <p className="hint">{data.total} 件</p>

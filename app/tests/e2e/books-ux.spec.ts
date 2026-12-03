@@ -197,6 +197,34 @@ test('a claim form keeps the receipts of two picks, each can be taken off, and t
   await expect(pane.locator('.books-receipt-photo img')).toBeVisible();
 });
 
+test('the cash book: 記帳する starts on the account opened, a count by pieces adds up, and its difference can be booked', async ({ page }) => {
+  await openBooks(page, 'u-editor-c', 'ledger');
+  await page.getByTestId('ledger-account').selectOption({ label: '現金' });
+  await expect(page.getByTestId('ledger-book')).toContainText('現金');
+  await page.getByTestId('ledger-new').click();
+  await expect(page.getByTestId('entry-money').locator('option:checked')).toHaveText('現金');
+  await page.getByTestId('entry-form').getByRole('button', { name: 'やめる' }).click();
+
+  await page.getByTestId('ledger-cash-count').click();
+  const form = page.getByTestId('cash-count-form');
+  await form.getByTestId('cash-piece-10000').fill('2');
+  await form.getByTestId('cash-piece-500').fill('３');
+  await form.getByTestId('cash-piece-1').fill('7');
+  await expect(form.getByTestId('cash-count-sum')).toHaveText('合計 21,507円');
+  // The total alone: 1 yen, never the book's balance, so there is a difference to book.
+  await form.getByTestId('cash-count-total-way').check();
+  await form.getByTestId('cash-count-total').fill('1');
+  await form.getByTestId('cash-count-submit').click();
+  const result = page.getByTestId('cash-count-result');
+  await expect(result).toContainText('数えた額 1円');
+  await expect(result).toContainText('現金が帳簿より少ない');
+  await expect(page.getByTestId('cash-count-list').locator('tbody tr').first()).toContainText('1円');
+  await result.getByTestId('cash-count-book').click();
+  await expect(page.getByTestId('entry-money').locator('option:checked')).toHaveText('現金');
+  await expect(page.getByTestId('entry-memo')).toHaveValue(/^実査の差額（\d{4}-\d{2}-\d{2}）$/);
+  await expect(page.locator('input[name="entry-form"]:checked')).toHaveValue('expense');
+});
+
 test('記帳 offers the committee departments in 部局 and still takes another name', async ({ page }) => {
   await openBooks(page, 'u-editor-c', 'ledger');
   await page.getByTestId('ledger-new').click();

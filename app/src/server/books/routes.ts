@@ -26,6 +26,7 @@ import {
   validateBudget,
   validateClaim,
   validateEntry,
+  validateCashCount,
   validateNote,
   validateRefundAccount,
   validateSettings,
@@ -43,6 +44,7 @@ import {
   type DepositToBook,
   type JournalList,
   type JournalView,
+  type CashCountView,
   type OpeningRow,
   type RefundAccountView,
   type RefundSummary,
@@ -61,7 +63,7 @@ import { HttpError } from '../http/http-error.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import type { PaymentsStore } from '../payments/store.js';
 import { SHEETS_FAILURE_LABELS, type SheetsSync } from './sheets.js';
-import { BooksRefused, claimNumber, journalNumber, type AccountRow, type RefundAccountRow, type BooksRefusal, type BooksStore, type ClaimRow, type HistoryRow, type NewJournal, type NewLine } from './store.js';
+import { BooksRefused, claimNumber, journalNumber, type AccountRow, type CashCountRow, type RefundAccountRow, type BooksRefusal, type BooksStore, type ClaimRow, type HistoryRow, type NewJournal, type NewLine } from './store.js';
 import {
   accountTotals,
   accountView,
@@ -492,6 +494,45 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     return { user, row };
   };
   const spendingAccounts = (): AccountView[] => accountViews().filter((a) => a.active && a.kind === 'expense');
+
+  // ---- counting the cash (実査, 2026-12-03): a count of a money account (the safe), beside the book's balance of that day
+
+  const cashCountView = (r: CashCountRow): CashCountView => {
+    const a = store.account(r.account_id);
+    return {
+      id: r.id,
+      accountId: r.account_id,
+      accountTitle: a ? accountTitle(a) : '（科目が見つかりません）',
+      countedOn: r.counted_on,
+      countedYen: r.counted_yen,
+      denominations: r.denominations,
+      witnesses: r.witnesses,
+      note: r.note,
+      bookYen: r.book_yen,
+      differenceYen: r.counted_yen - r.book_yen,
+      createdAt: r.created_at,
+      createdByName: nameOf(r.created_by),
+    };
+  };
+
+  app.get('/api/books/cash-counts', async (request): Promise<{ counts: CashCountView[] }> => {
+    viewer(request);
+    const q = deps.parse(z.strictObject({ accountId: z.string().regex(ACCOUNT_ID) }), request.query);
+    return { counts: store.cashCounts(q.accountId).map(cashCountView) };
+  });
+
+  app.post('/api/books/cash-counts', async (request, reply) => {
+    const user = editor(request);
+    const body = deps.parse(z.strictObject({ clientToken: token, count: z.unknown() }), request.body);
+    const input = checked(() => validateCashCount(body.count));
+    const a = store.account(input.accountId);
+    if (!a || a.money !== 1 || a.active !== 1) throw new DomainError('validation', '数えた口座には「口座（現金・預金）」の科目を選んでください。', { field: 'accountId' });
+    if (input.countedOn > today()) throw new DomainError('validation', '数えた日に、まだ来ていない日は選べません。', { field: 'countedOn' });
+    const bookYen = store.balanceOn(a.id, fiscalYearOf(input.countedOn, startMonth()), input.countedOn);
+    const row = store.addCashCount(input, bookYen, body.clientToken, user.id, deps.clock());
+    reply.code(201);
+    return { count: cashCountView(row) };
+  });
 
   // ---- refund accounts (返金先, 2026-12-03): the member's own, and what a claim's screens show of it
 

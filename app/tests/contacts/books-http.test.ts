@@ -372,6 +372,41 @@ describe('books: reimbursement claims (立替精算)', () => {
     expect(refused.json.message).toContain('TK-2026-001（合成 太郎さんは現金で受け取る）');
   });
 
+  it('keeps a count of the cash beside the book’s balance of that day, from the pieces or the total; only 会計の確定 records one', async () => {
+    await build();
+    const { chair, accountant, id } = await setUpBooks();
+    const viewer = await signIn(OTHER, '21000003');
+    await grant(chair.cookie, { userId: viewer.id }, 'accounting.view');
+    const book = (e: Record<string, unknown>) => call('POST', '/api/books/journals', { cookie: accountant.cookie, body: { clientToken: token(), entry: entry(e) } });
+    expect((await book({ form: 'income', date: '2025-07-01', amountYen: 10_000, moneyAccountId: id('現金'), accountId: id('雑収入') })).status).toBe(201);
+    expect((await book({ form: 'expense', date: '2025-07-10', amountYen: 1_500, moneyAccountId: id('現金'), accountId: id('消耗品費') })).status).toBe(201);
+    expect((await book({ form: 'expense', date: '2025-07-20', amountYen: 700, moneyAccountId: id('現金'), accountId: id('消耗品費') })).status).toBe(201);
+
+    // On 7/15 the book has 8,500: the 7/20 entry comes after.
+    const counted = await call('POST', '/api/books/cash-counts', { cookie: accountant.cookie, body: { clientToken: 'cash-count-token-0001', count: { accountId: id('現金'), countedOn: '2025-07-15', denominations: { 5000: 1, 1000: 3, 100: 4 }, witnesses: '合成 次郎', note: '' } } });
+    expect(counted.status).toBe(201);
+    expect(counted.json.count).toMatchObject({ countedYen: 8_400, bookYen: 8_500, differenceYen: -100, denominations: { 5000: 1, 1000: 3, 100: 4 }, witnesses: '合成 次郎' });
+    // The same token again returns the first count.
+    const again = await call('POST', '/api/books/cash-counts', { cookie: accountant.cookie, body: { clientToken: 'cash-count-token-0001', count: { accountId: id('現金'), countedOn: '2025-07-15', countedYen: 1, witnesses: '', note: '' } } });
+    expect(again.json.count.id).toBe(counted.json.count.id);
+    const total = await call('POST', '/api/books/cash-counts', { cookie: accountant.cookie, body: { clientToken: token(), count: { accountId: id('現金'), countedOn: '2025-07-31', countedYen: 7_800, witnesses: '', note: '' } } });
+    expect(total.json.count).toMatchObject({ bookYen: 7_800, differenceYen: 0, denominations: null });
+
+    const listed = await call('GET', `/api/books/cash-counts?accountId=${id('現金')}`, { cookie: viewer.cookie });
+    expect(listed.status).toBe(200);
+    expect(listed.json.counts.map((c: { countedOn: string }) => c.countedOn)).toEqual(['2025-07-31', '2025-07-15']);
+    expect((await call('POST', '/api/books/cash-counts', { cookie: viewer.cookie, body: { clientToken: token(), count: { accountId: id('現金'), countedOn: '2025-07-31', countedYen: 1, witnesses: '', note: '' } } })).status).toBe(403);
+    const notMoney = await call('POST', '/api/books/cash-counts', { cookie: accountant.cookie, body: { clientToken: token(), count: { accountId: id('消耗品費'), countedOn: '2025-07-31', countedYen: 1, witnesses: '', note: '' } } });
+    expect(notMoney.status).toBe(422);
+    // The test clock stands on 2025-10-09: a day after it is refused.
+    const future = await call('POST', '/api/books/cash-counts', { cookie: accountant.cookie, body: { clientToken: token(), count: { accountId: id('現金'), countedOn: '2025-10-10', countedYen: 1, witnesses: '', note: '' } } });
+    expect(future.status).toBe(422);
+    expect(future.json.details).toMatchObject({ field: 'countedOn' });
+    const badPiece = await call('POST', '/api/books/cash-counts', { cookie: accountant.cookie, body: { clientToken: token(), count: { accountId: id('現金'), countedOn: '2025-07-31', denominations: { 3000: 1 }, witnesses: '', note: '' } } });
+    expect(badPiece.status).toBe(422);
+    expect(badPiece.json.details).toMatchObject({ field: 'denominations' });
+  });
+
   it('refuses to approve before the claim account is set, and a rejection needs a reason the member sees', async () => {
     await build();
     const chair = await signIn(CHAIR, '21000001');

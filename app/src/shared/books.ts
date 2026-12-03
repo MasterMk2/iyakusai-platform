@@ -496,6 +496,74 @@ export function validateRefundAccount(input: unknown): RefundAccountInput {
   };
 }
 
+// ---- counting the cash (実査, 2026-12-03) --------------------------------------------------------------------
+//
+// The chair's decision (2026-12-03): the app is the cash book (現金出納帳); the paper book stops. A count of the safe
+// is kept with the book's balance of that day beside it, so a difference shows at once. The coins and notes may be
+// counted one kind at a time (the screen adds them up); a count is never changed or deleted (a wrong one is counted
+// again).
+
+export const CASH_DENOMINATIONS = [10000, 5000, 2000, 1000, 500, 100, 50, 10, 5, 1] as const;
+export const CASH_COUNT_ID = /^cc_[0-9a-f]{16}$/;
+export const CASH_LIMITS = { pieces: 99_999, witnesses: 60 } as const;
+
+export interface CashCountInput {
+  accountId: string;
+  countedOn: string;
+  /** What was in the safe, in yen (the sum of the denominations when they were counted). */
+  countedYen: number;
+  /** Pieces of each denomination ("10000": 3), or null when only the total was entered. */
+  denominations: Record<string, number> | null;
+  /** Who counted with the person entering it (free text). */
+  witnesses: string;
+  note: string;
+}
+
+export interface CashCountView extends CashCountInput {
+  id: string;
+  accountTitle: string;
+  /** The book's balance of that account at the end of that day, when the count was recorded. */
+  bookYen: number;
+  /** countedYen − bookYen: more cash than the book is positive. */
+  differenceYen: number;
+  createdAt: string;
+  createdByName: string;
+}
+
+export function validateCashCount(input: unknown): CashCountInput {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return fail(null, '実査の形式が正しくありません。');
+  const o = input as Record<string, unknown>;
+  const accountId = id(o.accountId, ACCOUNT_ID, 'accountId', '数えた口座（現金）を選んでください。');
+  const countedOn = date(o.countedOn, 'countedOn', '数えた日');
+  let denominations: Record<string, number> | null = null;
+  let countedYen: number;
+  if (o.denominations !== null && o.denominations !== undefined) {
+    if (typeof o.denominations !== 'object' || Array.isArray(o.denominations)) return fail('denominations', '金種ごとの枚数の形式が正しくありません。');
+    denominations = {};
+    countedYen = 0;
+    for (const [key, value] of Object.entries(o.denominations as Record<string, unknown>)) {
+      const face = Number(key);
+      if (!CASH_DENOMINATIONS.includes(face as (typeof CASH_DENOMINATIONS)[number])) return fail('denominations', `${key} 円という金種はありません。`);
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > CASH_LIMITS.pieces) return fail('denominations', `${face.toLocaleString('en-US')} 円の枚数は 0 から ${CASH_LIMITS.pieces.toLocaleString('en-US')} までの整数で入れてください。`);
+      if (value > 0) denominations[String(face)] = value;
+      countedYen += face * value;
+    }
+  } else {
+    const v = o.countedYen;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > BOOKS_LIMITS.amountMax) return fail('countedYen', '数えた金額を 0 以上の整数で入れてください。');
+    countedYen = v;
+  }
+  if (countedYen > BOOKS_LIMITS.amountMax) return fail('countedYen', '数えた金額が大きすぎます。');
+  return {
+    accountId,
+    countedOn,
+    countedYen,
+    denominations,
+    witnesses: oneLine(o.witnesses, CASH_LIMITS.witnesses, '一緒に数えた人', 'witnesses'),
+    note: oneLine(o.note, BOOKS_LIMITS.note, 'メモ', 'note'),
+  };
+}
+
 // ---- receipts (領収書) -----------------------------------------------------------------------------------
 
 export const RECEIPT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const;
