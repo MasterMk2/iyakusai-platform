@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { cleanText, type AssistantJob, type AssistantMeta } from '../../../shared/assistant';
 import { composeMailRequest, MAIL_LIMITS, MAIL_RELATIONS, splitMailDraft, type MailRelation } from '../../../shared/mailDraft';
 import { api, toFailure, type ApiFailure } from '../../api';
-import type { BotReplyRequest, MailBotLink } from '../../../shared/mailHandoff';
+import type { MailBotLink } from '../../../shared/mailHandoff';
 import { BotText } from './BotText';
 import type { BotSection } from './BotView';
 import { ErrorLine, FeatureOff, operationFor, type OperationSlots, settleOperation } from './common';
@@ -16,17 +16,19 @@ const isMailJob = (job: AssistantJob) => job.kind === 'doc' && job.input.docType
 type Field = 'to' | 'purpose' | 'received';
 
 /**
- * The mail screen (the Bot's /mail): who it is for and what it is about, optionally the mail being answered
- * and the sender; the Bot returns a subject and a body to copy into the committee's mail. It is sent as a
- * /doc job (docType mail, txt) with the labelled request of shared/mailDraft.ts. The inputs stay after
+ * The mail screen (the Bot's /mail). Since 2026-12-03 the drafts are asked for in the mailbox's compose form
+ * (MailDraftAsk) by those who can send from it; here they find the record of every draft (全員) and a way to
+ * the compose form. Those who cannot send from the mailbox still have the form: who it is for and what it is
+ * about, optionally the mail being answered and the sender; the Bot returns a subject and a body to copy. Both
+ * send a /doc job (docType mail, txt) with the labelled request of shared/mailDraft.ts. The inputs stay after
  * sending so a draft can be made again with a changed purpose; 新しく作る clears them.
  */
 export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMeta; jobId: string | null; onNavigate: (section: BotSection, jobId?: string | null) => void; mail?: MailBotLink }) {
-  // A message from the mailbox to answer fills the form when the screen opens (the app then forgets it).
-  const [initialRequest] = useState<BotReplyRequest | null>(() => mail?.request ?? null);
-  const [to, setTo] = useState(initialRequest?.to ?? '');
+  // null: not known yet (nothing is shown in its place, so the screen does not jump).
+  const canSend = mail ? mail.canSend : false;
+  const [to, setTo] = useState('');
   const [purpose, setPurpose] = useState('');
-  const [received, setReceived] = useState(initialRequest?.received ?? '');
+  const [received, setReceived] = useState('');
   const [sender, setSender] = useState('');
   const [relation, setRelation] = useState<'' | MailRelation>('');
   const [useSources, setUseSources] = useState(true);
@@ -44,24 +46,8 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
   const receivedField = useRef<HTMLTextAreaElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
   const poll = useJobPoll(jobId);
-  // The message being answered, and the drafts made for one (job → that message).
-  const [replyTarget, setReplyTarget] = useState<BotReplyRequest | null>(initialRequest);
-  const [replyJobs, setReplyJobs] = useState<Record<string, BotReplyRequest>>({});
-  const onRequestUsed = mail?.onRequestUsed;
-  useEffect(() => {
-    if (!initialRequest) return;
-    onRequestUsed?.();
-    // The text sits under 詳細: open it, and start at the purpose (the one field left to write).
-    if (details.current) details.current.open = true;
-    purposeField.current?.focus();
-  }, [initialRequest, onRequestUsed]);
-  const draftAction = (job: AssistantJob) =>
-    mail?.canSend
-      ? (draft: { subject: string; body: string }) => {
-          const target = replyJobs[job.id];
-          mail.onUseDraft({ reply: target ? { receiptId: target.receiptId, threadId: target.threadId } : null, subject: draft.subject, body: draft.body });
-        }
-      : undefined;
+  // A draft from the record can be written as new mail by those who can send.
+  const useDraft = canSend && mail ? mail.onUseDraft : undefined;
 
   const enabled = meta.features.doc;
   const docModels = meta.models.filter((m) => m.doc);
@@ -107,9 +93,6 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
       const answer = await api<{ job: AssistantJob }>('POST', '/api/assistant/jobs', { clientOperationId, kind: 'doc', input });
       operation.current.submit = null;
       setReloadKey((n) => n + 1);
-      // A draft asked for from a mailbox message is sent as a reply to it (only while the text is the one put in).
-      const target = replyTarget && cleanText(replyTarget.received) === receivedText ? replyTarget : null;
-      if (target) setReplyJobs((m) => ({ ...m, [answer.job.id]: target }));
       open(answer.job.id);
     } catch (err) {
       settleOperation(operation.current, 'submit', err);
@@ -127,7 +110,6 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
     setRelation('');
     setFormMessage(null);
     setSubmitError(null);
-    setReplyTarget(null);
     setOpened(null);
     onNavigate('mail', null);
     window.setTimeout(() => toField.current?.focus(), 0);
@@ -154,33 +136,32 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
             title="メールの草案"
             shareNote={share}
             onRetry={poll.reload}
-            renderResult={(job) => (
-              <MailDraftView key={job.id} text={job.result?.text ?? ''} bcc={meta.mailBcc ?? null} onUse={draftAction(job)} reply={!!replyJobs[job.id]} />
-            )}
+            renderResult={(job) => <MailDraftView key={job.id} text={job.result?.text ?? ''} bcc={meta.mailBcc ?? null} onUse={useDraft} />}
           />
-          <button type="button" className="secondary" onClick={startOver} data-testid="mail-new">
-            新しく作る
-          </button>
+          {canSend === false && (
+            <button type="button" className="secondary" onClick={startOver} data-testid="mail-new">
+              新しく作る
+            </button>
+          )}
         </div>
       )}
+      {canSend && (
+        <section className="panel" aria-labelledby="mail-moved-title" data-testid="mail-moved">
+          <h2 id="mail-moved-title">メールの草案は「メール」で頼めます</h2>
+          <p className="hint">
+            新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を頼む」から、相手と要件を書いて頼めます。できた草案は、そのまま件名と本文の欄に入れられます。この画面には、頼んだ草案の記録が残ります。
+          </p>
+          <button type="button" className="primary" onClick={mail?.onCompose} data-testid="mail-compose-open">
+            新しいメールを書く
+          </button>
+        </section>
+      )}
+      {canSend === false && (
       <section className="panel" aria-labelledby="mail-form-title">
         <h2 id="mail-form-title">メールの草案を作る</h2>
         <p className="hint">
           相手と要件を書くと、Bot が件名と本文の草案を作ります。メールの送信はしません。
-          {mail?.canSend && 'できた草案は、「メール」の送信欄に入れて送れます。'}
         </p>
-        {replyTarget && (
-          <div className="status info mail-reply-target" data-testid="mail-reply-target">
-            <p>
-              「メール」の「{replyTarget.subject}」への返信の草案を作ります。届いたメールの本文を「返信先のメール本文」に入れました
-              {replyTarget.cut ? `（長いので最初の ${MAIL_LIMITS.receivedMax} 字だけです。質問や依頼の部分が入っているか確かめてください）` : ''}。
-              「草案を作る」を押すと、この本文が Bot（AI）に渡ります。
-            </p>
-            <button type="button" className="quiet" onClick={() => setReplyTarget(null)}>
-              返信としてつなげない
-            </button>
-          </div>
-        )}
         {!enabled && <FeatureOff reason="メールの草案は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください。" />}
         <form className="bot-form" onSubmit={submit} noValidate>
           <fieldset disabled={!enabled || submitting}>
@@ -286,13 +267,14 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
         </form>
         {share && !jobId && <p className="hint">{share}</p>}
       </section>
-      <RecentJobs kind="doc" title="最近のメールの草案（全員）" reloadKey={reloadKey} onOpen={open} filter={isMailJob} testId="recent-mail" />
+      )}
+      <RecentJobs kind="doc" title="メールの草案の記録（全員）" reloadKey={reloadKey} onOpen={open} filter={isMailJob} testId="recent-mail" />
     </div>
   );
 }
 
 /** The finished draft: the subject and the body, each with its copy button. Null when the text has no 件名 line. */
-function MailDraftView({ text, bcc, onUse, reply = false }: { text: string; bcc: string | null; onUse?: (draft: { subject: string; body: string }) => void; reply?: boolean }) {
+function MailDraftView({ text, bcc, onUse }: { text: string; bcc: string | null; onUse?: (draft: { subject: string; body: string }) => void }) {
   const draft = splitMailDraft(text);
   const [copied, setCopied] = useState<{ ok: boolean; text: string } | null>(null);
   if (!draft) return null;
@@ -340,10 +322,10 @@ function MailDraftView({ text, bcc, onUse, reply = false }: { text: string; bcc:
       {onUse && (
         <div className="mail-draft-send">
           <button type="button" onClick={() => onUse({ subject: draft.subject, body: draft.body })} data-testid="mail-use-draft">
-            {reply ? 'この草案で返信する' : 'この草案でメールを作る'}
+            この草案でメールを作る
           </button>
           <p className="hint">
-            {reply ? '返信先のスレッドで、返信の欄に件名と本文が入ります。' : '「メール」の「メールを送信」に件名と本文が入ります。'}
+            「メール」の「メールを送信」に件名と本文が入ります（新しいメールとして。返信にするときは、スレッドの「Bot に返信の草案を頼む」から頼み直します）。
             宛先・【 】の箇所を確かめてから、委員会のアドレスで送れます（送る前に確認の画面が出ます）。
           </p>
         </div>

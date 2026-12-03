@@ -39,7 +39,7 @@ import { DecisionsView } from './components/decisions/DecisionsView';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
 import { ThreadDetail } from './components/ThreadDetail';
 import { ThreadList, type InboxFilter } from './components/ThreadList';
-import type { BotReplyRequest, DraftToSend } from '../shared/mailHandoff';
+import type { DraftToSend } from '../shared/mailHandoff';
 import { useLoader } from './useLoader';
 import { BooksView, parseBooksSection, type BooksSection } from './components/books/BooksView';
 
@@ -445,19 +445,19 @@ export function App() {
   const mailboxes = useLoader(loadMailboxes);
 
   // Sending from the committee mailbox: the From addresses this person holds a send grant for. Asked once,
-  // when the mailbox or the Bot's mail screen is on screen (the other screens never need it).
+  // when the mailbox or the Bot's mail screen is on screen (the other screens never need it; the Bot's mail screen
+  // offers its own draft form only to those who cannot write in the mailbox).
   const sendScreen = route.view === 'mail' || route.view === 'contacts' || (route.view === 'bot' && route.botSection === 'mail');
   const mailOpen = !!committeeMail && committeeMail.canOpen && !committeeMail.reauthRequired && sendScreen;
   const loadSendOptions = useCallback(
     (signal: AbortSignal) => (mailOpen ? api<MailSendOptions>('GET', '/api/mail/send/options', undefined, signal).catch(() => null) : Promise.resolve(null)),
     [mailOpen],
   );
-  const sendOptions = useLoader(loadSendOptions).data;
+  const sendLoader = useLoader(loadSendOptions);
+  const sendOptions = sendLoader.data;
   const canSendMail = !!sendOptions?.enabled && sendOptions.from.length > 0;
-  // The mailbox and the Bot's mail drafts hand each other a message to answer / a draft to send (memory only).
-  const [botReplyRequest, setBotReplyRequest] = useState<BotReplyRequest | null>(null);
+  // A draft from the Bot tab's record, written as new mail (memory only). Drafts are asked for in the compose form.
   const [draftToSend, setDraftToSend] = useState<DraftToSend | null>(null);
-  const clearBotReplyRequest = useCallback(() => setBotReplyRequest(null), []);
   const clearDraftToSend = useCallback(() => setDraftToSend(null), []);
   // Contacts <-> mail (memory only): a sender to add as a contact, and a recipient to write new mail to.
   // The search typed on home is handed over the same way (never in the address bar, so not in the history).
@@ -643,12 +643,14 @@ export function App() {
             refresh={refresh}
             onNavigate={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId ?? null })}
             mail={{
-              request: botReplyRequest,
-              onRequestUsed: clearBotReplyRequest,
-              canSend: canSendMail,
+              canSend: sendLoader.loading ? null : canSendMail,
               onUseDraft: (draft) => {
                 setDraftToSend(draft);
-                navigate(draft.reply ? { ...EMPTY_ROUTE, threadId: draft.reply.threadId } : { ...EMPTY_ROUTE, mailCompose: true });
+                navigate({ ...EMPTY_ROUTE, mailCompose: true });
+              },
+              onCompose: () => {
+                clearDraftToSend();
+                navigate({ ...EMPTY_ROUTE, mailCompose: true });
               },
             }}
           />
@@ -1247,10 +1249,11 @@ export function App() {
                 />
               ) : composing && sendOptions ? (
                 <MailCompose
-                  key={draftToSend && !draftToSend.reply ? 'bot-draft' : composeTo ? `to:${composeTo}` : 'new'}
+                  key={draftToSend ? 'bot-draft' : composeTo ? `to:${composeTo}` : 'new'}
                   options={sendOptions}
-                  initial={newDraft(sendOptions, route.mailboxId ?? undefined, draftToSend && !draftToSend.reply ? draftToSend : undefined, draftToSend ? '' : (composeTo ?? ''))}
+                  initial={newDraft(sendOptions, route.mailboxId ?? undefined, draftToSend ?? undefined, draftToSend ? '' : (composeTo ?? ''))}
                   mode="new"
+                  botDraft={{ reply: null }}
                   onSubmitted={(detail) => {
                     clearDraftToSend();
                     setComposeTo(null);
@@ -1293,12 +1296,6 @@ export function App() {
                   caseTasks={caseTasks}
                   onReauthRequired={bump}
                   sendOptions={canSendMail ? sendOptions : null}
-                  onAskBot={(request) => {
-                    setBotReplyRequest(request);
-                    navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: 'mail' });
-                  }}
-                  draft={draftToSend?.reply?.threadId === route.threadId ? draftToSend : null}
-                  onDraftUsed={clearDraftToSend}
                   contacts={
                     contactsEnabled
                       ? {

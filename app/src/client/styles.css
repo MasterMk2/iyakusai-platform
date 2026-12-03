@@ -1423,8 +1423,25 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .mail-review h4 { margin: 0; font-size: 15px; color: var(--navy); }
 .mail-review .bot-job { margin: 0; }
 .mail-draft-send { display: grid; gap: 4px; justify-items: start; margin: 8px 0; }
-.mail-reply-target { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
-.mail-reply-target p { margin: 0; flex: 1 1 18em; }
+/* The Bot's draft, asked for in the compose form (2026-12-03): above the form, folded to one line until opened. */
+.compose-bot-toggle { justify-self: start; padding: 4px 2px; min-height: 44px; color: var(--blue); font-weight: 700; }
+.compose-bot-toggle:hover:not(:disabled) { color: var(--blue-dark); }
+.compose-bot { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; background: var(--surface-sunken); display: grid; gap: 4px; }
+.compose-bot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.compose-bot h4 { margin: 0; font-size: 15px; color: var(--navy); }
+.compose-bot .mail-part h3 { margin: 0; font-size: 14px; }
+.compose-bot > label, .compose-bot .bot-details label:not(.confirm-check) { display: block; font-size: 14px; font-weight: 700; margin-top: 6px; }
+.compose-bot input[type='text'], .compose-bot select, .compose-bot textarea { width: 100%; font-size: 16px; }
+.compose-bot textarea { resize: vertical; line-height: 1.6; }
+.compose-bot [aria-invalid='true'] { border: 2px solid var(--red); }
+.compose-bot .bot-details { margin-top: 6px; background: var(--surface); }
+.compose-bot .bot-details summary { flex-wrap: wrap; gap: 4px 8px; }
+.compose-bot .confirm-check { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.compose-bot .confirm-check input { width: 22px; height: 22px; min-height: 0; margin: 0; flex: none; }
+.compose-bot .actions { margin-top: 6px; }
+.compose-bot .bot-job { margin: 0; }
+.compose-bot-used { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.compose-bot-used span { flex: 1 1 18em; }
 /* Grants: a real-size box with the whole label as the target; department grants and failed saves marked. */
 .grant-section { margin-top: 12px; }
 .grant-section h4 { margin: 0 0 4px; font-size: 15px; color: var(--navy); }

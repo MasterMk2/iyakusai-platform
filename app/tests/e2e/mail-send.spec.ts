@@ -98,11 +98,11 @@ test('a member with a send grant replies from the thread after checking what wil
   await expect(compose.getByLabel('返信先（任意）')).toHaveValue('');
   await expect(more).toHaveCount(0);
   await expect(compose.getByLabel('件名')).toHaveValue('Re: 合成メールの問い合わせ');
-  const body = await compose.getByLabel('本文').inputValue();
+  const body = await compose.getByLabel('本文', { exact: true }).inputValue();
   expect(body).toContain('合成 医学薬学祭実行委員会\n問い合わせ（contact@committee.example）\n合成 太郎');
   expect(body).toContain('> 合成テストの本文です。\n> 二行目です。');
   await expect(compose.getByText('archive@committee.example にも BCC で届きます')).toBeVisible();
-  await compose.getByLabel('本文').fill(`取引先 様\n\nお問い合わせありがとうございます。\n${body}`);
+  await compose.getByLabel('本文', { exact: true }).fill(`取引先 様\n\nお問い合わせありがとうございます。\n${body}`);
 
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   const send = compose.getByRole('button', { name: '送信する' });
@@ -170,7 +170,7 @@ test('new mail can name a reply-to address other than From; it shows when checki
   await compose.getByLabel('差出人').selectOption('sponsorship');
   await compose.getByLabel('宛先', { exact: true }).fill('株式会社 合成 ご担当者様 <company@partner.example>');
   await compose.getByLabel('件名').fill('協賛のお願い');
-  await compose.getByLabel('本文').fill('株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n--\n合成 医学薬学祭実行委員会\n合成 太郎\n');
+  await compose.getByLabel('本文', { exact: true }).fill('株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n--\n合成 医学薬学祭実行委員会\n合成 太郎\n');
   // Two addresses, then one outside the committee.
   await compose.getByRole('button', { name: '＋ CC・BCC・返信先' }).click();
   const replyTo = compose.getByLabel('返信先（任意）');
@@ -289,37 +289,143 @@ test('without a send grant there is no reply or new mail button', async ({ page 
   await expect(page.getByRole('button', { name: 'メールを送信' })).toHaveCount(0);
 });
 
-test('a reply drafted by the Bot from the thread opens as the reply, and the checks find its blanks', async ({ page }) => {
+test('a reply drafted by the Bot in the reply form: asked for from the thread, put into the form, undone, and checked', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await mailbox(page);
   const fake = await installBotFake(page);
   const jobsBefore = fake.jobs.size;
   await page.goto('/#/all?thread=th_0000000000000001');
   await page.getByRole('button', { name: 'Bot に返信の草案を頼む' }).click();
-  await expect(page).toHaveURL(/#\/bot\/mail$/);
-  await expect(page.getByTestId('mail-reply-target')).toContainText('「合成メールの問い合わせ」への返信の草案');
-  await expect(page.getByTestId('mail-to')).toHaveValue('取引先 様');
-  await expect(page.getByTestId('mail-received')).toHaveValue('合成テストの本文です。\n二行目です。');
-  await expect(page.getByTestId('mail-details')).toHaveAttribute('open', '');
-  // Nothing went to the Bot yet.
-  expect(fake.jobs.size).toBe(jobsBefore);
-  await page.getByTestId('mail-purpose').fill('問い合わせに回答する');
-  await page.getByTestId('mail-submit').click();
-  await expect(page.getByTestId('mail-draft')).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('button', { name: 'この草案で返信する' }).click();
 
+  // The reply opens in the thread (no trip to the Bot tab) with the draft form open at 要件.
   await expect(page).toHaveURL(/thread=th_0000000000000001/);
   const compose = page.getByRole('region', { name: '返信' });
+  const ask = compose.getByTestId('compose-bot');
+  await expect(ask).toBeVisible();
+  await expect(ask.getByLabel('相手', { exact: true })).toHaveValue('取引先 様');
+  await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
+  await expect(ask.getByTestId('compose-bot-details').locator('summary')).toContainText('返信先のメールあり');
+  await ask.getByTestId('compose-bot-details').locator('summary').click();
+  await expect(ask.getByLabel('返信先のメール本文')).toHaveValue('合成テストの本文です。\n二行目です。');
+  // Nothing went to the Bot yet.
+  expect(fake.jobs.size).toBe(jobsBefore);
+  // What the person already wrote stays until a draft is put in.
+  await compose.getByLabel('本文', { exact: true }).fill('自分で書きかけた本文');
+  await ask.getByTestId('compose-bot-purpose').fill('問い合わせに回答する');
+  await ask.getByRole('button', { name: '草案を作る' }).click();
+  await expect(ask.getByTestId('compose-bot-draft')).toBeVisible({ timeout: 15_000 });
+  await expect(ask.getByTestId('compose-bot-subject')).toHaveText(MAIL_SUBJECT);
+  await expect(compose.getByLabel('本文', { exact: true })).toHaveValue('自分で書きかけた本文');
+
+  // What reached the Bot: the same /doc job as /mail, with the person's name and the message answered, no addresses.
+  const job = [...fake.jobs.values()].find((j) => j.input.docType === 'mail')!;
+  expect(job.kind).toBe('doc');
+  expect(job.input).toMatchObject({ docType: 'mail', format: 'txt', useSources: true, model: 'auto' });
+  expect(job.input.content).toBe('【相手】取引先 様\n【差出人】合成 太郎\n【要件】\n問い合わせに回答する\n【届いたメール(これへの返信を書く)】\n合成テストの本文です。\n二行目です。');
+
+  await ask.getByRole('button', { name: '件名と本文に入れる' }).click();
   await expect(compose.getByLabel('件名')).toHaveValue(MAIL_SUBJECT);
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('取引先 <sender@partner.example>');
-  const body = await compose.getByLabel('本文').inputValue();
+  await expect(compose.getByLabel('本文', { exact: true })).toBeFocused();
+  const body = await compose.getByLabel('本文', { exact: true }).inputValue();
   expect(body.startsWith('株式会社サンプル\n【担当者名】様')).toBe(true);
   // The committee's signature is added (the Bot wrote another name) and the message answered is quoted.
   expect(body).toContain('合成 医学薬学祭実行委員会\n問い合わせ（contact@committee.example）');
   expect(body).toContain('> 合成テストの本文です。');
+  mkdirSync('.tmp', { recursive: true });
+  await page.screenshot({ path: '.tmp/mail-send-bot-draft.png', fullPage: true });
+
+  // 元に戻す brings back what was there before.
+  await compose.getByRole('button', { name: '元に戻す' }).click();
+  await expect(compose.getByLabel('件名')).toHaveValue('Re: 合成メールの問い合わせ');
+  await expect(compose.getByLabel('本文', { exact: true })).toHaveValue('自分で書きかけた本文');
+  await expect(compose.getByTestId('compose-bot-used')).toHaveCount(0);
+
+  await ask.getByRole('button', { name: '件名と本文に入れる' }).click();
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
+  // While what will be sent is checked, the draft form is out of sight but kept.
+  await expect(ask).toBeHidden();
   await expect(compose.getByTestId('compose-screen')).toContainText('書きかけの箇所が残っているようです：【担当者名】、【氏名】');
   await expect(compose.getByLabel(/注意 1 件を確かめたうえで/)).toBeVisible();
+  await compose.getByRole('button', { name: '編集に戻る' }).click();
+  await expect(ask.getByTestId('compose-bot-subject')).toHaveText(MAIL_SUBJECT);
+  // Changed by hand: no way back to before the draft any more.
+  await compose.getByLabel('本文', { exact: true }).fill('書き直した本文');
+  await expect(compose.getByTestId('compose-bot-used')).toHaveCount(0);
+});
+
+test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛先, and keeps the recipients when the draft is put in', async ({ page }) => {
+  await mailbox(page);
+  const fake = await installBotFake(page);
+  await page.goto('/#/all?compose=1');
+  const compose = page.getByRole('region', { name: '新しいメール' });
+  await expect(compose.getByTestId('compose-bot')).toHaveCount(0);
+  await compose.getByLabel('宛先', { exact: true }).fill('株式会社サンプル 営業部 <sales@partner.example>');
+  await compose.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
+  const ask = compose.getByTestId('compose-bot');
+  await expect(ask.getByLabel('相手', { exact: true })).toHaveValue('株式会社サンプル 営業部');
+  await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
+  // No 返信先 field for new mail; nothing typed: the reason is said beside the field.
+  await expect(ask.getByLabel('返信先のメール本文')).toHaveCount(0);
+  await ask.getByRole('button', { name: '草案を作る' }).click();
+  await expect(ask.locator('#compose-bot-purpose-error')).toHaveText('要件を入力してください。');
+  await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
+  await ask.getByTestId('compose-bot-purpose').fill('発電機 3 台の見積依頼');
+  await ask.getByRole('button', { name: '草案を作る' }).click();
+  await ask.getByRole('button', { name: '件名と本文に入れる' }).click({ timeout: 15_000 });
+  await expect(compose.getByLabel('件名')).toHaveValue(MAIL_SUBJECT);
+  await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('株式会社サンプル 営業部 <sales@partner.example>');
+  const body = await compose.getByLabel('本文', { exact: true }).inputValue();
+  expect(body.startsWith('株式会社サンプル\n【担当者名】様')).toBe(true);
+  expect(body).toContain('合成 医学薬学祭実行委員会\n問い合わせ（contact@committee.example）');
+  const job = [...fake.jobs.values()].find((j) => j.input.docType === 'mail')!;
+  expect(String(job.input.content)).not.toContain('@');
+  expect(String(job.input.content)).not.toContain('【届いたメール');
+});
+
+test('the Bot tab keeps the record of the drafts; those who can send are sent to the mail form, and a draft opens as new mail', async ({ page }) => {
+  await mailbox(page);
+  const fake = await installBotFake(page);
+  await page.goto('/#/all?compose=1');
+  const compose = page.getByRole('region', { name: '新しいメール' });
+  await compose.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
+  const ask = compose.getByTestId('compose-bot');
+  await ask.getByLabel('相手', { exact: true }).fill('株式会社サンプル ご担当者様');
+  await ask.getByTestId('compose-bot-purpose').fill('お礼');
+  await ask.getByLabel('相手', { exact: true }).press('Enter');
+  await expect(ask.getByTestId('compose-bot-draft')).toBeVisible({ timeout: 15_000 });
+  // Enter in 相手 asked for the draft and did not check the mail.
+  await expect(compose.getByTestId('compose-preview')).toHaveCount(0);
+  expect([...fake.jobs.values()].filter((j) => j.input.docType === 'mail')).toHaveLength(1);
+
+  await page.goto('/#/bot/mail');
+  await expect(page.getByTestId('mail-moved')).toContainText('メールの草案は「メール」で頼めます');
+  await expect(page.getByTestId('mail-submit')).toHaveCount(0);
+  const recent = page.getByTestId('recent-mail');
+  await expect(recent).toContainText('メールの草案の記録（全員）');
+  await expect(recent).toContainText('株式会社サンプル ご担当者様 宛：お礼');
+  await recent.getByTestId('recent-item').first().click();
+  await page.getByRole('button', { name: 'この草案でメールを作る' }).click();
+  const fromRecord = page.getByRole('region', { name: '新しいメール' });
+  await expect(fromRecord.getByLabel('件名')).toHaveValue(MAIL_SUBJECT);
+  await expect(fromRecord.getByLabel('宛先', { exact: true })).toHaveValue('');
+
+  await page.goto('/#/bot/mail');
+  await page.getByRole('button', { name: '新しいメールを書く' }).click();
+  await expect(page.getByRole('region', { name: '新しいメール' }).getByLabel('件名')).toHaveValue('');
+});
+
+test('the reply form says the Bot cannot draft now when its documents are off', async ({ page }) => {
+  await mailbox(page);
+  await installBotFake(page, { features: { doc: false } });
+  await page.goto('/#/all?thread=th_0000000000000001');
+  await page.getByRole('button', { name: 'Bot に返信の草案を頼む' }).click();
+  const compose = page.getByRole('region', { name: '返信' });
+  await expect(compose.getByTestId('compose-bot-off')).toContainText('草案は頼めません');
+  await expect(compose.getByLabel('本文', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '返信', exact: true }).click();
+  await expect(compose.getByTestId('compose-bot-off')).toHaveCount(0);
+  await expect(compose.getByRole('button', { name: '＋ Bot に草案を頼む' })).toHaveCount(0);
 });
 
 test('the checks before sending list a wrong weekday, a missing signature and an attachment not attached', async ({ page }) => {
@@ -328,7 +434,7 @@ test('the checks before sending list a wrong weekday, a missing signature and an
   const compose = page.getByRole('region', { name: '新しいメール' });
   await compose.getByLabel('宛先', { exact: true }).fill('<contact@partner.example>');
   await compose.getByLabel('件名').fill('打合せのご案内');
-  await compose.getByLabel('本文').fill('株式会社サンプル 御中\n\n2026年10月27日（月）の打合せの資料を添付します。よろしくお願いいたします。');
+  await compose.getByLabel('本文', { exact: true }).fill('株式会社サンプル 御中\n\n2026年10月27日（月）の打合せの資料を添付します。よろしくお願いいたします。');
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   const checks = compose.getByTestId('compose-screen');
   await expect(checks).toContainText('署名が見当たりません');
@@ -338,7 +444,7 @@ test('the checks before sending list a wrong weekday, a missing signature and an
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-send-checks.png', fullPage: true });
   await compose.getByRole('button', { name: '編集に戻る' }).click();
-  await expect(compose.getByLabel('本文')).toHaveValue(/2026年10月27日（月）/);
+  await expect(compose.getByLabel('本文', { exact: true })).toHaveValue(/2026年10月27日（月）/);
 });
 
 test('the Bot proofreads and fact-checks the mail being written, without the addresses', async ({ page }) => {
@@ -347,7 +453,7 @@ test('the Bot proofreads and fact-checks the mail being written, without the add
   await page.goto('/#/all?thread=th_0000000000000001');
   await page.getByRole('button', { name: '返信', exact: true }).click();
   const compose = page.getByRole('region', { name: '返信' });
-  await compose.getByLabel('本文').fill('取引先 様\n\n10月30日（金）に伺います。\n\n--\n合成 医学薬学祭実行委員会\n\n> 合成テストの本文です。');
+  await compose.getByLabel('本文', { exact: true }).fill('取引先 様\n\n10月30日（金）に伺います。\n\n--\n合成 医学薬学祭実行委員会\n\n> 合成テストの本文です。');
   const review = compose.getByTestId('mail-review');
   await review.getByRole('button', { name: '校閲・ファクトチェックを頼む' }).click();
   await expect(review.getByTestId('job-panel')).toHaveAttribute('data-state', 'done', { timeout: 15_000 });
@@ -363,7 +469,7 @@ test('the Bot proofreads and fact-checks the mail being written, without the add
   expect(content).not.toContain('> 合成テストの本文です。');
   await page.screenshot({ path: '.tmp/mail-send-review.png', fullPage: true });
   // Changing the text after asking says the answer is for the earlier text.
-  await compose.getByLabel('本文').fill('取引先 様\n\n10月30日（金）の午後に伺います。\n\n--\n合成 医学薬学祭実行委員会');
+  await compose.getByLabel('本文', { exact: true }).fill('取引先 様\n\n10月30日（金）の午後に伺います。\n\n--\n合成 医学薬学祭実行委員会');
   await expect(review).toContainText('依頼したあとで件名か本文が変わっています。');
 });
 
@@ -386,12 +492,12 @@ test('with the committee signature: a reply and new mail start with it, another 
   await page.getByRole('button', { name: 'メールを送信' }).click();
   await expect(page).toHaveURL(/compose=1/);
   const compose = page.getByRole('region', { name: '新しいメール' });
-  await expect(compose.getByLabel('本文')).toHaveValue(`\n\n${SIGNED_TEXT}\n`);
+  await expect(compose.getByLabel('本文', { exact: true })).toHaveValue(`\n\n${SIGNED_TEXT}\n`);
   await compose.getByLabel('差出人').selectOption('sponsorship');
-  await expect(compose.getByLabel('本文')).toHaveValue(`\n\n${SIGNED_TEXT}\n`);
+  await expect(compose.getByLabel('本文', { exact: true })).toHaveValue(`\n\n${SIGNED_TEXT}\n`);
   await compose.getByLabel('宛先', { exact: true }).fill('株式会社 合成 ご担当者様 <company@partner.example>');
   await compose.getByLabel('件名').fill('協賛のお願い');
-  await compose.getByLabel('本文').fill(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${SIGNED_TEXT}\n`);
+  await compose.getByLabel('本文', { exact: true }).fill(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${SIGNED_TEXT}\n`);
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(compose.getByTestId('compose-screen')).not.toContainText('署名が見当たりません');
   await page.screenshot({ path: '.tmp/mail-send-signature.png', fullPage: true });
