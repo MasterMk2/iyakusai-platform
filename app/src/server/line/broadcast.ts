@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { LINE_ATTACH_LIMITS, type BroadcastOptionsResponse, type BroadcastPreviewResponse, type LinePublicDays, type OutboxStatus } from '../../shared/line.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { canReadLine, canReplyLine } from './access.js';
-import { MULTICAST_MAX } from './connector.js';
 import { markFilesSent, sentFileView } from './files.js';
 import { extendMedia } from './media.js';
 import { lineNameBeside, shownTitle } from './names.js';
@@ -24,7 +23,6 @@ import {
   MAX_CONSENTS_PER_ACTOR,
   monthlyUsage,
   normalizeReplyBody,
-  recordAttempt,
   targetFingerprint,
   type PreviewQuota,
   type SendContext,
@@ -32,15 +30,21 @@ import {
 import type { LinePushOutcome } from './connector.js';
 import { nextLineId, type LineAccount, type LineBroadcast, type LineConversation, type LineState, type OutboxIntent } from './types.js';
 
-// Broadcast (2026-11-02): the same text (and image) to several 1:1 conversations at once, through the Messaging
-// API's multicast (at most 500 people per request, one X-Line-Retry-Key per request). The sender chooses the
+// Broadcast (2026-11-02): the same text (and image) to several 1:1 conversations at once. The sender chooses the
 // conversations or "everyone it can be sent to"; the confirmation binds the exact list, body and image for five
 // minutes, as a reply's does. Each recipient gets its own send record (an outbox intent), bound together by the
 // broadcast's ID, so every conversation shows what it was sent and the month's count stays one per person.
 //
-// Recipients: a 1:1 conversation with a user ID that has not unfollowed (or blocked) the account. LINE delivers a
-// multicast to friends only; a person who is not one is counted here anyway (an upper bound), never more.
-// A broadcast is never retried one person at a time: the request was shared, so a retry could double-send.
+// Since 2026-12-03 each person gets a push of their own, with their own X-Line-Retry-Key, one after another:
+// the official account's admin chat showed the app's pushes but none of its multicasts (one request until then;
+// seen in the chat's CSV, 2026-11), so the committee could not see its broadcasts there. LINE counts both the
+// same way, one message per person.
+// Sending stops at the first answer that would refuse the rest too (rate limit, permission, setting) or leaves
+// the outcome unknown; those not tried are recorded as not sent.
+//
+// Recipients: a 1:1 conversation with a user ID that has not unfollowed (or blocked) the account. A person who is
+// not a friend is counted here anyway (an upper bound), never more. A broadcast is never retried one person at a
+// time (the multicasts before 2026-12-03 shared one retry key, so a retry could double-send); send again instead.
 
 const NOT_SENDABLE = 'この公式LINE からは送れない設定です。';
 
@@ -187,8 +191,8 @@ export function previewBroadcast(state: LineState, user: User, accountId: string
 export interface BroadcastStart {
   broadcastId: string;
   replay: boolean;
-  /** Requests of at most 500 people, each with its own retry key. */
-  requests: { retryKey: string; intentIds: string[]; to: string[] }[];
+  /** One intent per person, in the order to send them (empty on a replay). */
+  intentIds: string[];
 }
 
 const INVALID_CONSENT = '一斉送信の確認が無効か、有効期限が切れています。もう一度内容を確認してください。';
@@ -199,7 +203,7 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
   const prior = (state.broadcasts ?? []).find((b) => b.operationId === input.operationId);
   if (prior) {
     if (prior.actorId !== user.id || prior.body !== normalizeReplyBody(input.body)) throw new DomainError('conflict', 'この操作は別の送信内容で既に使われています。画面を再読み込みしてください。');
-    return { broadcastId: prior.id, replay: true, requests: [] };
+    return { broadcastId: prior.id, replay: true, intentIds: [] };
   }
   const consent = (state.broadcastConsents ?? []).find((c) => c.tokenHash === sha256(input.consentId));
   if (!consent || consent.actorId !== user.id || Date.parse(consent.expiresAt) <= nowMs) throw new DomainError('conflict', INVALID_CONSENT);
@@ -221,10 +225,7 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
   const image = images[0] ?? null;
   const broadcast: LineBroadcast = { id: `lb_${randomBytes(8).toString('hex')}`, operationId: input.operationId, actorId: user.id, accountId: a.id, createdAt: now, body, image, images, files, intentIds: [] };
   const live = a.outbound === 'push';
-  const requests: BroadcastStart['requests'] = [];
   list.forEach((conv, i) => {
-    if (i % MULTICAST_MAX === 0) requests.push({ retryKey: randomUUID(), intentIds: [], to: [] });
-    const request = requests.at(-1)!;
     const c = conv!;
     if (c.target.kind !== 'messaging_api') throw new Error('integrity: broadcast to a legacy chat');
     const intent: OutboxIntent = {
@@ -239,7 +240,7 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
       bodyHash: consent.bodyHash,
       method: 'push',
       connector: live ? 'messaging_api' : 'mock',
-      retryKey: request.retryKey,
+      retryKey: randomUUID(),
       createdAt: now,
       billableRecipients: 1,
       status: 'pending',
@@ -254,8 +255,6 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
     };
     state.outbox.push(intent);
     broadcast.intentIds.push(intent.id);
-    request.intentIds.push(intent.id);
-    request.to.push(c.target.id);
     c.history.push({ id: nextLineId(state, 'lhist'), at: now, actorId: user.id, action: 'reply_started', from: null, to: `一斉送信（${list.length} 人）${attachedLabel(images.length, files.length)}・操作 ${input.operationId.slice(0, 8)}` });
   });
   state.broadcasts = [...(state.broadcasts ?? []), broadcast];
@@ -264,12 +263,16 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
     extendMedia(state, imageIds, until);
     markFilesSent(state, fileIds, until);
   }
-  return { broadcastId: broadcast.id, replay: false, requests };
+  return { broadcastId: broadcast.id, replay: false, intentIds: [...broadcast.intentIds] };
 }
 
-/** The result of one multicast request, for each of its recipients. */
-export function recordBroadcastAttempt(state: LineState, intentIds: string[], result: LinePushOutcome, now: string): void {
-  for (const id of intentIds) recordAttempt(state, id, 1, result, now);
+/**
+ * Whether a push's result ends the broadcast: an answer that refuses the account (and so everyone after it), or
+ * one that leaves the outcome open (LINE may be down). A refusal of this one person (400) does not.
+ */
+export function stopsBroadcast(result: LinePushOutcome): boolean {
+  if (result.kind === 'unknown') return true;
+  return result.kind === 'rejected' && result.reason !== 'ineligible' && result.reason !== 'invalid';
 }
 
 export function broadcastSummary(state: LineState, broadcastId: string, inFlight: ReadonlySet<string>): { count: number; statuses: Record<OutboxStatus, number> } {

@@ -236,7 +236,7 @@ export interface OutboxIntent {
   publicUntil?: string | null;
   /** Absent: 'app'. */
   via?: SendChannel;
-  /** One of the intents of a broadcast (multicast): one intent per recipient, the retry key per request. */
+  /** One of the intents of a broadcast: one per recipient. A push with its own retry key since 2026-12-03; before, one multicast's intents shared a key. */
   broadcastId?: string;
 }
 
@@ -288,7 +288,7 @@ export interface LineAttachment {
   sentUntil?: string;
 }
 
-/** One broadcast (multicast) to several 1:1 conversations (2026-11-02). */
+/** One broadcast to several 1:1 conversations (2026-11-02; a push per person since 2026-12-03, a multicast before). */
 export interface LineBroadcast {
   id: string;
   operationId: string;
