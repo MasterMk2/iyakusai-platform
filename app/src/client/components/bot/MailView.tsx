@@ -148,6 +148,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
       {canSend && (
         <section className="panel" aria-labelledby="mail-moved-title" data-testid="mail-moved">
           <h2 id="mail-moved-title">メールの草案は「メール」で頼めます</h2>
+          {!enabled && <FeatureOff reason="メールの草案は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください（「メール」の送信欄にも出ません）。" />}
           <p className="hint">
             新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を頼む」から、相手と要件を書いて頼めます。できた草案は、そのまま件名と本文の欄に入れられます。この画面には、頼んだ草案の記録が残ります。
           </p>

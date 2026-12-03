@@ -643,7 +643,7 @@ export function App() {
             refresh={refresh}
             onNavigate={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId ?? null })}
             mail={{
-              canSend: sendLoader.loading ? null : canSendMail,
+              canSend: !mailStatusSettled || sendLoader.loading ? null : canSendMail,
               onUseDraft: (draft) => {
                 setDraftToSend(draft);
                 navigate({ ...EMPTY_ROUTE, mailCompose: true });

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { MAIL_LIMITS } from '../../shared/mailDraft';
 import type { BotReplyRequest } from '../../shared/mailHandoff';
 import {
   MAIL_APPROVAL_NOTE_MAX,
@@ -203,6 +204,7 @@ export function MailCompose({
     const before = signature(options, draft.mailboxId);
     const body = draft.body.includes(before) ? draft.body.replace(before, signature(options, mailboxId)) : draft.body;
     setDraft((d) => ({ ...d, mailboxId, body }));
+    setBeforeBot(null);
     setPreview(null);
     setConfirmed(false);
   }
@@ -346,7 +348,7 @@ export function MailCompose({
             metaLoading={metaLoader.loading}
             reply={botDraft.reply}
             toNames={toNames}
-            sender={[options.signature?.title, options.senderName].filter(Boolean).join(' ')}
+            sender={[options.signature?.title, options.senderName].filter(Boolean).join(' ').slice(0, MAIL_LIMITS.senderMax)}
             startOpen={!!botDraft.startOpen}
             onUse={putBotDraft}
           />

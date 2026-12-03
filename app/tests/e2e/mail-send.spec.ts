@@ -173,6 +173,8 @@ test('new mail can name a reply-to address other than From; it shows when checki
   await compose.getByLabel('本文', { exact: true }).fill('株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n--\n合成 医学薬学祭実行委員会\n合成 太郎\n');
   // Two addresses, then one outside the committee.
   await compose.getByRole('button', { name: '＋ CC・BCC・返信先' }).click();
+  // The toggle moves the focus to CC on the next frame: wait for it, or the text typed next can land in CC.
+  await expect(compose.getByLabel('CC', { exact: true })).toBeFocused();
   const replyTo = compose.getByLabel('返信先（任意）');
   await replyTo.fill('contact@committee.example, someone@partner.example');
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
@@ -203,6 +205,7 @@ test('a reply-to address that is From itself is not sent', async ({ page }) => {
   await page.getByRole('button', { name: '返信', exact: true }).click();
   const reply = page.getByRole('region', { name: '返信' });
   await reply.getByRole('button', { name: '＋ CC・BCC・返信先' }).click();
+  await expect(reply.getByLabel('CC', { exact: true })).toBeFocused();
   await expect(reply.getByLabel('返信先（任意）')).toHaveValue('');
   await reply.getByLabel('返信先（任意）').fill('CONTACT@committee.example');
   await reply.getByRole('button', { name: '送信内容を確認' }).click();
@@ -413,6 +416,32 @@ test('the Bot tab keeps the record of the drafts; those who can send are sent to
   await page.goto('/#/bot/mail');
   await page.getByRole('button', { name: '新しいメールを書く' }).click();
   await expect(page.getByRole('region', { name: '新しいメール' }).getByLabel('件名')).toHaveValue('');
+});
+
+test('the Bot tab: those who can send never see the old form, not even while the mailbox status is still coming', async ({ page }) => {
+  await mailbox(page);
+  await installBotFake(page);
+  // Registered after mailbox(): answers the status a second late.
+  await page.route('**/api/mail/status', async (route) => {
+    await new Promise((r) => setTimeout(r, 1000));
+    await route.fulfill({ json: { enabled: true, canOpen: true, reauthRequired: false, idleHours: 12, unhandledTotal: 1 } });
+  });
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('[data-testid="mail-submit"]')) (window as unknown as { sawForm: boolean }).sawForm = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/#/bot/mail');
+  await expect(page.getByTestId('mail-moved')).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { sawForm?: boolean }).sawForm ?? false)).toBe(false);
+});
+
+test('the Bot tab tells those who can send when the Bot cannot make drafts now', async ({ page }) => {
+  await mailbox(page);
+  await installBotFake(page, { features: { doc: false } });
+  await page.goto('/#/bot/mail');
+  await expect(page.getByTestId('mail-moved')).toContainText('メールの草案は、いまこの Bot では使えません。');
+  await expect(page.getByTestId('mail-submit')).toHaveCount(0);
 });
 
 test('the reply form says the Bot cannot draft now when its documents are off', async ({ page }) => {
