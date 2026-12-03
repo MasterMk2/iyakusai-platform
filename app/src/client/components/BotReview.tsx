@@ -1,10 +1,14 @@
-import { useCallback, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { AssistantJob, AssistantMeta } from '../../shared/assistant';
 import { api, toFailure, type ApiFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { ErrorLine, operationFor, settleOperation, type OperationSlots } from './bot/common';
 import { JobPanel } from './bot/JobPanel';
 import { useJobPoll } from './bot/useJobPoll';
+
+/** The Bot's state for the panels beside a form to send; null when it cannot be read (the panels then stay away). */
+export const loadAssistantMeta = (signal: AbortSignal) => api<AssistantMeta>('GET', '/api/assistant/meta', undefined, signal).catch(() => null);
+const noMeta = () => Promise.resolve(null);
 
 /**
  * Proofreading and fact-checking by the Bot while writing something to send (mail 2026-10-26, official LINE
@@ -17,6 +21,7 @@ export function BotReview({
   intro,
   changedWhat,
   testId,
+  meta: given,
 }: {
   /** What the Bot is asked (built by the caller without addresses or IDs), and whether the text was cut. */
   request: { content: string; cut: boolean };
@@ -27,9 +32,11 @@ export function BotReview({
   /** What may have changed since asking, e.g. "件名か本文". */
   changedWhat: string;
   testId: string;
+  /** The Bot's state when the form already read it (null: not read, or not readable); absent: read here. */
+  meta?: AssistantMeta | null;
 }) {
-  const loadMeta = useCallback((signal: AbortSignal) => api<AssistantMeta>('GET', '/api/assistant/meta', undefined, signal).catch(() => null), []);
-  const meta = useLoader(loadMeta).data;
+  const own = useLoader(given === undefined ? loadAssistantMeta : noMeta).data;
+  const meta = given === undefined ? own : given;
   const [jobId, setJobId] = useState<string | null>(null);
   const [asked, setAsked] = useState<{ content: string; cut: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
