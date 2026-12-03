@@ -1,9 +1,16 @@
-import type { ClaimInput, ClaimState } from '../../../shared/books.js';
+import { BOOKS_LIMITS, type ClaimInput, type ClaimState } from '../../../shared/books.js';
+import type { Item, Tx } from '../../../shared/books-ledger.js';
+import { LedgerStore, openItem, settleItems, voidItem, voidTx } from '../ledger/index.js';
 import { BooksRefused, newId, type BooksStore, type NewJournal } from '../store.js';
 
 // Reimbursement claims (立替精算) in books.sqlite3, moved here from store.ts unchanged (2026-12-03, P0a): the same
 // table, the same SQL, the same history and refusals. They share the book's file and transactions (BooksStore.tx), so
 // an approval and its journal still go in together. The table itself is created when the books open (schema.ts).
+// - The single-entry book (版 '2', 2026-12-04, A-2): an approval puts the claim on the list of 未払 (an item of owner
+//   'claim' whose record is the claim's id; no transaction), a payment back makes one 支出 from it (its 発生日 the day
+//   spent, its day the day paid back), and taking either back withdraws that item or transaction with its reason. The
+//   claim's own row changes as in version '1', in the same SQLite transaction. A claim approved or paid back before the
+//   switch has no item: it waits for its move (A-3) and refuses to change meanwhile (ClaimNotMoved).
 
 export interface ClaimRow {
   id: string;
@@ -40,6 +47,20 @@ const claimRow = (raw: unknown): ClaimRow => {
 };
 
 export const claimNumber = (year: number, seq: number) => `TK-${year}-${String(seq).padStart(3, '0')}`;
+
+/** A claim's 摘要 in the books: its number, use and payee, and the member (the same words as the journal of version '1'). */
+export const claimMemo = (c: Pick<ClaimRow, 'fiscal_year' | 'seq' | 'purpose' | 'payee' | 'claimant_name'>) =>
+  `立替精算 ${claimNumber(c.fiscal_year, c.seq)} ${c.purpose}${c.payee ? `（${c.payee}）` : ''} ${c.claimant_name}`.slice(0, BOOKS_LIMITS.memo);
+
+/** The record a claim's payment back is made from in the single-entry book (one live transaction per claim). */
+export const claimPaymentRef = (claimId: string) => `${claimId}:payment`;
+
+/** A claim approved or paid back before the switch to the single-entry book, not moved there yet (A-3). */
+export class ClaimNotMoved extends Error {
+  constructor() {
+    super('claim_not_moved');
+  }
+}
 
 export class ClaimsStore {
   constructor(readonly books: BooksStore) {}
@@ -185,6 +206,108 @@ export class ClaimsStore {
       if (before.payment_journal_id) this.books.voidJournalIn(before.payment_journal_id, note || '返金の取り消し', actor, now);
       this.db.prepare("UPDATE claims SET state='approved', payment_journal_id=NULL, paid_on=NULL, paid_from=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);
       this.books.addHistory('claim', id, actor, now, 'claim_unpaid', note ? { note } : null);
+      return this.claim(id);
+    });
+  }
+
+  // ---- the single-entry book (版 '2')
+
+  private get ledger(): LedgerStore {
+    return LedgerStore.of(this.books);
+  }
+
+  /** The claim's live item on the list of 未払, or null (not approved, or approved before the switch). */
+  owedItem(id: string): Item | null {
+    return this.ledger.itemByOwner('claim', id);
+  }
+
+  private movedItem(id: string): Item {
+    const item = this.owedItem(id);
+    if (!item) throw new ClaimNotMoved();
+    return item;
+  }
+
+  /** Approves a claim in the single-entry book: it goes on the list of 未払 with the 科目 chosen. */
+  approveClaimInLedger(id: string, expectedVersion: number, accountId: string, actor: string, now: string): ClaimRow | null {
+    return this.books.tx(() => {
+      if (!this.claim(id)) return null;
+      const before = this.checkedClaim(id, expectedVersion);
+      if (before.state !== 'submitted') throw new BooksRefused('claim_state');
+      openItem(
+        this.ledger,
+        {
+          kind: 'payable',
+          owner: 'claim',
+          ownerRef: id,
+          accrualDate: before.spent_on,
+          dueDate: null,
+          amountYen: before.amount_yen,
+          categoryId: accountId,
+          counterparty: before.claimant_name.slice(0, BOOKS_LIMITS.counterparty),
+          memo: claimMemo(before),
+          department: before.department.slice(0, BOOKS_LIMITS.department),
+        },
+        { actor, now },
+      );
+      this.db
+        .prepare("UPDATE claims SET state='approved', account_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
+        .run(accountId, now, actor, now, actor, id);
+      this.books.addHistory('claim', id, actor, now, 'claim_approved', { owed: true });
+      return this.claim(id);
+    });
+  }
+
+  /** Takes an approval back in the single-entry book: its item leaves the list of 未払, with the reason. */
+  unapproveClaimInLedger(id: string, expectedVersion: number, reason: string, actor: string, now: string): ClaimRow | null {
+    return this.books.tx(() => {
+      if (!this.claim(id)) return null;
+      const before = this.checkedClaim(id, expectedVersion);
+      if (before.state !== 'approved') throw new BooksRefused('claim_state');
+      const item = this.movedItem(id);
+      voidItem(this.ledger, item.id, item.version, reason, { actor, now });
+      this.db.prepare("UPDATE claims SET state='submitted', approved_at=NULL, approved_by=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);
+      this.books.addHistory('claim', id, actor, now, 'claim_unapproved', { note: reason });
+      return this.claim(id);
+    });
+  }
+
+  /** Pays approved claims back in the single-entry book: one 支出 each, the same day and account. All or nothing. */
+  payClaimsInLedger(items: { id: string; expectedVersion: number }[], paidOn: string, moneyAccountId: string, actor: string, now: string): { claims: ClaimRow[]; txs: Tx[] } {
+    return this.books.tx(() => {
+      const rows = items.map((item) => {
+        const before = this.checkedClaim(item.id, item.expectedVersion);
+        if (before.state !== 'approved') throw new BooksRefused('claim_state');
+        return { before, owed: this.movedItem(item.id) };
+      });
+      const txs = settleItems(
+        this.ledger,
+        rows.map((r) => ({ itemId: r.owed.id, expectedVersion: r.owed.version, sourceRef: claimPaymentRef(r.before.id) })),
+        { date: paidOn, accountId: moneyAccountId },
+        { by: 'claim', actor, now },
+      );
+      const out = rows.map((r, i) => {
+        this.db
+          .prepare("UPDATE claims SET state='paid', paid_on=?, paid_from=?, version=version+1, updated_at=?, updated_by=? WHERE id=?")
+          .run(paidOn, moneyAccountId, now, actor, r.before.id);
+        this.books.addHistory('claim', r.before.id, actor, now, 'claim_paid', { tx: txs[i]!.number, paidOn });
+        return this.claim(r.before.id)!;
+      });
+      return { claims: out, txs };
+    });
+  }
+
+  /** Takes a payment back in the single-entry book: its 支出 is withdrawn with the reason, and the claim is owed again. */
+  unpayClaimInLedger(id: string, expectedVersion: number, reason: string, actor: string, now: string): ClaimRow | null {
+    return this.books.tx(() => {
+      if (!this.claim(id)) return null;
+      const before = this.checkedClaim(id, expectedVersion);
+      if (before.state !== 'paid') throw new BooksRefused('claim_state');
+      const item = this.movedItem(id);
+      const paid = this.ledger.txsOfItem(item.id).filter((t) => t.source === 'claim');
+      if (paid.length === 0) throw new ClaimNotMoved();
+      for (const t of paid) voidTx(this.ledger, t.id, t.version, reason, { by: 'claim', actor, now });
+      this.db.prepare("UPDATE claims SET state='approved', paid_on=NULL, paid_from=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);
+      this.books.addHistory('claim', id, actor, now, 'claim_unpaid', { note: reason });
       return this.claim(id);
     });
   }

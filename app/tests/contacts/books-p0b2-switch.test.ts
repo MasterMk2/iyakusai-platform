@@ -239,7 +239,6 @@ describe('books p0b-2: over HTTP (the demo)', () => {
       ['openings', await call(editor, 'PUT', '/api/books/openings', { fiscalYear: year, rows: [{ accountId: id('現金'), amountYen: 1_000 }, { accountId: id('繰越利益'), amountYen: -1_000 }] })],
       ['deposit unmark', await call(editor, 'POST', '/api/books/deposits/unmark', { depositId: marked })],
       ['yayoi export', await call(editor, 'POST', '/api/books/yayoi/export', { fiscalYear: year, expectedCount: plan.count })],
-      ['claim approve', await call(editor, 'POST', `/api/books/claims/${claim.id}/approve`, { expectedVersion: claim.version, accountId: id('事務用品費') })],
     ];
     for (const kind of ['journals', 'openings'] as const) {
       const data = Buffer.from(encodeShiftJis(kind === 'journals' ? journalRows : openingRows));
@@ -250,8 +249,10 @@ describe('books p0b-2: over HTTP (the demo)', () => {
     for (const [name, res] of refused) expect([name, res.status, res.json?.message]).toEqual([name, 409, SWITCHED]);
     expect(countsOf(books, OLD_TABLES)).toEqual(before);
 
-    // The claim was not approved; a new claim still goes in (the claims' own table). The old book still reads.
-    expect((await call('u-viewer-b', 'GET', `/api/books/claims/${claim.id}`)).json.claim.state).toBe('submitted');
+    // A claim is approved in the single-entry book (A-2: books-a2-ledger.test.ts), not in the old one; a new claim goes
+    // in (the claims' own table). The old book still reads.
+    expect((await call(editor, 'POST', `/api/books/claims/${claim.id}/approve`, { expectedVersion: claim.version, accountId: id('事務用品費') })).status).toBe(200);
+    expect(countsOf(books, OLD_TABLES)).toEqual(before);
     const filed = await call('u-viewer-b', 'POST', '/api/books/claims', { clientToken: 'synthetic-token-000011', claim: { spentOn: `${year}-07-20`, amountYen: 700, payee: '合成商店', purpose: '電池', department: '', accountId: null, preapproval: '' } });
     expect(filed.status).toBe(201);
     const after = (await call(editor, 'GET', `/api/books/journals?fiscalYear=${year}`)).json;

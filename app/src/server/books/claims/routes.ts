@@ -3,23 +3,28 @@ import { z } from 'zod';
 import { ACCOUNT_ID, BOOKS_LIMITS, CLAIM_ID, fiscalRange, PREAPPROVAL_ABOVE_YEN, validateClaim, validateNote, yen, type AccountView, type ClaimsOverview, type ClaimView } from '../../../shared/books.js';
 import { DomainError, notFound, type User } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
+import { bookMode } from '../ledger/mode.js';
 import { ownedBySelf, requireNotSelf } from '../not-self.js';
 import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra } from '../../../shared/books-claims.js';
 import { refundCipherOf, refundSummaries } from './refund-routes.js';
 import { BooksRefused, journalNumber, type AccountRow, type HistoryRow } from '../store.js';
-import { claimNumber, claimsStore, type ClaimRow } from './store.js';
+import { ClaimNotMoved, claimNumber, claimsStore, type ClaimRow } from './store.js';
 import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js';
 
 // Reimbursement claims (立替精算) at /api/books/claims, moved here from routes.ts unchanged (2026-12-03, P0a): the same
 // paths, answers, permissions and messages. Every committee member files and follows their own claims; 会計を見る sees
 // every claim; 会計の確定 approves, turns down and pays back (not their own: not-self.ts). In the books of version '1'
-// an approval books 費用 / 立替金 and a payment back 立替金 / 口座 (claims/views.ts).
+// an approval books 費用 / 立替金 and a payment back 立替金 / 口座 (claims/views.ts). In the single-entry book (版 '2',
+// A-2) an approval puts the claim on the list of 未払 and a payment back makes one 支出 (claims/store.ts); taking either
+// back needs a reason there (細則草案 第10条).
 
 // Someone other than the claimant checks a claim (2026-12-03, the chair's decision; the draft by-laws ask that a payment
 // to a person is checked by someone other than that person): an accountant's own claim is approved and paid back by
 // another member with 会計の確定, and its payment is not undone by its claimant either. Taking it back (取り下げ) stays.
 const NOT_OWN_APPROVAL = 'ご自身の申請は承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
 const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
+const NOT_MOVED = 'この申請は単式の帳簿への切り替えの前に承認（返金）したもので、まだ新しい帳簿に移していません。移し替えが済むまで、返金と取り消しはできません。会計課に知らせてください。';
+const REASON_NEEDED = '取り消しの理由を書いてください（帳簿の記録に残ります）。';
 
 const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const version = z.number().int().min(1);
@@ -42,11 +47,11 @@ export function claimHistoryText(h: HistoryRow): string | null {
     case 'claim_rejected':
       return withNote('差し戻しました');
     case 'claim_approved':
-      return `承認して帳簿に入れました（${journalNumber(n('journal'))}）`;
+      return h.detail?.journal !== undefined ? `承認して帳簿に入れました（${journalNumber(n('journal'))}）` : '承認して返金待ち（未払）に載せました';
     case 'claim_unapproved':
       return withNote('承認を取り消しました');
     case 'claim_paid':
-      return `返金しました（${s('paidOn')}・${journalNumber(n('journal'))}）`;
+      return `返金しました（${s('paidOn')}・${h.detail?.journal !== undefined ? journalNumber(n('journal')) : s('tx')}）`;
     case 'claim_unpaid':
       return withNote('返金を取り消しました');
     default:
@@ -93,6 +98,24 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     return { user, row };
   };
   const spendingAccounts = (): AccountView[] => ctx.accountViews().filter((a) => a.active && a.kind === 'expense');
+  /** The books work on the single-entry book (版 '2'). */
+  const inLedger = () => bookMode(store) === 'ledger';
+  /** ctx.checked, and a claim not moved to the single-entry book yet answers 409 with its own words. */
+  const checked = <T>(fn: () => T): T =>
+    ctx.checked(() => {
+      try {
+        return fn();
+      } catch (err) {
+        if (err instanceof ClaimNotMoved) throw new DomainError('conflict', NOT_MOVED);
+        throw err;
+      }
+    });
+  /** The reason of taking back: required in the single-entry book, optional (a default) in version '1'. */
+  const takeBackReason = (raw: string | undefined): string => {
+    const text = ctx.checked(() => validateNote(raw, '取り消しの理由'));
+    if (inLedger() && !text) throw new DomainError('validation', REASON_NEEDED, { field: 'note' });
+    return text;
+  };
 
   /** While the refund part is on (担当 A): the claimants' refund accounts as this viewer may see them. Absent while off. */
   const refundExtra = (claimantIds: string[], viewer: User): ClaimsRefundExtra | Record<string, never> =>
@@ -213,8 +236,12 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const body = deps.parse(z.strictObject({ expectedVersion: version, accountId: z.string().regex(ACCOUNT_ID) }), request.body);
     const spending = store.account(body.accountId);
     if (!spending || spending.active !== 1 || spending.money === 1) throw new DomainError('validation', '科目を選び直してください。', { field: 'accountId' });
+    // In the single-entry book the payment back is a 支出 of this 科目: a 科目 of spending only.
+    if (inLedger() && spending.kind !== 'expense') throw new DomainError('validation', '科目を選び直してください（支出の科目）。', { field: 'accountId' });
     requireNotSelf(user.id, claims.claim(claimId)?.claimant_id, NOT_OWN_APPROVAL);
-    const row = ctx.checked(() => {
+    const row = checked(() => {
+      // The single-entry book needs no 立替金 account: the claim is owed on the list of 未払.
+      if (inLedger()) return claims.approveClaimInLedger(claimId, body.expectedVersion, body.accountId, user.id, deps.clock());
       const owed = claimAccount();
       return claims.approveClaim(claimId, body.expectedVersion, body.accountId, (c) => claimAccrualJournal(c, spending, owed, ctx.yearOf(c.spent_on)), user.id, deps.clock());
     });
@@ -227,8 +254,8 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const user = ctx.editor(request);
     const { claimId } = deps.parse(claimParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version, note }), request.body);
-    const text = ctx.checked(() => validateNote(body.note, '取り消しの理由'));
-    const row = ctx.checked(() => claims.unapproveClaim(claimId, body.expectedVersion, text, user.id, deps.clock()));
+    const text = takeBackReason(body.note);
+    const row = checked(() => (inLedger() ? claims.unapproveClaimInLedger(claimId, body.expectedVersion, text, user.id, deps.clock()) : claims.unapproveClaim(claimId, body.expectedVersion, text, user.id, deps.clock())));
     if (!row) throw notFound();
     ctx.changed();
     return { claim: claimOf(row, user.id) };
@@ -250,7 +277,8 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const money = store.account(body.moneyAccountId);
     if (!money || money.money !== 1 || money.active !== 1) throw new DomainError('validation', '返金した口座を選び直してください。', { field: 'moneyAccountId' });
     if (!fiscalRange(ctx.yearOf(body.paidOn), store.fiscalStartMonth()) || Number.isNaN(Date.parse(`${body.paidOn}T00:00:00Z`))) throw new DomainError('validation', '返金した日を選び直してください。', { field: 'paidOn' });
-    const rows = ctx.checked(() => {
+    const rows = checked(() => {
+      if (inLedger()) return claims.payClaimsInLedger(body.claims, body.paidOn, money.id, user.id, deps.clock()).claims;
       const owed = claimAccount();
       return claims.payClaims(body.claims, body.paidOn, money.id, (c) => claimPaymentJournal(c, owed, money, body.paidOn, ctx.yearOf(body.paidOn)), user.id, deps.clock());
     });
@@ -262,10 +290,10 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const user = ctx.editor(request);
     const { claimId } = deps.parse(claimParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version, note }), request.body);
-    const text = ctx.checked(() => validateNote(body.note, '取り消しの理由'));
+    const text = takeBackReason(body.note);
     // Undoing the payment of one's own claim would put it back among the claims to pay: the same rule as paying it.
     requireNotSelf(user.id, claims.claim(claimId)?.claimant_id, NOT_OWN_PAYMENT.replace('返金済みにできません', '返金を取り消せません'));
-    const row = ctx.checked(() => claims.unpayClaim(claimId, body.expectedVersion, text, user.id, deps.clock()));
+    const row = checked(() => (inLedger() ? claims.unpayClaimInLedger(claimId, body.expectedVersion, text, user.id, deps.clock()) : claims.unpayClaim(claimId, body.expectedVersion, text, user.id, deps.clock())));
     if (!row) throw notFound();
     ctx.changed();
     return { claim: claimOf(row, user.id) };
