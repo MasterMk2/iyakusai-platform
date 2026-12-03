@@ -54,6 +54,8 @@ import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } fro
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
 import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
+import { bookMode } from './ledger/mode.js';
+import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
 import { SHEETS_FAILURE_LABELS } from './sheets.js';
 import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
@@ -92,6 +94,7 @@ const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message:
   receipts_full: { code: 'validation', message: `領収書は ${BOOKS_LIMITS.receipts} 枚までです。` },
   claim_account_unset: { code: 'validation', message: '設定で「立替精算で使う科目」を選んでから承認してください。' },
   deposit_booked: { code: 'conflict', message: 'この入金はもう帳簿に入っています。読み直してください。' },
+  switched: LEDGER_REFUSALS.switched,
 };
 
 /** Input errors and refused writes as the API's answers. */
@@ -102,6 +105,10 @@ function checked<T>(fn: () => T): T {
     if (err instanceof BooksValidationError) throw new DomainError('validation', err.message, { field: err.field });
     if (err instanceof BooksRefused) {
       const r = REFUSALS[err.reason];
+      throw new DomainError(r.code, r.message);
+    }
+    if (err instanceof LedgerRefused) {
+      const r = LEDGER_REFUSALS[err.reason];
       throw new DomainError(r.code, r.message);
     }
     if (err instanceof MissingAccount) throw new DomainError('validation', '科目が見つかりません。科目の設定を読み直してください。');
@@ -238,6 +245,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       fiscalStartMonth: startMonth(),
       sheetsConfigured: sheets !== null,
       features: featureFlags(store),
+      bookMode: bookMode(store),
     };
   });
 
@@ -463,7 +471,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const user = editor(request);
     const { journalId } = deps.parse(journalParams, request.params);
     if (!store.journal(journalId)) throw notFound();
-    store.clearExportChange(journalId, user.id, deps.clock());
+    checked(() => store.clearExportChange(journalId, user.id, deps.clock()));
     return { journal: journalOf(journalId) };
   });
 
@@ -622,7 +630,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     if (new Set(body.rows.map((r) => r.accountId)).size !== body.rows.length) throw new DomainError('validation', '同じ科目が 2 回あります。');
     const total = body.rows.reduce((s, r) => s + r.amountYen, 0);
     if (total !== 0) throw new DomainError('validation', `借方と貸方の期首残高が合いません（差 ${yen(Math.abs(total))}）。繰越利益などで合わせてください。`);
-    store.setOpenings(body.fiscalYear, body.rows, user.id, deps.clock());
+    checked(() => store.setOpenings(body.fiscalYear, body.rows, user.id, deps.clock()));
     changed();
     return { saved: true };
   });
@@ -717,7 +725,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   app.post('/api/books/deposits/unmark', async (request) => {
     const user = editor(request);
     const body = deps.parse(z.strictObject({ depositId: z.string().regex(/^dp_[0-9a-f]{16}$/) }), request.body);
-    if (!store.unlinkDeposit(body.depositId, user.id, deps.clock())) throw new DomainError('conflict', 'この入金に「別に記帳済み」の印はありません。読み直してください。');
+    if (!checked(() => store.unlinkDeposit(body.depositId, user.id, deps.clock()))) throw new DomainError('conflict', 'この入金に「別に記帳済み」の印はありません。読み直してください。');
     changed();
     return { unmarked: true };
   });
@@ -777,7 +785,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const lines = store.linesOf(plan.journals.map((j) => j.id));
     const csv = encodeShiftJis(yayoiCsv(plan.journals.map((j) => exportJournal(b, j, lines.get(j.id) ?? []))));
     const dates = plan.journals.map((j) => j.date).sort();
-    const id = store.recordExport(body.fiscalYear, plan.journals.map((j) => j.id), { from: dates[0] ?? null, to: dates[dates.length - 1] ?? null }, csv, user.id, deps.clock());
+    const id = checked(() => store.recordExport(body.fiscalYear, plan.journals.map((j) => j.id), { from: dates[0] ?? null, to: dates[dates.length - 1] ?? null }, csv, user.id, deps.clock()));
     changed();
     return { exportId: id, count: plan.count };
   });
@@ -888,7 +896,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const now = deps.clock();
     let added = 0;
     let changedCount = 0;
-    store.tx(() => {
+    checked(() => store.tx(() => {
       const accountId = (nameText: string, sub: string): string => {
         const found = store.accountByName(nameText, sub);
         if (found) return found.id;
@@ -943,7 +951,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       }
       store.recordYayoiImport('journals', name.slice(0, 120), added, changedCount, user.id, now);
       store.bumpRevision();
-    });
+    }));
     changed();
     return { dryRun: false, counts, rows, newAccounts: accountsOut, planToken: tokenNow, encoding: parsed.encoding };
   }
@@ -971,7 +979,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const settled = settleKinds(accountsOut, chosen);
     const fiscalYear = yearOf(parsed.rows[0]!.date);
     const now = deps.clock();
-    store.tx(() => {
+    checked(() => store.tx(() => {
       const out: { accountId: string; amountYen: number }[] = [];
       const sums = new Map<string, number>();
       for (const r of parsed.rows) {
@@ -986,7 +994,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       for (const [accountId, amountYen] of sums) out.push({ accountId, amountYen });
       store.setOpenings(fiscalYear, out, user.id, now, true);
       store.recordYayoiImport('openings', name.slice(0, 120), out.filter((o) => o.amountYen !== 0).length, 0, user.id, now);
-    });
+    }));
     changed();
     return { dryRun: false, counts, rows, newAccounts: accountsOut, planToken: tokenNow, encoding: parsed.encoding };
   }
