@@ -3,7 +3,7 @@ import { BOOKS_LIMITS, yen, type AccountView, type BooksHistoryView, type BooksM
 import { api, apiForm, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
-import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, Receipts, todayInJapan, YearSelect } from './common';
+import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, ReceiptPicker, Receipts, todayInJapan, YearSelect } from './common';
 
 // 立替精算 (2026-11-05). A member files what they paid for the committee, with the receipt's photo, and follows it:
 // 確認待ち → 返金待ち → 返金済み (or 差し戻し with the reason, fixed and sent again). The accounting section checks each
@@ -19,6 +19,10 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
   const [tab, setTab] = useState<Tab>(me.canView ? 'submitted' : 'mine');
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
   const [notice, setNotice] = useState<string | null>(null);
+  // After a claim of 確認待ち is approved or sent back, the next one opens in its place (2026-12-03): what was decided,
+  // how many are left, and the way back to the one decided, shown above the opened claim (on a phone the list's head
+  // is above the screen then).
+  const [advanced, setAdvanced] = useState<{ text: string; previousId: string; left: number } | null>(null);
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -35,6 +39,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
   };
   const open = (next: Pane) => {
     setNotice(null);
+    setAdvanced(null);
     setPane(next);
   };
   const detailRef = useRef<HTMLDivElement>(null);
@@ -49,6 +54,27 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
   const tabs: Tab[] = me.canView ? ['submitted', 'approved', 'closed', 'mine'] : ['mine'];
   const listOf = (t: Tab): ClaimView[] => (!data ? [] : t === 'mine' ? data.mine : (data[t] ?? []));
 
+  /** A claim of 確認待ち approved or sent back: the next one of the list opens (from 確認待ち only). */
+  const decided = (doneId: string, text: string, short: string) => {
+    reload();
+    const waiting = listOf('submitted');
+    const rest = waiting.filter((c) => c.id !== doneId);
+    if (tab !== 'submitted' || rest.length === 0) {
+      setAdvanced(null);
+      setNotice(tab === 'submitted' ? `${text} 確認待ちはこれで全部です。` : text);
+      return;
+    }
+    const at = waiting.findIndex((c) => c.id === doneId);
+    const next = waiting.slice(at + 1).find((c) => c.id !== doneId) ?? rest[0]!;
+    setNotice(null);
+    setAdvanced({ text: short, previousId: doneId, left: rest.length });
+    setPane({ kind: 'claim', id: next.id });
+  };
+
+  // A claim still open without a receipt says so in the list (§4 注意): it is sent back, or a receipt is added.
+  const receiptsOf = (c: ClaimView) =>
+    c.receipts.length > 0 ? <span>領収書 {c.receipts.length} 枚</span> : c.state === 'submitted' || c.state === 'rejected' ? <span className="pay-badge partial">領収書なし</span> : <span>領収書なし</span>;
+
   const row = (c: ClaimView) => (
     <li key={c.id}>
       <button type="button" className="row-open" aria-current={pane.kind === 'claim' && pane.id === c.id ? 'true' : undefined} onClick={() => open({ kind: 'claim', id: c.id })}>
@@ -62,7 +88,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
           <span>{c.spentOn}</span>
           <span>{c.payee}</span>
           <span>{c.number}</span>
-          <span>{c.receipts.length > 0 ? `領収書 ${c.receipts.length} 枚` : '領収書なし'}</span>
+          {receiptsOf(c)}
         </span>
       </button>
     </li>
@@ -128,9 +154,20 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
         </>
       );
     }
+    const previous = advanced;
     return (
       <>
         {back}
+        {previous && (
+          <div className="status ok books-advanced" role="status">
+            <p>
+              {previous.text} 次の確認待ちを開きました（これを含めてあと {previous.left} 件）。
+            </p>
+            <button type="button" className="link-button" onClick={() => open({ kind: 'claim', id: previous.previousId })}>
+              前の申請に戻る
+            </button>
+          </div>
+        )}
         <ClaimPane
           key={`${pane.id}:${refresh}`}
           id={pane.id}
@@ -138,8 +175,10 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
           accounts={data.accounts}
           onChanged={(text) => {
             reload();
+            setAdvanced(null);
             if (text) setNotice(text);
           }}
+          onDecided={(text, short) => decided(pane.id, text, short)}
           onEdit={(claim) => open({ kind: 'edit', claim })}
         />
       </>
@@ -342,17 +381,13 @@ function ClaimForm({
           {fieldError('preapproval')}
         </>
       )}
-      <label>
-        領収書（写真か PDF）
-        <input
-          type="file"
-          accept="image/jpeg,image/png,image/webp,application/pdf"
-          multiple
-          onChange={(e) => setFiles([...(e.target.files ?? [])].slice(0, BOOKS_LIMITS.receipts))}
-          data-testid="claim-files"
-        />
-        <span className="hint">{editing ? '付いている領収書はそのまま残ります。足すものだけ選んでください。' : `${BOOKS_LIMITS.receipts} 枚まで。あとから付けることもできます。`}</span>
-      </label>
+      <ReceiptPicker
+        files={files}
+        onFiles={setFiles}
+        max={Math.max(0, BOOKS_LIMITS.receipts - (editing?.receipts.length ?? 0))}
+        hint={editing ? '付いている領収書はそのまま残ります。足すものだけ選んでください。' : undefined}
+        testId="claim-files"
+      />
       {error && error.field === null && (
         <p className="status error" role="alert">
           {error.message}
@@ -372,7 +407,22 @@ function ClaimForm({
 
 // ---- one claim
 
-function ClaimPane({ id, me, accounts, onChanged, onEdit }: { id: string; me: BooksMe; accounts: AccountView[]; onChanged: (notice: string | null) => void; onEdit: (claim: ClaimView) => void }) {
+function ClaimPane({
+  id,
+  me,
+  accounts,
+  onChanged,
+  onDecided,
+  onEdit,
+}: {
+  id: string;
+  me: BooksMe;
+  accounts: AccountView[];
+  onChanged: (notice: string | null) => void;
+  /** Approved or sent back (the section opens the next claim waiting). */
+  onDecided: (notice: string, short: string) => void;
+  onEdit: (claim: ClaimView) => void;
+}) {
   const load = useCallback((signal: AbortSignal) => api<{ claim: ClaimView; history: BooksHistoryView[] }>('GET', `/api/books/claims/${encodeURIComponent(id)}`, undefined, signal), [id]);
   const loader = useLoader(load);
   const [asking, setAsking] = useState<'reject' | 'withdraw' | 'unapprove' | 'unpay' | null>(null);
@@ -394,7 +444,10 @@ function ClaimPane({ id, me, accounts, onChanged, onEdit }: { id: string; me: Bo
       await api('POST', `/api/books/claims/${encodeURIComponent(c.id)}/${path}`, body);
       setAsking(null);
       setNote('');
-      onChanged(done);
+      // Approved or sent back: the next claim waiting opens, under a short line of what was done to this one.
+      if (path === 'approve') onDecided(done, `${c.number} を承認して帳簿に入れました。`);
+      else if (path === 'reject') onDecided(done, `${c.number} を差し戻しました。`);
+      else onChanged(done);
     } catch (err) {
       const f = failureOf(err);
       setError(f.message);

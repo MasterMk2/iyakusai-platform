@@ -21,7 +21,7 @@
 .pay-rows .row-open { min-height: 56px; }
 .pay-row-top { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; min-width: 0; }
 .pay-amount { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 700; }
-.pay-badge { display: inline-block; padding: 0 8px; border-radius: 999px; border: 1px solid var(--field); background: var(--neutral-bg); color: var(--ink); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.pay-badge { display: inline-block; padding: 0 8px; border-radius: 999px; border: 1px solid var(--field); background: var(--neutral-bg); color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; }
 .pay-badge.overdue, .pay-badge.short { background: var(--red-bg); color: var(--red); border-color: var(--red-line); }
 .pay-badge.partial, .pay-badge.over { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); }
 .pay-badge.paid { background: var(--green-bg); color: var(--green); border-color: var(--green-line); }
@@ -41,7 +41,7 @@
 .pay-pick > label:hover { background: var(--hover); }
 .pay-pick input[type='checkbox'] { margin: 2px 0 0; width: 22px; height: 22px; }
 .pay-pick-main { display: grid; gap: 2px; min-width: 0; }
-.pay-reasons { display: flex; flex-wrap: wrap; gap: 4px; font-size: 13px; color: var(--muted); }
+.pay-reasons { display: flex; flex-wrap: wrap; gap: 4px; font-size: 14px; color: var(--muted); }
 .pay-reasons span { border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 .pay-pick-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line-soft); }
 /* A link that opens another invoice or deposit is a whole 44px target, not only its text. */

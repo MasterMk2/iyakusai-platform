@@ -1,7 +1,7 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { BOOKS_LIMITS, yen, type BooksHistoryView, type ClaimView, type ReceiptView } from '../../../shared/books';
 import { api, apiForm, fmtDate } from '../../api';
-import { failureOf } from '../payments/common';
+import { failureOf, yearChoices, yearLabel } from '../payments/common';
 
 // Small pieces the 会計 screens share: amounts, badges, the receipts of a claim or a journal, the history, a year.
 
@@ -113,8 +113,14 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged }: { receip
         <ul className="books-receipts">
           {receipts.map((r) => (
             <li key={r.id}>
+              {/* A photo is shown where it is read (2026-12-03): checking a claim needed a new tab for every receipt. */}
+              {r.type !== 'application/pdf' && (
+                <a className="books-receipt-photo" href={`/api/books/receipts/${encodeURIComponent(r.id)}`} target="_blank" rel="noopener noreferrer">
+                  <img src={`/api/books/receipts/${encodeURIComponent(r.id)}`} alt={`領収書の写真 ${r.name}（押すと新しいタブで大きく開きます）`} loading="lazy" />
+                </a>
+              )}
               <a href={`/api/books/receipts/${encodeURIComponent(r.id)}`} target="_blank" rel="noopener noreferrer">
-                {r.name}
+                {r.type === 'application/pdf' ? `${r.name}（PDF）` : r.name}
               </a>
               <span className="hint">{kb(r.bytes)}</span>
               {canChange &&
@@ -154,15 +160,66 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged }: { receip
   );
 }
 
-/** The year picker of the 会計 screens: the year shown, one before and one after. */
+/**
+ * The receipts chosen in a form before it is sent (2026-12-03): the same button as on an opened claim, and the files
+ * listed by name, each with 外す. A second pick adds to the first (a phone's camera gives one photo a pick), up to the
+ * limit; the native file box replaced the earlier pick and showed only "2 files".
+ */
+export function ReceiptPicker({ files, onFiles, max, hint, testId }: { files: File[]; onFiles: (files: File[]) => void; max: number; hint?: string; testId?: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  const full = files.length >= max;
+  return (
+    <fieldset className="books-picker">
+      <legend>領収書（写真か PDF）</legend>
+      {files.length > 0 && (
+        <ul className="books-receipts">
+          {files.map((f, i) => (
+            <li key={`${f.name}:${f.size}:${f.lastModified}:${i}`}>
+              <span className="books-picked-name">{f.name}</span>
+              <span className="hint">{kb(f.size)}</span>
+              <button type="button" className="secondary" onClick={() => onFiles(files.filter((_, j) => j !== i))} aria-label={`${f.name} を外す`}>
+                外す
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="books-upload">
+        <label className={`button secondary ${full ? 'disabled' : ''}`}>
+          {files.length > 0 ? '写真・PDF を足す' : '写真・PDF を選ぶ'}
+          <input
+            ref={input}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            multiple
+            disabled={full}
+            onChange={(e) => {
+              onFiles([...files, ...(e.target.files ?? [])].slice(0, max));
+              if (input.current) input.current.value = '';
+            }}
+            className="sr-only"
+            data-testid={testId}
+          />
+        </label>
+        <span className="hint">{max === 0 ? `領収書はもう ${BOOKS_LIMITS.receipts} 枚付いています。` : full ? `${max} 枚まで選んでいます。` : (hint ?? `${max} 枚まで。あとから付けることもできます。`)}</span>
+      </div>
+    </fieldset>
+  );
+}
+
+/** This fiscal year (the books' settings), given by BooksView to every year picker under it. */
+export const CurrentYearContext = createContext<number | null>(null);
+
+/** The year picker of the 会計 screens: around this year (yearChoices), with the year shown kept in the list. */
 export function YearSelect({ year, onChange }: { year: number; onChange: (year: number) => void }) {
+  const current = useContext(CurrentYearContext) ?? year;
   return (
     <label className="pay-year">
       年度
-      <select value={year} onChange={(e) => onChange(Number(e.target.value))}>
-        {[year - 2, year - 1, year, year + 1].map((y) => (
+      <select value={year} onChange={(e) => onChange(Number(e.target.value))} data-testid="books-year">
+        {yearChoices(year, current).map((y) => (
           <option key={y} value={y}>
-            {y}年度
+            {yearLabel(y, current)}
           </option>
         ))}
       </select>

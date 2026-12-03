@@ -47,5 +47,19 @@ export const ORG_AFTER_CHANGE: Record<ConfirmResponse['org'], string> = {
   failed: '団体の状態を合わせられませんでした。団体の画面で状態を確かめてください。',
 };
 
+/**
+ * The years of a year picker (2026-12-03): two before this year to one after it, and the year shown when it is outside
+ * them. Built around this year, not around the year shown: around the shown year, looking at an old year took this
+ * year out of the list, and getting back took two picks.
+ */
+export function yearChoices(shown: number, current: number): number[] {
+  const from = Math.min(current - 2, shown);
+  const to = Math.max(current + 1, shown);
+  return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+}
+
+/** A year's name in a picker: this year says so. */
+export const yearLabel = (year: number, current: number) => (year === current ? `${year}年度（今年度）` : `${year}年度`);
+
 /** What is left to be paid on an invoice (never below zero). */
 export const remainingOf = (invoice: InvoiceView) => Math.max(0, invoice.amountYen - invoice.paidYen);
