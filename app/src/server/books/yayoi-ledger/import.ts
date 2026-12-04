@@ -24,7 +24,7 @@ import {
   type YayoiPiece,
 } from '../../../shared/books-yayoi.js';
 import { DomainError } from '../../domain/types.js';
-import { oldMoneyChanges, planConversion } from '../ledger/convert.js';
+import { oldMoneyChanges, planConversion } from '../ledger/index.js';
 import { addDays, createTx, LedgerStore, moneyBalance, openItem, settleItems } from '../ledger/index.js';
 import { journalNumber, newId, type AccountRow, type BooksStore } from '../store.js';
 import { parseYayoiJournals, parseYayoiOpenings, type ParsedJournal } from '../yayoi.js';
