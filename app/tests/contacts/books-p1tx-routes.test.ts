@@ -304,7 +304,7 @@ describe('after the switch (版 2)', () => {
     expect((await recat(claimTx.id, { expectedVersion: 1, reason: '古い版', categoryId: d.id('消耗品費') })).json.message).toBe(LEDGER_REFUSALS.conflict.message);
   });
 
-  it('says for each source whether this screen changes it, as the writes do (only 手入力 and 移行)', async () => {
+  it('says for each source whether this screen changes it, as the writes do (手入力・移行・弥生から)', async () => {
     const d = await demoApp();
     const bySource = new Map<TxSource, boolean>();
     for (const [i, source] of TX_SOURCES.entries()) {
@@ -319,7 +319,7 @@ describe('after the switch (版 2)', () => {
       } else expect(view.editElsewhere).toBeNull();
       bySource.set(source, view.editableHere);
     }
-    expect([...bySource].filter(([, ok]) => ok).map(([s]) => s)).toEqual(['manual', 'migration']);
+    expect([...bySource].filter(([, ok]) => ok).map(([s]) => s)).toEqual(['manual', 'migration', 'yayoi']);
   });
 
   it('shows the item a transaction paid and its statement line, and keeps their parts from changing here', async () => {

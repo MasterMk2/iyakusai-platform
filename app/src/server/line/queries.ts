@@ -9,8 +9,8 @@ import { fileView } from './files.js';
 import { MEDIA_PATH } from './media.js';
 import { lineNameBeside, mergedHistoryOf, shownTitle } from './names.js';
 import { mergeView, namingView } from './naming.js';
-import { draftFileIds, draftImageIds, evaluateTarget, outboxView, targetView } from './reply.js';
-import type { LineAccount, LineConversation, LineMessage, LineState } from './types.js';
+import { draftFileIds, draftImageIds, evaluateTarget, intentImages, outboxView, targetView } from './reply.js';
+import type { LineAccount, LineConversation, LineMessage, LineState, OutboxIntent } from './types.js';
 
 export const sendingOf = (account: LineAccount): LineSending => (account.outbound === 'push' ? 'live' : account.outbound === 'push_mock' ? 'mock' : 'none');
 
@@ -116,8 +116,31 @@ function listedConversations(state: LineState, user: User, accountId?: string): 
   return permittedConversations(state, user, accountId).filter((c) => !c.mergedInto);
 }
 
+/** The text a list row shows for a send from this app: its body, or what it carried when it had none. */
+function sentText(o: OutboxIntent): string {
+  if (o.body.trim()) return o.body;
+  const images = intentImages(o).length;
+  const files = o.files?.length ?? 0;
+  return images + files > 0 ? `（${[images > 0 ? `画像 ${images} 枚` : '', files > 0 ? `ファイル ${files} 個` : ''].filter(Boolean).join('・')}）` : '';
+}
+
+/**
+ * The newest send from this app in each conversation (2026-12-04), so the list's latest text and time include it as
+ * LINE's own list does. A failed send never reached the other side and is left out.
+ */
+function latestSends(state: LineState): Map<string, OutboxIntent> {
+  const latest = new Map<string, OutboxIntent>();
+  for (const o of state.outbox) {
+    if (o.status === 'failed') continue;
+    const prev = latest.get(o.conversationId);
+    if (!prev || o.createdAt > prev.createdAt || (o.createdAt === prev.createdAt && o.id > prev.id)) latest.set(o.conversationId, o);
+  }
+  return latest;
+}
+
 export function collectLineItems(state: LineState, names: NameOf, user: User, q: LineQuery, unread?: UnreadPlaces | null): LineInboxItem[] {
   const terms = q.q ? normalizeForSearch(q.q).split(/\s+/).filter(Boolean) : [];
+  const sends = latestSends(state);
   const items: LineInboxItem[] = [];
   for (const conv of listedConversations(state, user, q.accountId)) {
     if (!triageMatches(conv, user, q)) continue;
@@ -135,16 +158,22 @@ export function collectLineItems(state: LineState, names: NameOf, user: User, q:
     if (terms.length > 0 && matched.length === 0 && !titleMatch) continue;
     const latest = messages[messages.length - 1];
     const latestText = [...(matched.length > 0 ? matched : messages)].reverse().find((m) => m.content.kind === 'text');
+    // A send from this app newer than the newest message is shown as the latest (when searching, only if it matches).
+    const sent = sends.get(conv.id);
+    const sentBody = sent ? sentText(sent) : '';
+    const sentShown =
+      sent && sentBody && (!latestText || sent.createdAt >= latestText.sentAt) && (terms.length === 0 || matched.length === 0 || terms.every((t) => normalizeForSearch(sentBody).includes(t)));
+    const latestAt = [latest?.sentAt, sent?.createdAt].filter((x): x is string => !!x).sort().pop();
     items.push({
       source: 'line',
       conversationId: conv.id,
       account: { id: account.id, name: account.name, kind: account.kind },
       title: shownTitle(state, conv),
       targetType: targetView(conv).type,
-      latestAt: latest?.sentAt ?? conv.eligibility.relationAt ?? '1970-01-01T00:00:00.000Z',
+      latestAt: latestAt ?? conv.eligibility.relationAt ?? '1970-01-01T00:00:00.000Z',
       messageCount: messages.length,
       matchCount: terms.length === 0 ? messages.length : matched.length,
-      snippet: latestText ? snippet(searchableText(latestText), terms) : '（表示できる本文はありません）',
+      snippet: sentShown ? snippet(sentBody, terms) : latestText ? snippet(searchableText(latestText), terms) : '（表示できる本文はありません）',
       senders: [...new Set(messages.filter((m) => m.direction === 'inbound').map((m) => m.senderLabel))],
       statuses: [conv.triage.status],
       labels: [...conv.triage.labels].sort(),

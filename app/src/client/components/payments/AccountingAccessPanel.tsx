@@ -6,7 +6,7 @@ import { LoadStatus } from '../LoadStatus';
 import { failureOf } from './common';
 import './payments.css';
 
-// 設定 → 会計の権限 (権限管理者): 会計を見る and 請求と入金の確定, for a department (every member with its Discord role,
+// 設定 → 会計の権限 (権限管理者): 会計を見る, 請求と入金の確定 and 証憑を入れる (2026-12-04), for a department (every member with its Discord role,
 // e.g. 会計課) and for one member. A box saves as soon as it is changed; temporary staff are not listed and cannot
 // hold either. The panel is left out where the server has no accounting (404).
 // The same manner as 物品の権限 (RentalAccessPanel): only the row being saved waits, and a failure is shown on its
@@ -121,7 +121,7 @@ export function AccountingAccessPanel({ onAvailable }: { onAvailable?: (availabl
     <section className="admin" aria-labelledby="pay-access-title" data-testid="accounting-access">
       <h3 id="pay-access-title">会計の権限</h3>
       <p className="hint">
-        「会計を見る」は請求・入金の一覧と CSV の書き出し、「請求と入金の確定」は請求を作る・明細を取り込む・入金を確定することです（確定できる人は見ることもできます）。権限のない委員は、団体の画面で「入金済みかどうか」だけを見られます。
+        「会計を見る」は請求・入金の一覧と CSV の書き出し、「請求と入金の確定」は請求を作る・明細を取り込む・入金を確定することです（確定できる人は見ることもできます）。「証憑を入れる」は会計の「証憑」に領収書・請求書の写真や PDF を入れることで、ほかの 2 つとは別に付けます（「会計を見る」が無い人は、自分が入れた証憑だけを見られます）。権限のない委員は、団体の画面で「入金済みかどうか」だけを見られます。
       </p>
       <LoadStatus loader={access} what="会計の権限" compact />
       {message && (

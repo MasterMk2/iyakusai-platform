@@ -48,7 +48,7 @@ export interface TxView {
   updatedAt: string;
   updatedByName: string;
   /**
-   * 直す・取り消す・取り消しを戻す on this screen: only what it made itself (手入力) and the converted ones (移行). The
+   * 直す・取り消す・取り消しを戻す on this screen: what it made itself (手入力), the converted ones (移行) and 弥生's. The
    * rest is changed on the screen that made it (立替精算・入金確認…); `editElsewhere` says which.
    */
   editableHere: boolean;
@@ -148,4 +148,5 @@ export const ITEM_OWNER_LABELS: Record<ItemOwner, string> = {
   cash: '現金',
   purchase: '購入申請',
   migration: '移行（前の帳簿から）',
+  yayoi: '弥生から',
 };

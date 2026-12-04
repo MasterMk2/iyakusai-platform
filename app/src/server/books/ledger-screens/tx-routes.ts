@@ -28,18 +28,19 @@ import type { Books } from '../views.js';
 // The design: _目録/設計/会計機能の拡張_20261203/版2の画面の入口_v1.md.
 
 /**
- * Where a transaction is changed when not here: the feature that made it (ledger/write.ts, mayChange). This screen
- * (by 'manual') changes what it made and what the switch converted (移行); 科目を直す is for any of them.
+ * Where a transaction is changed when not here: the feature that made it (ledger/write.ts, mayChange, which is not
+ * exported: books-p1tx-routes.test.ts checks this table against the writes for every source). This screen (by 'manual')
+ * changes what it made, what the switch converted (移行) and what came from 弥生; 科目を直す is for any of them.
  */
 const CHANGED_ELSEWHERE: Record<TxSource, string | null> = {
   manual: null,
   migration: null,
+  yayoi: null,
   statement: '明細から作った取引です。直す・取り消すのは明細の画面です（科目はここで直せます）。',
   payments: '入金確認から記帳した取引です。直す・取り消すのは入金確認の画面です（科目はここで直せます）。',
   claim: '立替精算の返金でできた取引です。直す・取り消すのは立替精算の画面です（科目はここで直せます）。',
   cash: '現金出納帳で入れた取引です。直す・取り消すのは現金出納帳の画面です（科目はここで直せます）。',
   purchase: '購入申請から来た取引です。直す・取り消すのは購入申請の画面です（科目はここで直せます）。',
-  yayoi: '弥生から取り込んだ取引です。直す・取り消すのは弥生の画面です（科目はここで直せます）。',
 };
 
 const LINE_KIND_LABELS: Record<TxLinkView['lineKind'], string> = { statement: '口座の明細', payments_deposit: '入金確認の入金' };
