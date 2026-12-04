@@ -357,6 +357,14 @@ test('the data types: a field added, what would leave the pages shown first, the
   await expect(page.getByTestId('site-type-label')).toHaveValue('合成の出展');
   await page.getByTestId('site-field-add').click();
   const added = page.getByTestId('site-type-field').last();
+  // Its id typed letter by letter, through the id of a field there already ("name"): the row stays, with the focus,
+  // and the other field keeps its id.
+  await added.getByTestId('site-field-name').fill('');
+  await added.getByTestId('site-field-name').pressSequentially('name_x');
+  await expect(added.getByTestId('site-field-name')).toBeFocused();
+  await expect(added.getByTestId('site-field-name')).toHaveValue('name_x');
+  await expect(page.getByTestId('site-type-field').first()).toContainText('name');
+  await expect(page.getByTestId('site-type-field').first().getByTestId('site-field-name')).toHaveCount(0);
   await added.getByTestId('site-field-name').fill('stage');
   await added.getByTestId('site-field-label').fill('ステージ名');
   await added.getByTestId('site-field-kind').selectOption('choice');

@@ -327,15 +327,15 @@ describe('the data types', () => {
   });
 
   it('takes a field that is gone out of every place that names it', () => {
-    const t = withoutSiteField(exhibitor(), 'site');
+    const t = withoutSiteField(exhibitor(), 3);
     expect(t.fields.map((f) => f.name)).toEqual(['name', 'category', 'photo', 'about', 'group']);
     expect(t.card).toEqual({ image: 'photo', badge: 'category', meta: ['category'], text: 'about' });
     expect(t.table).toEqual(['name', 'category']);
     expect(t.logo).toEqual({ image: 'photo' });
-    const noPhoto = withoutSiteField(exhibitor(), 'photo');
+    const noPhoto = withoutSiteField(exhibitor(), 2);
     expect('logo' in noPhoto).toBe(false);
     expect(noPhoto.card!.image).toBeUndefined();
-    const noName = withoutSiteField(exhibitor(), 'name');
+    const noName = withoutSiteField(exhibitor(), 0);
     expect(noName.title).toBeUndefined();
     expect(noName.sort).toEqual(['category']);
     expect('links' in noName).toBe(false);
@@ -343,16 +343,16 @@ describe('the data types', () => {
   });
 
   it('changes a field\'s kind, taking out what only the old kind takes and what no longer fits', () => {
-    const t = withSiteFieldKind(exhibitor(), 'category', 'text', 'org');
+    const t = withSiteFieldKind(exhibitor(), 1, 'text', 'org');
     const f = t.fields.find((x) => x.name === 'category')!;
     expect(f).toEqual({ name: 'category', label: '区分', type: 'text' });
     expect(t.card!.badge).toBe('category');
     expect((t.i18n as { en: { fields: Record<string, object> } }).en.fields.category).toEqual({});
-    const asInt = withSiteFieldKind(exhibitor(), 'name', 'int', 'org');
+    const asInt = withSiteFieldKind(exhibitor(), 0, 'int', 'org');
     expect(asInt.title).toBeUndefined();
     expect(asInt.fields[0]).toEqual({ name: 'name', label: '企画名', type: 'int', required: true });
-    expect(withSiteFieldKind(exhibitor(), 'site', 'ref', 'org').fields[3]).toEqual({ name: 'site', label: 'サイト', type: 'ref', to: 'org' });
-    expect(withSiteFieldKind(exhibitor(), 'site', 'choice', null).fields[3]).toEqual({ name: 'site', label: 'サイト', type: 'choice', values: [] });
+    expect(withSiteFieldKind(exhibitor(), 3, 'ref', 'org').fields[3]).toEqual({ name: 'site', label: 'サイト', type: 'ref', to: 'org' });
+    expect(withSiteFieldKind(exhibitor(), 3, 'choice', null).fields[3]).toEqual({ name: 'site', label: 'サイト', type: 'choice', values: [] });
     // A choice taken away takes its notes and translations with it.
     const fewer = mendSiteType({ ...exhibitor(), fields: exhibitor().fields.map((x) => (x.name === 'category' ? { ...x, values: ['屋内企画'] } : x)) });
     expect(fewer.fields[1]!.notes).toEqual({});
@@ -360,10 +360,26 @@ describe('the data types', () => {
   });
 
   it('renames a field made in the form where the form names it', () => {
-    const t = renameSiteField({ ...exhibitor(), fields: [...exhibitor().fields, { name: 'field7', label: '時間', type: 'text', _new: true }], sort: ['field7'], card: { sub: 'field7' } }, 'field7', 'time');
+    const t = renameSiteField({ ...exhibitor(), fields: [...exhibitor().fields, { name: 'field7', label: '時間', type: 'text', _new: true }], sort: ['field7'], card: { sub: 'field7' } }, 6, 'time');
     expect(t.fields.at(-1)!.name).toBe('time');
     expect(t.sort).toEqual(['time']);
     expect(t.card).toEqual({ sub: 'time' });
+  });
+
+  it('renames a field typed letter by letter through another’s id without touching that other field or its places', () => {
+    let t: SiteType = { ...exhibitor(), fields: [...exhibitor().fields, { name: '', label: '英語名', type: 'text', _new: true }] };
+    for (const typed of ['n', 'na', 'nam', 'name', 'name_', 'name_e', 'name_en']) t = renameSiteField(t, 6, typed);
+    expect(t.fields.map((f) => f.name)).toEqual(['name', 'category', 'photo', 'site', 'about', 'group', 'name_en']);
+    expect(t.title).toBe('name');
+    expect(t.table).toEqual(exhibitor().table);
+    expect(t.links).toEqual(exhibitor().links);
+    // Changed and taken away by its place, while it still has another's id: the other stays as it is.
+    let twin: SiteType = { ...exhibitor(), fields: [...exhibitor().fields, { name: 'name', label: '重なり', type: 'choice', values: ['a'], _new: true }] };
+    twin = withSiteFieldKind(twin, 6, 'int', null);
+    expect(twin.fields[0]).toEqual(exhibitor().fields[0]);
+    expect(twin.title).toBe('name');
+    twin = withoutSiteField(twin, 6);
+    expect(twin).toEqual(exhibitor());
   });
 
   it('sends the declaration without the form\'s marks, or null when no type is left', () => {

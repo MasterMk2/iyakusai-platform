@@ -715,13 +715,14 @@ export function mendSiteType(t: SiteType): SiteType {
 }
 
 /**
- * A field of another kind: what only the old kind takes is taken out (the length, the longest side of a picture, the
- * choices and their notes, what a ref points to, translation), what the new one needs starts empty, and the type is
- * mended (mendSiteType).
+ * The field at $index of another kind: what only the old kind takes is taken out (the length, the longest side of a
+ * picture, the choices and their notes, what a ref points to, translation), what the new one needs starts empty, and
+ * the type is mended (mendSiteType). Fields are found by their place, never by their id: while a new one's id is being
+ * typed it may be, for a moment, another's.
  */
-export function withSiteFieldKind(t: SiteType, name: string, kind: string, firstOtherType: string | null): SiteType {
+export function withSiteFieldKind(t: SiteType, index: number, kind: string, firstOtherType: string | null): SiteType {
   const next = structuredClone(t);
-  const f = next.fields.find((x) => x.name === name);
+  const f = next.fields[index];
   if (!f || f.type === kind) return next;
   f.type = kind;
   if (kind !== 'text' && kind !== 'longtext') {
@@ -739,9 +740,21 @@ export function withSiteFieldKind(t: SiteType, name: string, kind: string, first
   return mendSiteType(next);
 }
 
-/** The type without the field $name, and what pointed to it. */
-export function withoutSiteField(t: SiteType, name: string): SiteType {
-  return mendSiteType({ ...structuredClone(t), fields: t.fields.filter((f) => f.name !== name).map((f) => structuredClone(f)) });
+/** The type without the field at $index, and what pointed to it (unless another field has the same id). */
+export function withoutSiteField(t: SiteType, index: number): SiteType {
+  return mendSiteType({ ...structuredClone(t), fields: t.fields.filter((_, i) => i !== index).map((f) => structuredClone(f)) });
+}
+
+/** The field at $index with $patch over it; a value left undefined takes its key out. The type is mended. */
+export function withSiteFieldPatch(t: SiteType, index: number, patch: Partial<SiteTypeField>): SiteType {
+  const next = structuredClone(t);
+  const f = next.fields[index];
+  if (!f) return next;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete f[k];
+    else f[k] = v;
+  }
+  return mendSiteType(next);
 }
 
 /** A problem of the declaration, where it is and what to do: the editor's server would refuse it (Data::fromDeclaration). */
@@ -823,12 +836,18 @@ export function siteOneLineProblem(value: string, max: number): string | null {
   return [...value].length > max || CONTROL.test(value) ? `1 行で ${max} 文字までにしてください。` : null;
 }
 
-/** A field made in this form renamed, with the places of the form that name it (its title, order and card). */
-export function renameSiteField(t: SiteType, from: string, to: string): SiteType {
+/**
+ * The field at $index (one made in this form) renamed, with the places of the form that name it (its title, order and
+ * card) — only when no other field has its old id: while it is typed, it may pass through another's id, whose places
+ * stay that other's.
+ */
+export function renameSiteField(t: SiteType, index: number, to: string): SiteType {
   const next = structuredClone(t);
-  const f = next.fields.find((x) => x.name === from);
-  if (!f || from === to) return next;
+  const f = next.fields[index];
+  if (!f || f.name === to) return next;
+  const from = f.name;
   f.name = to;
+  if (next.fields.some((x, i) => i !== index && x.name === from)) return next;
   if (next.title === from) next.title = to;
   if (Array.isArray(next.sort)) next.sort = next.sort.map((n) => (n === from ? to : n));
   if (next.card) for (const [k, v] of Object.entries(next.card)) next.card[k] = Array.isArray(v) ? v.map((n) => (n === from ? to : n)) : v === from ? to : v;

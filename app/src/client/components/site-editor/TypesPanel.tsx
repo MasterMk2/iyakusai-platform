@@ -16,6 +16,7 @@ import {
   isNewInForm,
   withoutSiteField,
   withSiteFieldKind,
+  withSiteFieldPatch,
   type SiteEditionRow,
   type SiteType,
   type SiteTypes,
@@ -159,21 +160,11 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
       const fields = [...t.fields];
       const [f] = fields.splice(from, 1);
       fields.splice(to, 0, f!);
+      setValueText({});
       setType({ ...t, fields });
     };
-    // A value left undefined takes the key out (a field never carries "required": undefined).
-    const setField = (name: string, patch: Partial<SiteType['fields'][number]>) =>
-      setType(
-        mendSiteType({
-          ...t,
-          fields: t.fields.map((f) => {
-            if (f.name !== name) return f;
-            const next = { ...f, ...patch };
-            for (const [k, v] of Object.entries(patch)) if (v === undefined) delete next[k];
-            return next;
-          }),
-        }),
-      );
+    // By the field's place: a new field's id being typed may be another's for a moment.
+    const setField = (index: number, patch: Partial<SiteType['fields'][number]>) => setType(withSiteFieldPatch(t, index, patch));
     return (
       <div className="site-type" data-testid="site-type-editor">
         <div className="site-type-head">
@@ -193,18 +184,19 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
             {t.fields.map((f, j) => {
               const newField = isNewField(t, f);
               const known = SITE_FIELD_KINDS.some(([k]) => k === f.type);
-              const key = `${sel}:${f.name}`;
+              const key = `${sel}:${j}`;
               const fieldProblems = problemsHere.filter((p) => p.field === j);
               return (
-                <li key={`${j}:${f.name}`} className="site-type-field" data-testid="site-type-field" data-field={f.name}>
+                // Keyed by place, so typing a new field's id never makes its row anew (its input keeps the focus).
+                <li key={j} className="site-type-field" data-testid="site-type-field" data-field={f.name}>
                   <label className="site-field">
                     項目の名前
-                    <input value={f.label} onChange={(ev) => setField(f.name, { label: ev.target.value })} data-testid="site-field-label" />
+                    <input value={f.label} onChange={(ev) => setField(j, { label: ev.target.value })} data-testid="site-field-label" />
                   </label>
                   <label className="site-field">
                     id
                     {newField ? (
-                      <input value={f.name} onChange={(ev) => setType(renameSiteField(t, f.name, ev.target.value.trim()))} autoComplete="off" spellCheck={false} data-testid="site-field-name" />
+                      <input value={f.name} onChange={(ev) => setType(renameSiteField(t, j, ev.target.value.trim()))} autoComplete="off" spellCheck={false} data-testid="site-field-name" />
                     ) : (
                       <code className="site-type-code">{f.name}</code>
                     )}
@@ -214,7 +206,7 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
                     <select
                       value={f.type}
                       disabled={!known}
-                      onChange={(ev) => setType(withSiteFieldKind(t, f.name, ev.target.value, otherTypeIds(t)[0] ?? null))}
+                      onChange={(ev) => setType(withSiteFieldKind(t, j, ev.target.value, otherTypeIds(t)[0] ?? null))}
                       data-testid="site-field-kind"
                     >
                       {SITE_FIELD_KINDS.map(([k, w]) => (
@@ -226,7 +218,7 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
                     </select>
                   </label>
                   <label className="site-check">
-                    <input type="checkbox" checked={f.required === true} onChange={(ev) => setField(f.name, ev.target.checked ? { required: true } : { required: undefined })} />
+                    <input type="checkbox" checked={f.required === true} onChange={(ev) => setField(j, ev.target.checked ? { required: true } : { required: undefined })} />
                     必須
                   </label>
                   {f.type === 'choice' && (
@@ -237,7 +229,7 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
                         value={valueText[key] ?? (f.values ?? []).join('\n')}
                         onChange={(ev) => {
                           setValueText({ ...valueText, [key]: ev.target.value });
-                          setField(f.name, { values: ev.target.value.split('\n').map((v) => v.trim()).filter((v) => v !== '') });
+                          setField(j, { values: ev.target.value.split('\n').map((v) => v.trim()).filter((v) => v !== '') });
                         }}
                         data-testid="site-field-values"
                       />
@@ -251,14 +243,14 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
                         min={1}
                         max={f.type === 'text' ? 500 : 5000}
                         value={f.max ?? ''}
-                        onChange={(ev) => setField(f.name, { max: ev.target.value === '' ? undefined : Number(ev.target.value) })}
+                        onChange={(ev) => setField(j, { max: ev.target.value === '' ? undefined : Number(ev.target.value) })}
                       />
                     </label>
                   )}
                   {f.type === 'ref' && (
                     <label className="site-field">
                       指す型
-                      <select value={f.to ?? ''} onChange={(ev) => setField(f.name, { to: ev.target.value })}>
+                      <select value={f.to ?? ''} onChange={(ev) => setField(j, { to: ev.target.value })}>
                         {!f.to && <option value="">選んでください</option>}
                         {otherTypeIds(t).map((id) => (
                           <option key={id} value={id}>
@@ -276,7 +268,10 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
                     <button type="button" className="secondary" disabled={j === t.fields.length - 1} aria-label={`「${f.label || f.name}」を下へ`} onClick={() => move(j, j + 1)}>
                       ↓
                     </button>
-                    <button type="button" className="secondary site-manage-remove" aria-label={`「${f.label || f.name}」を消す`} onClick={() => setType(withoutSiteField(t, f.name))} data-testid="site-field-remove">
+                    <button type="button" className="secondary site-manage-remove" aria-label={`「${f.label || f.name}」を消す`} onClick={() => {
+                        setValueText({});
+                        setType(withoutSiteField(t, j));
+                      }} data-testid="site-field-remove">
                       消す
                     </button>
                   </span>
@@ -428,7 +423,7 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
   return (
     <div className="site-form site-types">
       <h4>データの型（一覧の項目）</h4>
-      <p className="hint">協賛・出展など、サイトで一覧にするものの型です。項目の id と型の id は、作ったあとは変えられません（中身がその名前で保存されているため）。保存する前に、ページに出なくなる件が無いかを確かめます。</p>
+      <p className="hint">協賛・出展など、サイトで一覧にするものの型です。項目の id と型の id は、作ったあとは変えられません（中身がその名前で保存されているため）。保存する前に、影響のある件（ページに出なくなる件、直すまで保存も公開もし直せなくなる件）を確かめます。</p>
       {readOnly && <p className="status info">過去のサイトは直せません。</p>}
       {loaded.problem && (
         <p className="status warning" data-testid="site-types-problem">

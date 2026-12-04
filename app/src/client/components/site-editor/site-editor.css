@@ -216,6 +216,7 @@ button.site-manage-remove { color: var(--red); }
 .site-type-code { display: inline-flex; align-items: center; min-height: 40px; font-size: 14px; }
 .site-type-group { margin: 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); min-width: 0; display: grid; gap: 8px; }
 .site-type-group > legend { padding: 0; font-weight: 700; }
+.site-type-group > button { justify-self: start; }
 .site-type-fields { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; }
 .site-type-field { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
 .site-type-field > .site-field { flex: 1 1 10em; }

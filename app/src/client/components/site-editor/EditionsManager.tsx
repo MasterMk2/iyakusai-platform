@@ -418,7 +418,8 @@ function SettingsPanel({ edition, onDirty, onDone }: { edition: SiteEditionRow; 
     );
   if (!loaded || !draft) return <p className="status loading">設定を読み込んでいます…</p>;
   const readOnly = loaded.fromEnvironment || edition.state === 'past';
-  const problems = siteSettingsProblems(draft, loaded.settings);
+  // A settings file that cannot be read gives no kind of site to keep (WebGenEngine then checks the values only).
+  const problems = siteSettingsProblems(draft, loaded.problem ? undefined : loaded.settings);
   const set = (k: SiteSettingKey, v: string) => setDraft({ ...draft, [k]: v });
   const err = (k: SiteSettingKey) => (problems[k] ? <span className="site-field-error">{problems[k]}</span> : null);
 
