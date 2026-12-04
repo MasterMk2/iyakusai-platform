@@ -15,6 +15,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'off',
+    // The app's service worker (2026-12-04) stays out of the way of route mocks and request counts; tests/e2e/pwa.spec.ts allows it.
+    serviceWorkers: 'block',
   },
   projects: [{ name: 'edge', use: { ...devices['Desktop Edge'], channel: 'msedge' } }],
   webServer: {

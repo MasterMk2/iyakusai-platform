@@ -184,7 +184,8 @@ describe('module tabs on every screen', () => {
   });
 
   it('the rental screen bumps its service worker cache to a name no earlier release or parallel branch used, and keeps nav.js offline', () => {
-    const worker = read('src/rental-web/sw.js');
+    // The app's one worker since 2026-12-04 (it was src/rental-web/sw.js).
+    const worker = read('src/pwa/sw.js');
     const cache = /const CACHE = '([^']+)'/.exec(worker)![1];
     expect(worker).toContain("'/rental/nav.js'");
     // The prefix is how sw.js deletes old shells on activate; a reused name would keep phones on the old tabs.
@@ -214,6 +215,7 @@ describe('module tabs on every screen', () => {
       // The column on the left (on main for a day, 2026-11-29 to 30; not released).
       'iyakusai-rental-shell-20261129-v29-nav-side',
       'iyakusai-rental-shell-20261130-v30-nav-row',
+      'iyakusai-rental-shell-20261130-v31-print-tab',
     ]).not.toContain(cache);
   });
 });
