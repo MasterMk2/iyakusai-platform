@@ -17,6 +17,7 @@ import {
   type PlanTx,
 } from './convert.js';
 import { setBookVersion } from './mode.js';
+import { paymentsLinksStep } from './payments-links.js';
 import { moneyBalance } from './read.js';
 import { LedgerRefused } from './refusals.js';
 import { bookVersion, LedgerStore } from './store.js';
@@ -141,7 +142,9 @@ export interface SwitchStep {
 }
 
 /** Each part adds its step here, one line (in the order they run). */
-export const BOOKS_SWITCH_STEPS: readonly SwitchStep[] = [];
+export const BOOKS_SWITCH_STEPS: readonly SwitchStep[] = [
+  paymentsLinksStep, // 入金確認との対応 (ledger/payments-links.ts, P1)
+];
 
 // ---- the preview
 
