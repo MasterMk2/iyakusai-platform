@@ -43,6 +43,11 @@ export interface BulletinRouteDeps {
   nameOf: (userId: string) => string;
   clock: () => string;
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
+  /**
+   * Told when a notice goes on the board as new for its readers: posted, or corrected with 「知らせ直す」, while it is on
+   * the board (push notifications, 2026-12-04). The members it is for, the writer left out.
+   */
+  onAnnounced?: ((row: BulletinRow, recipientIds: string[]) => void) | null;
 }
 
 // eslint-disable-next-line no-control-regex
@@ -130,6 +135,17 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
   const unreadRows = (v: BulletinViewer, day: string): BulletinRow[] => {
     const reads = store.readsOf(v.user.id);
     return store.list('current', day).filter((row) => isUnread(v, row, day, reads));
+  };
+  /** A notice on the board now is new for the members it is for. One that starts later is not told about (yet). */
+  const announced = (row: BulletinRow, writerId: string, day: string) => {
+    if (!deps.onAnnounced || bulletinPhase({ status: row.status, ...row.input }, day) !== 'current') return;
+    const recipients = deps.members().filter((m) => m.id !== writerId && bulletinTargets(row.input.departments, m.departments)).map((m) => m.id);
+    if (recipients.length === 0) return;
+    try {
+      deps.onAnnounced(row, recipients);
+    } catch {
+      // The notice is on the board; the screens show it.
+    }
   };
 
   const listItem = (row: BulletinRow, v: BulletinViewer, day: string, reads: Map<string, string>): BulletinListItem => ({
@@ -228,6 +244,7 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
     const { clientToken, ...rest } = deps.parse(createBody, request.body);
     const day = today();
     const result = store.create(normalizeBulletinInput(rest, day), viewer.user.id, deps.clock(), clientToken);
+    if (!result.replayed) announced(result.row, viewer.user.id, day);
     return reply.code(result.replayed ? 200 : 201).send({ post: view(result.row, viewer, day), replayed: result.replayed } satisfies BulletinDetailResponse);
   });
 
@@ -249,7 +266,9 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
     const { expectedVersion, announce, ...rest } = deps.parse(updateBody, request.body);
     // The last day may stay in the past here: a correction of an ended notice does not have to move its days.
     const input = normalizeBulletinInput(rest, row.input.endsOn === rest.endsOn ? null : day);
-    return { post: view(settled(store.update(row.id, expectedVersion, input, announce, viewer.user.id, deps.clock())), viewer, day) };
+    const updated = settled(store.update(row.id, expectedVersion, input, announce, viewer.user.id, deps.clock()));
+    if (announce) announced(updated, viewer.user.id, day);
+    return { post: view(updated, viewer, day) };
   });
 
   app.post('/api/bulletin/:postId/withdraw', async (request): Promise<BulletinDetailResponse> => {

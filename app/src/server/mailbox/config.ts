@@ -11,6 +11,7 @@ import { loadMinutesConfig, type MinutesConfig } from '../minutes/config.js';
 import { parseKeyMaterial } from '../tasks/signing.js';
 import { loadSiteEditorConfig, type SiteEditorConfig } from '../site-editor/config.js';
 import { loadVaultConfig, type VaultConfig } from '../vault/config.js';
+import { loadPushConfig, type PushConfig } from '../push/config.js';
 import type { SmtpSettings } from './smtp.js';
 
 // The committee mailbox (SMM_MAIL_DIR + SMM_MAIL_CONFIG, Discord login only). The configuration is an
@@ -74,6 +75,8 @@ export interface MailboxConfig {
   booksRefund?: BooksRefundConfig | null;
   /** The keys of the 証憑 intake (books-filebox-ingest.json next to this file, 2026-12-04); absent or null when off. */
   booksFileboxIngest?: FileboxIngestConfig | null;
+  /** Push notifications (push.json next to this file, 2026-12-04); absent or null when they are off. */
+  push?: PushConfig | null;
 }
 
 /**
@@ -258,7 +261,18 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
   const siteEditor = siteEditorOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : [])]);
   const booksRefund = booksRefundOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : [])]);
   const booksFileboxIngest = fileboxIngestOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : []), ...(booksRefund ? [booksRefund.key] : [])]);
-  return { ...validateMailboxConfig(raw, resolve(dir), key, password), line: lineOrOff(file, resolve(dir)), minutes: minutesOrOff(file, resolve(dir)), booksSheets: booksSheetsOrOff(file), bank, availability: availabilityOrOff(file), vault, siteEditor, booksRefund, booksFileboxIngest };
+  return { ...validateMailboxConfig(raw, resolve(dir), key, password), line: lineOrOff(file, resolve(dir)), minutes: minutesOrOff(file, resolve(dir)), booksSheets: booksSheetsOrOff(file), bank, availability: availabilityOrOff(file), vault, siteEditor, booksRefund, booksFileboxIngest, push: pushOrOff(file) };
+}
+
+/** A push.json that cannot be used turns off push notifications only (no secret named). */
+function pushOrOff(file: string): PushConfig | null {
+  try {
+    return loadPushConfig(file);
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    console.error(`通知（プッシュ）は無効のまま起動しました: ${err.message}`);
+    return null;
+  }
 }
 
 /**

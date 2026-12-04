@@ -1,0 +1,23 @@
+/* 設定 › 通知 (2026-12-04). One column; the parts are spaced, not boxed (ui-guidelines.md §4–§5). */
+.push-settings h4 { margin: 20px 0 6px; font-size: 16px; }
+.push-device .status { margin: 4px 0 10px; }
+.push-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.push-kinds { border: 0; margin: 20px 0 0; padding: 0; min-width: 0; display: grid; gap: 4px; }
+.push-kinds legend { font-weight: 700; font-size: 16px; padding: 0; margin-bottom: 6px; }
+.push-kind { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 6px 0; cursor: pointer; }
+.push-kind input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; cursor: pointer; }
+.push-kind span { display: grid; gap: 2px; min-width: 0; }
+.push-kind small { color: var(--muted); font-size: 14px; }
+
+.push-devices ul { list-style: none; margin: 0; padding: 0; }
+.push-devices li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.push-devices li:last-child { border-bottom: 1px solid var(--line-soft); }
+.push-device-name { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.push-device-name small { color: var(--muted); font-size: 14px; }
+.push-device-failure { color: var(--red); }
+.push-devices li button { flex: none; }
+
+.push-home { margin-top: 20px; }
+.push-home summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+.push-home ul { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 6px; }

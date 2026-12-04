@@ -17,6 +17,9 @@ import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
 import { testMailboxConfig } from './helpers.js';
+import type { PushService } from '../../src/server/push/service.js';
+import { PushStore } from '../../src/server/push/store.js';
+import { fakeDevice, fakePushService, type FakeDevice } from '../push-helpers.js';
 
 // The committee's official LINE account in the unified app (2026-10-28): line.json, the feed from the existing
 // receiver's /export, the Messaging API adapter against a fake LINE, and the routes in committee mode.
@@ -170,6 +173,28 @@ describe('the receiver feed', () => {
     expect(store.current.feed.cursors[feedCursorKey('oa')]).toBe(records[3]!._key);
   });
 
+  it('tells its listener (the notifications) about the received messages of each pass once, and a failing listener stops nothing', async () => {
+    const records = [record(NOW, 300), record(NOW, 120, { user_id: USER_B, display_name: '合成 花子さん' }), record(NOW, 10)];
+    const { fetchImpl } = fakeReceiver(records);
+    const store = new LineStore(committeeLineState(null, cfg), null);
+    const told: string[][] = [];
+    const feed = new LineFeed({ store, account, receiver: cfg.receiver, fetch: fetchImpl, now: () => NOW });
+    feed.onImported = (messages) => told.push(messages.map((m) => `${m.direction}:${m.conversationId}`));
+    await feed.poll();
+    await feed.poll();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toHaveLength(2);
+    expect(told[0]!.every((m) => m.startsWith('inbound:'))).toBe(true);
+
+    const later = new LineFeed({ store, account, receiver: cfg.receiver, fetch: fetchImpl, now: () => NOW + 120_000 });
+    later.onImported = () => {
+      throw new Error('listener broke');
+    };
+    await later.poll();
+    expect(later.status.lastError).toBeNull();
+    expect(store.current.messages).toHaveLength(3);
+  });
+
   it('stops before a record it cannot place, and reports only a category on errors', async () => {
     const good = record(NOW, 300);
     // Sorts right after the good record, but is not of the receiver's form.
@@ -274,7 +299,7 @@ const network: Fetch = async (input, init) => {
   return new Response('{}', { status: 404 });
 };
 
-async function build(line: Record<string, unknown> | null, send = true) {
+async function build(line: Record<string, unknown> | null, send = true, push: PushService | null = null) {
   const config = testMailboxConfig(path.join(dir, 'mail'));
   mkdirSync(config.dataDir, { recursive: true });
   config.line = line ? lineConfig(config.dataDir, { ...line, ...(send ? { send: { apiBase: 'https://api.example.invalid', ...(line.send as object) } } : {}) }, send) : null;
@@ -288,6 +313,7 @@ async function build(line: Record<string, unknown> | null, send = true) {
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), publicOrigin: null, publicHost: null, trustedProxies: new Set() },
     mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), lineFetch: network },
+    push,
   });
 }
 
@@ -491,4 +517,38 @@ describe('the official LINE account in the committee inbox', () => {
     expect((await call('GET', `/api/line/conversations/${item!.conversationId}`, { cookie: chair.cookie })).json).toMatchObject({ sending: 'none', access: 'read', reply: { available: false } });
     expect(pushes).toHaveLength(0);
   });
+});
+
+describe('push notifications of new messages (2026-12-04)', () => {
+  it('tells every member who may read a conversation, one notice per conversation with its name and count, never the text or old messages', async () => {
+    const now = ctx.clock.now;
+    // 8 hours old (the feed catching up after a stop): imported, not news.
+    records = [record(now, 8 * 3600), record(now, 600), record(now, 500), record(now, 400, { user_id: USER_B, display_name: '合成 花子さん' })];
+    const chair = await register(ctx, CHAIR, '21000001');
+    const member = await register(ctx, MEMBER, '21000002', [ROLE_PLANNING]);
+    const pushStore = new PushStore(path.join(dir, 'push'));
+    const devices = new Map<string, FakeDevice>([['chair', fakeDevice('chair')], ['member', fakeDevice('member')]]);
+    const at = new Date(now).toISOString();
+    const target = (d: FakeDevice) => ({ endpoint: d.endpoint, ...d.keys });
+    pushStore.subscribe(chair.initialLoginId, target(devices.get('chair')!), '合成の端末', at);
+    pushStore.subscribe(member.initialLoginId, target(devices.get('member')!), '合成の端末', at);
+    const push = fakePushService(pushStore, devices);
+    await build({}, true, push.service);
+    try {
+      await vi.waitFor(() => expect(push.delivered).toHaveLength(4), { timeout: 4000, interval: 100 });
+      const convs = (store: string) => push.delivered.filter((d) => d.endpoint === devices.get(store)!.endpoint).map((d) => d.message.body).sort();
+      expect(convs('chair')).toEqual(['合成 太郎さん（2 件）', '合成 花子さん']);
+      expect(convs('member')).toEqual(['合成 太郎さん（2 件）', '合成 花子さん']);
+      for (const { message } of push.delivered) {
+        expect(message.title).toBe('公式LINE の新着');
+        expect(message.url).toMatch(/^\/#\/line\/oa\?conv=lc_[0-9a-f]{16}$/);
+        expect(message.tag).toBe(`line-${message.url.split('conv=')[1]}`);
+      }
+      expect(JSON.stringify(push.delivered)).not.toContain('合成のメッセージ');
+      expect(JSON.stringify(push.delivered)).not.toContain(USER_A);
+    } finally {
+      await app.close();
+      pushStore.close();
+    }
+  }, 20_000);
 });
