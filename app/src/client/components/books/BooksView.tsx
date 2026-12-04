@@ -15,6 +15,7 @@ import { LedgerSection } from './LedgerSection';
 import { TxSection } from './ledger/TxSection';
 import { LedgerReportSection } from './ledger/ReportSection';
 import { DepositsLedgerSection } from './ledger/DepositsLedgerSection';
+import { YayoiLedgerSection } from './ledger/YayoiLedgerSection';
 import { ReportsSection } from './ReportsSection';
 import { BooksSettingsSection } from './SettingsSection';
 import { YayoiSection } from './YayoiSection';
@@ -85,6 +86,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     render: (p) => p.payments && <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />,
   },
   { key: 'yayoi', label: '弥生', mode: 'journals', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'yayoi', label: '弥生', mode: 'ledger', visible: (me) => me.canEdit, count: (s) => s.sectionCounts.yayoi ?? 0, countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの', render: (p) => <YayoiLedgerSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'conversion', label: '切り替えの下見', mode: 'journals', feature: 'ledger-switch', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
   {
     key: 'settings',
