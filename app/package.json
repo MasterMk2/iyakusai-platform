@@ -23,7 +23,7 @@
     }
   },
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.server.json && node scripts/copy-rental-web.mjs && node scripts/copy-gatchan.mjs && node scripts/copy-envelope.mjs",
+    "build": "vite build && node scripts/copy-pdfjs.mjs && tsc -p tsconfig.server.json && node scripts/copy-rental-web.mjs && node scripts/copy-gatchan.mjs && node scripts/copy-envelope.mjs",
     "start": "node dist/server/main.js",
     "dev:server": "tsx watch src/server/main.ts",
     "dev:client": "vite",
@@ -63,6 +63,7 @@
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.13.0",
+    "pdfjs-dist": "^6.5.438",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.71.1",
