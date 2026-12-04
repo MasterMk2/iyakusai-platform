@@ -32,7 +32,9 @@ describe('integrated inbox coexistence', () => {
   it('lists email and LINE under their own ACLs with per-source counts, filters and paging', async () => {
     const c = await t.call(EDITOR_C, 'GET', '/api/inbox?pageSize=50');
     expect(c.status).toBe(200);
-    expect(c.json.counts).toEqual({ email: 6, line: 7 });
+    // Mail: every current member reads every shared mailbox (9 threads). LINE: per account grant.
+    expect(c.json.counts).toEqual({ email: 9, line: 7 });
+    for (const u of [EDITOR_A, VIEWER_B, NOACCESS_D]) expect((await t.call(u, 'GET', '/api/inbox?pageSize=50')).json.counts.email, u).toBe(9);
     expect(c.json.lineEnabled).toBe(true);
     const sources = new Set(c.json.items.map((i: { source: string }) => i.source));
     expect(sources).toEqual(new Set(['email', 'line']));
@@ -53,9 +55,12 @@ describe('integrated inbox coexistence', () => {
     const threads = await t.call(EDITOR_A, 'GET', '/api/threads?pageSize=50');
     const inbox = await t.call(EDITOR_A, 'GET', '/api/inbox?pageSize=50');
     expect(inbox.json.items.map((i: { threadId: string }) => i.threadId)).toEqual(threads.json.items.map((i: { threadId: string }) => i.threadId));
-    // Labels merge only permitted facets.
+    // Labels: a member gets the facets of every shared mailbox; without the member proof the merged list is refused.
     const labels = await t.call(VIEWER_B, 'GET', '/api/inbox/labels');
-    expect(labels.json.map((l: { label: string }) => l.label)).not.toContain('契約');
+    expect(labels.json.map((l: { label: string }) => l.label)).toEqual(expect.arrayContaining(['契約', '請求', '請求限定ラベル', '要確認']));
+    const admin = await t.call(ADMIN, 'GET', '/api/inbox/labels');
+    expect(admin.status).toBe(403);
+    expect(admin.json).toEqual({ error: 'forbidden', message: '現役委員であることを確認できません。' });
   });
 
   it('takes the mail list deadline filter and order: no demo thread has a deadline, and LINE is left out', async () => {
@@ -494,13 +499,16 @@ describe('existing protections and modes', () => {
     expect(t.line.current.feed.releasedBatch).toBe(1);
   });
 
-  it('trusted-proxy mode without LINE configured has no LINE routes; the inbox still works for mail', async () => {
+  it('trusted-proxy mode without LINE configured has no LINE routes; the inbox is refused as there is no mail in this mode', async () => {
     const proxy = await makeProxyApp();
     for (const url of ['/api/line/accounts', `/api/line/conversations/${CONV.l1}`, '/api/admin/line/access']) {
       expect((await proxy.call(ID.editorC, 'GET', url)).status, url).toBe(404);
     }
+    expect((await proxy.call(ID.editorC, 'GET', '/api/session')).status).toBe(200);
+    // trusted-proxy carries no proof of current committee membership, so mail (and the integrated inbox) is refused.
     const inbox = await proxy.call(ID.editorC, 'GET', '/api/inbox');
-    expect(inbox.json).toMatchObject({ lineEnabled: false, counts: { line: 0 } });
+    expect(inbox.status).toBe(403);
+    expect(inbox.json).toEqual({ error: 'forbidden', message: '現役委員であることを確認できません。' });
   });
 
   it('trusted-proxy mode with mock LINE: reply denied by default, no demo controls, Origin enforced', async () => {

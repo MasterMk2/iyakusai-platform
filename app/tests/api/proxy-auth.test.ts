@@ -28,6 +28,15 @@ beforeEach(async () => {
 const snapshot = () => JSON.stringify(t.store.current);
 const noteUrl = `/api/receipts/${R.supportLogin}/notes`;
 
+// trusted-proxy has no mail: the proxy's identity is not the request-scoped proof of current committee
+// membership that mail reads require (app/docs/requirements.md R02・H-R05), so every mail read is refused.
+// The gate checks below therefore look at paths that do not read mail (/api/session) and compare the
+// refusal's error and message, so that the gate's refusal cannot be mistaken for the mail-read one.
+const NOT_MEMBER = { error: 'forbidden', message: '現役委員であることを確認できません。' };
+const INVALID_HOST = { error: 'invalid_host', message: '公開用ホスト名以外への要求は受け付けません。' };
+const CROSS_SITE_READ = { error: 'forbidden', message: '別オリジンからの API 要求は受け付けません。' };
+const UNKNOWN_IDENTITY = { error: 'unknown_identity', message: 'この利用者はアプリに登録されていないか、無効です。' };
+
 describe('trusted-proxy startup validation', () => {
   it('refuses to build with a map naming an unknown or inactive user', async () => {
     const unknown = new Map([...PROXY_MAP, ['ghost@idp.example', 'u-ghost']]);
@@ -99,11 +108,15 @@ describe('identity is accepted only from the allowlisted proxy socket', () => {
   });
 
   it('rejects an identity whose user was deactivated after startup', async () => {
-    expect((await t.call(ID.viewerB, 'GET', '/api/mailboxes')).status).toBe(200);
+    const before = await t.call(ID.viewerB, 'GET', '/api/session');
+    expect(before.status).toBe(200);
+    expect(before.json.user.id).toBe(VIEWER_B);
     t.store.current.users.find((u) => u.id === VIEWER_B)!.disabled = true;
-    const res = await t.call(ID.viewerB, 'GET', '/api/mailboxes');
-    expect(res.status).toBe(403);
-    expect(res.json.error).toBe('unknown_identity');
+    for (const url of ['/api/session', '/api/mailboxes', `/api/receipts/${R.supportLogin}`]) {
+      const res = await t.call(ID.viewerB, 'GET', url);
+      expect(res.status, url).toBe(403);
+      expect(res.json, url).toEqual(UNKNOWN_IDENTITY);
+    }
   });
 
   it('ignores demo cookies, persona selection and alternative identity headers', async () => {
@@ -124,10 +137,15 @@ describe('identity is accepted only from the allowlisted proxy socket', () => {
 describe('canonical Host and browser origin rules', () => {
   it('requires the canonical public Host and ignores forwarded host/proto claims', async () => {
     for (const host of ['evil.example', '127.0.0.1:5178', `localhost:${TEST_PORT}`, `${PUBLIC_HOST}:443`, `${PUBLIC_HOST}.evil.example`, `${PUBLIC_HOST}:8443`]) {
-      const res = await t.call(ID.editorA, 'GET', '/api/mailboxes', undefined, { host, 'x-forwarded-host': PUBLIC_HOST, 'x-forwarded-proto': 'https' });
-      expect(res.status, host).toBe(421);
+      for (const url of ['/api/session', '/api/mailboxes']) {
+        const res = await t.call(ID.editorA, 'GET', url, undefined, { host, 'x-forwarded-host': PUBLIC_HOST, 'x-forwarded-proto': 'https' });
+        expect(res.status, `${host} ${url}`).toBe(421);
+        expect(res.json, `${host} ${url}`).toEqual(INVALID_HOST);
+      }
     }
-    expect((await t.call(ID.editorA, 'GET', '/api/mailboxes', undefined, { host: PUBLIC_HOST.toUpperCase() })).status).toBe(200);
+    const canonical = await t.call(ID.editorA, 'GET', '/api/session', undefined, { host: PUBLIC_HOST.toUpperCase() });
+    expect(canonical.status).toBe(200);
+    expect(canonical.json.user.id).toBe(EDITOR_A);
   });
 
   it('requires the exact public Origin and same-origin fetch metadata for every write', async () => {
@@ -155,11 +173,18 @@ describe('canonical Host and browser origin rules', () => {
   });
 
   it('rejects cross-site API reads but accepts same-origin and direct reads', async () => {
-    expect((await t.call(ID.editorA, 'GET', '/api/mailboxes', undefined, { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
-    expect((await t.call(ID.editorA, 'GET', '/api/mailboxes', undefined, { 'sec-fetch-site': 'same-site' })).status).toBe(403);
-    expect((await t.call(ID.editorA, 'GET', '/api/mailboxes', undefined, { origin: 'https://evil.example' })).status).toBe(403);
-    expect((await t.call(ID.editorA, 'GET', '/api/mailboxes', undefined, { 'sec-fetch-site': 'same-origin', origin: PUBLIC_ORIGIN })).status).toBe(200);
-    expect((await t.call(ID.editorA, 'GET', '/api/mailboxes', undefined, { 'sec-fetch-site': 'none' })).status).toBe(200);
+    for (const url of ['/api/session', '/api/mailboxes', '/%61pi/session']) {
+      for (const headers of [{ 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }, { origin: 'https://evil.example' }, { origin: 'null' }] as Record<string, string>[]) {
+        const res = await t.call(ID.editorA, 'GET', url, undefined, headers);
+        expect(res.status, `${url} ${JSON.stringify(headers)}`).toBe(403);
+        expect(res.json, `${url} ${JSON.stringify(headers)}`).toEqual(CROSS_SITE_READ);
+      }
+    }
+    for (const headers of [{ 'sec-fetch-site': 'same-origin', origin: PUBLIC_ORIGIN }, { 'sec-fetch-site': 'none' }] as Record<string, string>[]) {
+      const res = await t.call(ID.editorA, 'GET', '/api/session', undefined, headers);
+      expect(res.status, JSON.stringify(headers)).toBe(200);
+      expect(res.json.user.id).toBe(EDITOR_A);
+    }
   });
 });
 
@@ -183,47 +208,48 @@ describe('demo controls do not exist in trusted-proxy mode', () => {
     }
     expect(snapshot()).toBe(before);
     // No fault was armed: the next requests and a sync all succeed.
-    expect((await t.call(ID.editorA, 'GET', '/api/mailboxes')).status).toBe(200);
+    expect((await t.call(ID.editorA, 'GET', '/api/session')).status).toBe(200);
+    expect((await t.call(ID.admin, 'GET', '/api/session')).status).toBe(200);
     expect((await t.call(ID.admin, 'POST', '/api/admin/sync', {})).json.failed).toBe(0);
   });
 });
 
-describe('mailbox ACLs and permitted actions behind the proxy', () => {
-  it('keeps mailbox, receipt and attachment isolation per mapped user', async () => {
-    const mailboxes = async (identity: string) => (await t.call(identity, 'GET', '/api/mailboxes')).json.map((m: { id: string }) => m.id).sort();
-    expect(await mailboxes(ID.editorA)).toEqual(['mbx-sales', 'mbx-support']);
-    expect(await mailboxes(ID.viewerB)).toEqual(['mbx-billing', 'mbx-support']);
-    expect(await mailboxes(ID.noAccessD)).toEqual([]);
-    expect(await mailboxes(ID.admin)).toEqual([]);
-
-    const attachment = `/api/receipts/${R.supportAttachment}/attachments/att1`;
-    const download = await t.call(ID.viewerB, 'GET', attachment);
-    expect(download.status).toBe(200);
-    expect(download.headers['content-type']).toBe('application/octet-stream');
-    expect(download.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
-    for (const identity of [ID.editorC, ID.noAccessD, ID.admin]) {
-      expect((await t.call(identity, 'GET', attachment)).status, identity).toBe(404);
-      expect((await t.call(identity, 'GET', `/api/receipts/${R.supportLogin}`)).status, identity).toBe(404);
+describe('trusted-proxy has no mail; administration still works behind the proxy', () => {
+  // Attachment headers and HTML sanitization are checked in the demo mode (tests/api/api.test.ts), where mail is readable.
+  it('refuses every mail read for every mapped user, including the administrator, without revealing any mail', async () => {
+    for (const identity of [ID.editorA, ID.viewerB, ID.editorC, ID.noAccessD, ID.admin]) {
+      for (const url of ['/api/mailboxes', '/api/threads', '/api/inbox', '/api/labels', '/%61pi/mailboxes']) {
+        const res = await t.call(identity, 'GET', url);
+        expect(res.status, `${identity} ${url}`).toBe(403);
+        expect(res.json, `${identity} ${url}`).toEqual(NOT_MEMBER);
+      }
+      // Direct IDs answer the same 404 as an unknown ID: nothing tells which receipts exist.
+      const unknown = await t.call(identity, 'GET', '/api/receipts/rc_0000000000000000');
+      for (const url of [`/api/receipts/${R.supportLogin}`, `/api/receipts/${R.supportHtml}`, `/api/receipts/${R.supportAttachment}/attachments/att1`, `/api/receipts/${R.billingLate}`]) {
+        const res = await t.call(identity, 'GET', url);
+        expect(res.status, `${identity} ${url}`).toBe(404);
+        expect(res.json, `${identity} ${url}`).toEqual(unknown.json);
+        expect(res.raw, `${identity} ${url}`).not.toMatch(/サポート窓口|営業窓口|請求窓口|合成/);
+      }
     }
-    expect((await t.call(ID.editorA, 'GET', `/api/receipts/${R.billingLate}`)).status).toBe(404);
-    expect((await t.call(ID.viewerB, 'POST', noteUrl, { body: '閲覧者のメモ' })).status).toBe(403);
-    expect((await t.call(ID.admin, 'GET', '/api/threads')).json.total).toBe(0);
-    const html = (await t.call(ID.editorA, 'GET', `/api/receipts/${R.supportHtml}`)).json;
-    expect(html.sanitizedHtml).not.toMatch(/<script|onerror|onload|<form|\ssrc=|\shref=/i);
   });
 
-  it('lets mapped users act with correct attribution', async () => {
-    const patch = await t.call(ID.editorA, 'PATCH', `/api/receipts/${R.salesQuote}/triage`, { expectedVersion: 1, status: 'in_progress', assigneeId: EDITOR_A });
-    expect(patch.status).toBe(200);
-    expect((await t.call(ID.editorA, 'POST', `/api/receipts/${R.salesQuote}/notes`, { body: 'プロキシ経由のメモ' })).status).toBe(201);
-    const view = (await t.call(ID.editorA, 'GET', `/api/receipts/${R.salesQuote}`)).json;
-    expect(view.notes.at(-1)).toMatchObject({ authorName: '編集担当A', body: 'プロキシ経由のメモ' });
-    expect(view.history[0]).toMatchObject({ actorName: '編集担当A' });
+  it('refuses every mail write, even with an edit grant, and changes nothing', async () => {
+    const before = snapshot();
+    for (const identity of [ID.editorA, ID.viewerB, ID.admin]) {
+      expect((await t.call(identity, 'PATCH', `/api/receipts/${R.salesQuote}/triage`, { expectedVersion: 1, status: 'in_progress', assigneeId: EDITOR_A })).status, identity).toBe(404);
+      expect((await t.call(identity, 'POST', `/api/receipts/${R.salesQuote}/notes`, { body: 'プロキシ経由のメモ' })).status, identity).toBe(404);
+      expect((await t.call(identity, 'POST', noteUrl, { body: 'プロキシ経由のメモ' })).status, identity).toBe(404);
+    }
+    expect(snapshot()).toBe(before);
+  });
 
+  it('lets the mapped administrator manage access and the mock sync with correct attribution, and nobody else', async () => {
+    expect((await t.call(ID.viewerB, 'GET', '/api/admin/access')).status).toBe(403);
+    expect((await t.call(ID.editorA, 'POST', '/api/admin/sync', {})).status).toBe(403);
     const matrix = (await t.call(ID.admin, 'GET', '/api/admin/access')).json;
     const revoke = await t.call(ID.admin, 'PUT', '/api/admin/access', { userId: VIEWER_B, mailboxId: 'mbx-billing', level: 'none', expectedVersion: matrix.version });
     expect(revoke.status).toBe(200);
-    expect((await t.call(ID.viewerB, 'GET', `/api/receipts/${R.billingLate}`)).status).toBe(404);
     expect((await t.call(ID.admin, 'GET', '/api/admin/audit')).json[0]).toMatchObject({ action: 'grant_changed', actorName: 'デモ管理者' });
     expect((await t.call(ID.admin, 'POST', '/api/admin/mock/release')).json).toEqual({ releasedBatch: 2 });
     expect((await t.call(ID.admin, 'POST', '/api/admin/sync', { mode: 'incremental' })).json).toMatchObject({ imported: 2, failed: 0 });
@@ -245,13 +271,18 @@ describe('liveness check', () => {
 
 describe('response cache policy', () => {
   it('marks authenticated API responses no-store, including percent-encoded API paths', async () => {
-    for (const url of ['/api/mailboxes', '/%61pi/mailboxes', '/%61pi/session', `/%61pi/receipts/${R.supportAttachment}/attachments/att1`]) {
+    for (const url of ['/api/session', '/%61pi/session']) {
       const res = await t.call(ID.editorA, 'GET', url);
       expect(res.status, url).toBe(200);
+      expect(res.json.user.id, url).toBe(EDITOR_A);
       expect(res.headers['cache-control'], url).toBe('no-store');
     }
-    // The encoded path reaches the same data, so it must be just as uncacheable.
-    expect((await t.call(ID.editorA, 'GET', '/%61pi/mailboxes')).raw).toContain('サポート窓口');
+    // The encoded paths reach the same handlers as /api/... (the mail ones refuse here, see above), and are just as uncacheable.
+    for (const url of ['/api/mailboxes', '/%61pi/mailboxes', `/%61pi/receipts/${R.supportAttachment}/attachments/att1`]) {
+      const res = await t.call(ID.editorA, 'GET', url);
+      expect(res.json.error, url).toBe(url.includes('/receipts/') ? 'not_found' : 'forbidden');
+      expect(res.headers['cache-control'], url).toBe('no-store');
+    }
   });
 
   it('never makes error responses cacheable', async () => {

@@ -107,21 +107,32 @@ describe('account mock composition over HTTP', () => {
     expect((await b.call('POST', '/api/auth/login?password=x', { email: EMAIL['u-editor-a'], password: 'y' })).status).toBe(400);
   });
 
-  it('keeps the original inbox ACL for nested and organization-eligible users; admins read no mail', async () => {
+  it('lets everyone signed in through the membership read every shared mailbox; edits follow the grants; reading ends with membership', async () => {
     a = await makeMockAccountApp();
-    const nested = await signUp(a, 'u-viewer-b');
+    // Default: everyone signed in through the committee membership (nested and organization-eligible people included)
+    // reads every shared mailbox (app/docs/requirements.md R13). Exceptions (people who may not read) are to be added later.
+    const every = ['mbx-billing', 'mbx-sales', 'mbx-support'];
     const ids = (r: { json: { id: string }[] }) => r.json.map((m) => m.id).sort();
-    expect(ids(await nested.call('GET', '/api/mailboxes'))).toEqual(['mbx-billing', 'mbx-support']);
-    expect((await nested.call('GET', `/api/receipts/${R.salesQuote}`)).status).toBe(404);
-    const inbox = await nested.call('GET', '/api/inbox?source=email');
-    expect(inbox.raw).not.toContain('営業窓口');
+    const done = { expectedVersion: 1, status: 'done' };
+    const readOnly = { error: 'forbidden', message: 'この受信箱は閲覧のみ許可されています。編集権限がありません。' };
+    const nested = await signUp(a, 'u-viewer-b');
+    expect(ids(await nested.call('GET', '/api/mailboxes'))).toEqual(every);
+    expect((await nested.call('GET', `/api/receipts/${R.salesQuote}`)).status).toBe(200);
+    expect((await nested.call('PATCH', `/api/receipts/${R.salesQuote}/triage`, done)).json).toEqual(readOnly);
+    expect((await nested.call('GET', '/api/inbox?source=email')).raw).toContain('営業窓口');
     const org = await signUp(a, 'u-editor-c');
-    expect(ids(await org.call('GET', '/api/mailboxes'))).toEqual(['mbx-billing', 'mbx-sales']);
-    expect((await org.call('GET', `/api/receipts/${R.supportLogin}`)).status).toBe(404);
+    expect(ids(await org.call('GET', '/api/mailboxes'))).toEqual(every);
+    expect((await org.call('GET', `/api/receipts/${R.supportLogin}`)).status).toBe(200);
+    expect((await org.call('PATCH', `/api/receipts/${R.supportLogin}/triage`, done)).json).toEqual(readOnly);
+    // The administrator signs in through the same membership, so reads like any member here; with no grant, edits nothing.
     const admin = await signUp(a, 'u-admin');
     expect((await admin.call('GET', '/api/session')).json.user.canManageAccess).toBe(true);
-    expect((await admin.call('GET', '/api/mailboxes')).json).toEqual([]);
-    expect((await admin.call('GET', `/api/receipts/${R.supportLogin}`)).status).toBe(404);
+    expect(ids(await admin.call('GET', '/api/mailboxes'))).toEqual(every);
+    expect((await admin.call('PATCH', `/api/receipts/${R.supportLogin}/triage`, done)).json).toEqual(readOnly);
+    // Membership ends: the session ends, and reading with it.
+    await a.browser().call('POST', '/api/mock/directory', { principalId: 'u-viewer-b', action: 'remove_membership' });
+    expect((await nested.call('GET', '/api/mailboxes')).status).toBe(401);
+    expect((await nested.call('GET', `/api/receipts/${R.salesQuote}`)).status).toBe(401);
   });
 
   it('ends sessions on membership loss, deactivation and binding replacement; recovery revokes old sessions', async () => {

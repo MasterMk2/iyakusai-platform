@@ -216,8 +216,9 @@ describe('the response', () => {
     expect(byCode['IY-000123']).toMatchObject({ phase: 'loaned', group: { name: '試用 模擬店A' }, lent_condition: 'damage', lent_note: 'LENT-NOTE 脚に傷' });
     expect(byCode['IY-000124']).toMatchObject({ phase: 'review', return_condition: 'damage', return_note: 'RETURN-NOTE 天板割れ' });
     expect(byCode['IY-100001']).toMatchObject({ phase: 'planned', group: { name: '合成 模擬店B' } });
+    // The keys of RentalStore.overview().items (OverviewItem), including the item's category and lender (item_scope・item_owner).
     expect(Object.keys(json.rental.items[0]).sort()).toEqual(
-      ['code', 'name', 'status', 'phase', 'group', 'lent_at', 'lent_condition', 'lent_note', 'lent_photo_skip', 'returned_at', 'return_condition', 'return_note'].sort(),
+      ['code', 'name', 'status', 'item_scope', 'item_owner', 'phase', 'group', 'lent_at', 'lent_condition', 'lent_note', 'lent_photo_skip', 'returned_at', 'return_condition', 'return_note'].sort(),
     );
 
     // Mailbox: configured mailboxes in order with counts only, then messages newest received first.
