@@ -31,7 +31,7 @@ test('the tab reads メール on every screen and names the page', async ({ page
   await installWorld(page);
   await page.goto('/#/all');
   const tabs = page.getByRole('navigation', { name: '機能' });
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '連絡▾', '運営▾', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', '印刷', 'Bot', '設定']);
   await expect(tabs.getByRole('link', { name: 'メール', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveTitle('メール｜医薬祭 委員会アプリ');
 });

@@ -1,58 +1,20 @@
-// The module groups (連絡・運営) on the rental screens (index.html, supplies.html), as on the common screens
-// (src/client/components/AppShell.tsx, GlobalNav; 2026-11-29). A group's tab is a link to the module opened last in
-// that group on this device (localStorage iy-nav-last, shared with the app): the first one until then, or when that
-// module is not shown to this person. This screen's own group (運営) keeps its modules in the row under the tabs
-// (styles.css); its tab brings that row back into view.
+// The row of tabs on the rental screens (index.html, supplies.html), as on the common screens
+// (src/client/components/AppShell.tsx, GlobalNav; 2026-12-05): one tab for every module. Where the row is wider than
+// the screen (900px and narrower, styles.css) it scrolls sideways, and this brings this screen's tab into view with a
+// little of its neighbour, scrolling only the row.
 (() => {
-  const nav = document.querySelector('.global-nav');
-  if (!nav) return;
-  const KEY = 'iy-nav-last';
-  const moduleOf = (a) => (a.getAttribute('href') === '/rental' ? 'rental' : a.getAttribute('href').replace(/^\/#\//, ''));
-  const kept = () => {
-    try {
-      const value = JSON.parse(localStorage.getItem(KEY) || '{}');
-      return value && typeof value === 'object' ? value : {};
-    } catch {
-      return {};
-    }
+  const row = document.querySelector('.global-nav > ul');
+  if (!row) return;
+  const show = () => {
+    const tab = row.querySelector('a[aria-current="page"]');
+    if (!tab || row.scrollWidth <= row.clientWidth) return;
+    const box = row.getBoundingClientRect();
+    const at = tab.getBoundingClientRect();
+    const peek = 24;
+    if (at.left < box.left + peek) row.scrollLeft -= box.left + peek - at.left;
+    else if (at.right > box.right - peek) row.scrollLeft += at.right - (box.right - peek);
   };
-  const own = nav.querySelector('.nav-group.is-current');
-  if (own) {
-    try {
-      localStorage.setItem(KEY, JSON.stringify({ ...kept(), [own.dataset.group]: 'rental' }));
-    } catch {
-      // Private browsing or a full store: the group's tab opens its first module.
-    }
-  }
-
-  // Points each other group's tab at its module: the links shown to this person can change after the page loads
-  // (パスワード帳 and Webサイト appear once the server says so), so this runs again at the press.
-  const point = () => {
-    const last = kept();
-    for (const group of nav.querySelectorAll('.nav-group:not(.is-current)')) {
-      const links = [...group.querySelectorAll('.nav-menu > li:not([hidden]) > a')];
-      const goal = links.find((a) => moduleOf(a) === last[group.dataset.group]) || links[0];
-      const tab = group.querySelector('.nav-group-link');
-      if (!goal || !tab) continue;
-      tab.setAttribute('href', goal.getAttribute('href'));
-      const note = tab.querySelector('.sr-only');
-      if (note) note.textContent = `（${goal.textContent.trim()}を開く）`;
-    }
-  };
-  point();
-  nav.addEventListener(
-    'click',
-    (e) => {
-      const tab = e.target.closest('.nav-group-link');
-      if (!tab) return;
-      if (tab.parentElement.classList.contains('is-current')) {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-        e.preventDefault();
-        window.scrollTo({ top: 0 });
-        return;
-      }
-      point();
-    },
-    true,
-  );
+  show();
+  // パスワード帳 and Webサイト appear once the server says so, which moves this screen's tab along the row.
+  new MutationObserver(show).observe(row, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
 })();

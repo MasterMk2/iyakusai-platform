@@ -13,9 +13,9 @@
 .orgs-list-pane { position: relative; min-width: 0; background: var(--surface); container-type: inline-size; padding: 16px 20px; }
 .orgs-detail-pane { position: relative; min-width: 0; background: var(--surface); border-left: 1px solid var(--line); padding: 20px 28px 48px; }
 @media (min-width: 901px) {
-  /* --tabs-h (the row of tabs at the top) and --sub-h (the row under it): as for .list-pane and .detail-pane in styles.css. */
+  /* --tabs-h (the row of tabs at the top): as for .list-pane and .detail-pane in styles.css. */
   .orgs-list-pane { position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100dvh - var(--tabs-h)); overflow: auto; }
-  .orgs-detail-pane { min-height: calc(100dvh - 60px - var(--tabs-h) - var(--sub-h, 0px)); }
+  .orgs-detail-pane { min-height: calc(100dvh - 60px - var(--tabs-h)); }
 }
 .orgs-full { padding: 16px 20px 48px; min-width: 0; }
 .orgs-full .back-link { display: inline-flex; }
