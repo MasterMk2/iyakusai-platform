@@ -223,6 +223,25 @@ describe('books a-3: 立替精算 moved at the switch', () => {
     expect(moved(LedgerStore.of(books))).toEqual(first);
   });
 
+  it.each(['unpay', 'unapprove'] as const)('refuses the way back on the day once a moved claim was taken back in version 2 (%s)', async (action) => {
+    const t = await demoApp();
+    const { books, step, version } = t;
+    const c = await claimsOfEveryState(t);
+    const p = conversionPreview(books);
+    switchToLedger(books, { planHash: p.planHash, reason: '合成の切り替え', actor: SWITCHER, now: DECEMBER });
+    // Taking back only withdraws a moved row (no new row): still something written after the switch.
+    const target = action === 'unpay' ? c.paid.id : c.owed.id;
+    await step(EDITOR, `/api/books/claims/${target}/${action}`, { expectedVersion: (await version(target)).version, note: '合成の取り消し' });
+    try {
+      revertSwitch(books, { reason: '合成の当日の戻し', actor: SWITCHER, now: DECEMBER });
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(LedgerRefused);
+      expect((err as LedgerRefused).reason).toBe('ledger_has_new');
+    }
+    expect(bookVersion(books)).toBe('2');
+  });
+
   it('goes on with the moved claims in version 2: pay back, take a payment and an approval back, the own-claim rule', async () => {
     const t = await demoApp();
     const { books, call, id, step, pay, version } = t;
