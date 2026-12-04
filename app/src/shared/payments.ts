@@ -3,12 +3,15 @@
 // rows, the names, the ranking of candidates) and the screen (the same messages and the same reading of a CSV before
 // anything is sent). Synthetic data only in tests; no personal data in this file.
 
-export const ACCOUNTING_PERMISSIONS = ['accounting.view', 'accounting.confirm'] as const;
+// accounting.filebox (2026-12-04, the chair's decision): putting files in the box of 証憑, a permission of its own (not
+// part of 会計を見る or 請求と入金の確定). Without 会計を見る a person sees only the files they put in themselves.
+export const ACCOUNTING_PERMISSIONS = ['accounting.view', 'accounting.confirm', 'accounting.filebox'] as const;
 export type AccountingPermission = (typeof ACCOUNTING_PERMISSIONS)[number];
 
 export const ACCOUNTING_PERMISSION_LABELS: Record<AccountingPermission, string> = {
   'accounting.view': '会計を見る',
   'accounting.confirm': '請求と入金の確定',
+  'accounting.filebox': '証憑を入れる',
 };
 
 /** open: nothing received; partial: part of it; paid: settled (in full, over, or a shortfall accepted); void: withdrawn. */

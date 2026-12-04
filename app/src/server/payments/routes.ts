@@ -5,6 +5,7 @@ import { compareDepartments } from '../../shared/departments.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import { ORG_KIND_LABELS, ORG_STAGES, orgNameKey, statusAllowed, type OrgPaymentCause, type OrgPaymentDetail } from '../../shared/organizations.js';
 import {
+  ACCOUNTING_PERMISSION_LABELS,
   ACCOUNTING_PERMISSIONS,
   CANDIDATES_MAX,
   depositKey,
@@ -786,7 +787,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
         id: e.id,
         at: e.at,
         actorName: nameOf(e.actor_id),
-        text: `${e.target_kind === 'user' ? nameOf(e.target) : `部局「${e.target}」`}の「${e.permission === 'accounting.view' ? '会計を見る' : '請求と入金の確定'}」を${e.granted ? '付けました' : '外しました'}`,
+        text: `${e.target_kind === 'user' ? nameOf(e.target) : `部局「${e.target}」`}の「${ACCOUNTING_PERMISSION_LABELS[e.permission] ?? e.permission}」を${e.granted ? '付けました' : '外しました'}`,
       })),
     };
   };

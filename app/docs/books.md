@@ -17,6 +17,8 @@
 
 立替精算の返金先（暗号化）と総合振込のファイル（機能の切り替え `claims-refund`）は [books-a.md](books-a.md)。
 
+証憑（領収書・請求書を先に入れて、あとで帳簿に添付する。freee会計 のファイルボックスに寄せた。機能の切り替え `filebox`）は [books-filebox.md](books-filebox.md)。
+
 ## 1. できること
 
 | 画面 | 中身 | 使える人 |

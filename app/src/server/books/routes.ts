@@ -57,6 +57,7 @@ import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } fro
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
 import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
+import { canReadFileboxReceipt, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
 import { bookMode } from './ledger/mode.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
 import { LedgerStore } from './ledger/store.js';
@@ -85,6 +86,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerClaimsRoutes, // 立替精算 (claims/)
   registerClaimRefundRoutes, // 立替精算の返金先と総合振込 (claims/refund-routes.ts, 担当 A)
   registerConversionRoutes, // 単式の帳簿への切り替えの下見 (ledger/switch-routes.ts, 担当 P1)
+  registerFileboxRoutes, // 証憑 (filebox/, 担当 UI)
   registerLedgerReportRoutes, // 版 '2' の残高と予算・出納帳・期首 (ledger-screens/report-routes.ts, 担当 P1-5)
 ];
 
@@ -253,6 +255,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       sheetsConfigured: sheets !== null,
       features: featureFlags(store),
       bookMode: bookMode(store),
+      canFilebox: can(user, 'accounting.filebox'),
     };
   });
 
@@ -485,6 +488,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   // ---- receipts (領収書): on a claim (its member while it can still change, or the accounting section) or a journal
 
   const receiptWriter = (user: User, ownerKind: ReceiptOwnerKind, ownerId: string) => {
+    // A file in the box of 証憑 is set aside or put back on its own screen (filebox/routes.ts), not taken off here.
+    if (ownerKind === 'box') throw new DomainError('validation', 'この証憑は「証憑」の画面で扱います（対象外にする・未処理に戻す）。');
     if (ownerKind === 'journal' || ownerKind === 'tx') {
       if (!can(user, 'accounting.confirm')) throw new DomainError('forbidden', '帳簿を付ける権限がありません。');
       if (!(ownerKind === 'journal' ? store.journal(ownerId) : LedgerStore.of(store).tx(ownerId))) throw notFound();
@@ -561,6 +566,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     if (!row || row.removed_at !== null) throw notFound();
     if (row.owner_kind === 'claim') {
       if (!canReadClaimReceipt(ctx, user, row.owner_id)) throw notFound();
+    } else if (row.owner_kind === 'box') {
+      if (!canReadFileboxReceipt(ctx, user, row.owner_id)) throw notFound();
     } else if (!can(user, 'accounting.view')) throw notFound();
     let data: Buffer;
     try {
@@ -582,9 +589,11 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const row = store.receipt(receiptId);
     if (!row || row.removed_at !== null) throw notFound();
     receiptWriter(user, row.owner_kind, row.owner_id);
-    store.removeReceipt(receiptId, user.id, deps.clock());
+    // One that came from the box of 証憑 goes back there (未処理) rather than being marked removed (2026-12-04).
+    const returned = (row.owner_kind === 'journal' || row.owner_kind === 'tx') && checked(() => returnToFilebox(ctx, receiptId, user.id));
+    if (!returned) store.removeReceipt(receiptId, user.id, deps.clock());
     changed();
-    return { removed: true };
+    return returned ? { removed: true, returnedToFilebox: true } : { removed: true };
   });
 
   // ---- budget and opening balances
