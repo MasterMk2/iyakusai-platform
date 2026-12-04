@@ -38,10 +38,10 @@ async function noSideScroll(page: Page, where: string) {
   expect(over, `${where}: the page scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
-/** The visible controls of the section lower than 44px (none expected). */
+/** The visible controls of the section lower than 44px (none expected). A check box or a kind is pressed by its label. */
 async function smallControls(page: Page): Promise<string[]> {
   return page.getByTestId('cash-view').evaluate((root) =>
-    [...root.querySelectorAll('button, select, input:not([type="checkbox"]):not([type="radio"]), a, label.cash-kind')]
+    [...root.querySelectorAll('button, select, input:not([type="checkbox"]):not([type="radio"]), a, label.cash-kind, label.checkbox')]
       .filter((el) => {
         const r = el.getBoundingClientRect();
         return r.width > 0 && r.height > 0 && r.height < 44 && el.tagName !== 'A';
