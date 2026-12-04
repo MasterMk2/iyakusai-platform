@@ -165,8 +165,8 @@ describe('the preview', () => {
     expect(p.depositLinks).toEqual({ booked: 0, marked: 1 });
     // Without the steps (the parts that move them), both stop the switch.
     expect(conversionPreview(books, []).blockers.map((b) => b.key)).toEqual(['claims', 'payments_links']);
-    // With the deposits' step but no payments file, the step says why it cannot move them.
-    expect(p.blockers.map((b) => b.key)).toEqual(['claims', 'step:payments-links']);
+    // With the steps: the deposits' step has no payments file, and 立替精算's (A-3) finds no claim for either journal.
+    expect(p.blockers.map((b) => b.key)).toEqual(['step:payments-links', 'step:claims', 'step:claims']);
     expect(() => switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW })).toThrow(LedgerRefused);
     expect(bookVersion(books)).toBe('1');
     expect(ledgerRows()).toBe(0);
@@ -179,7 +179,7 @@ describe('the switch', () => {
     decide(a);
     const p = conversionPreview(books);
     const r = switchToLedger(books, { planHash: p.planHash, reason: '年末の締めの前に切り替え', actor: ACTOR, now: NOW });
-    expect(r).toMatchObject({ txs: 8, items: 5, openings: 2, steps: ['payments-links'] });
+    expect(r).toMatchObject({ txs: 8, items: 5, openings: 2, steps: ['payments-links', 'claims'] });
     expect(bookVersion(books)).toBe('2');
     const ledger = LedgerStore.of(books);
     // The money accounts end the year where the old books did (the switch checked every day).

@@ -7,6 +7,9 @@ const DEV_ORIGINS = new Set(['http://127.0.0.1:5173', 'http://localhost:5173']);
 
 export default defineConfig({
   root: 'src/client',
+  // The installable web app's files (2026-12-04): the manifest, the icons and the service worker, copied as they are
+  // to the root of the built client. The server serves the service worker itself (src/server/pwa/routes.ts).
+  publicDir: '../pwa',
   plugins: [react()],
   build: {
     outDir: '../../dist/client',

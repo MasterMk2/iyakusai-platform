@@ -2,10 +2,12 @@
 // these types mirror its integration API (discord-task-manager, /api/integration/v1)
 // plus the gateway's own provenance and case-link views.
 
-export const TASK_STATUSES = ['todo', 'in_progress', 'blocked', 'done'] as const;
+// unconfirmed(未確認, 2026-12-04): AI が起票し、まだ人が中身を確かめていないタスク。未完了として扱う。
+export const TASK_STATUSES = ['unconfirmed', 'todo', 'in_progress', 'blocked', 'done'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  unconfirmed: '未確認',
   todo: '未着手',
   in_progress: '進行中',
   blocked: '保留',

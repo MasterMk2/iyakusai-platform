@@ -44,7 +44,7 @@ FIELD_MAP = {
     "helperIds": "helpers",
 }
 REVERSE_FIELDS = {value: key for key, value in FIELD_MAP.items()}
-STATUSES = {"todo", "in_progress", "blocked", "done"}
+STATUSES = {"unconfirmed", "todo", "in_progress", "blocked", "done"}
 VIEW, SEND, ADMIN, MANAGE_CHANNEL = 1 << 10, 1 << 11, 1 << 3, 1 << 4
 ID_PATTERN = re.compile(r"[1-9][0-9]{16,19}\Z")
 MAX_BODY = 65536

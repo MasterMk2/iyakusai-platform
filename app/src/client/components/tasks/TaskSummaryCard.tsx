@@ -36,7 +36,7 @@ export function TaskSummaryCard({ context, loader, onOpenTasks }: { context: Tas
                   {s.total}
                   <small>件</small>
                 </strong>
-                <span className="hint">{formatDateOnly(s.today)} 時点（未着手・進行中・保留）</span>
+                <span className="hint">{formatDateOnly(s.today)} 時点（未確認・未着手・進行中・保留）</span>
               </div>
               {/* 自分の持ち (2026-11-03): only from a Task API that counts it; an older one sends no `mine`, so none is shown. */}
               {s.mine && (

@@ -379,4 +379,4 @@ export function registerCalendarRoutes(app: FastifyInstance, runtime: CalendarRu
   });
 }
 
-const TASK_LABEL: Record<TaskView['status'], string> = { todo: '未着手', in_progress: '進行中', blocked: '保留', done: '完了' };
+const TASK_LABEL: Record<TaskView['status'], string> = { unconfirmed: '未確認', todo: '未着手', in_progress: '進行中', blocked: '保留', done: '完了' };
