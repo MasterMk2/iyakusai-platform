@@ -96,6 +96,40 @@ test('証憑: put a photo in, describe it, 記帳して添付; then attach anoth
   await expect.poll(async () => (await (await api.get(`/api/books/journals/${journal.id}`)).json()).journal.receipts.length).toBe(2);
 });
 
+// A one-page PDF (ASCII only; the server checks the first bytes).
+const PDF = Buffer.from(
+  '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n',
+  'latin1',
+);
+
+/** What the browser says about showing PDFs in a page (the bundled headless browser may have no viewer). */
+async function pretendPdfViewer(page: Page, enabled: boolean) {
+  await page.addInitScript((on) => Object.defineProperty(Navigator.prototype, 'pdfViewerEnabled', { configurable: true, get: () => on }), enabled);
+}
+
+for (const viewer of [true, false]) {
+  test(`証憑: an opened PDF is shown in the page where the browser can (pdfViewerEnabled=${viewer}), with the link to a new tab`, async ({ page, playwright, baseURL }) => {
+    const api = await as(playwright, baseURL!, 'u-editor-c');
+    await switchOn(api, await as(playwright, baseURL!, 'u-admin'));
+    const item = (await (await api.post('/api/books/filebox', { multipart: { file: { name: `請求書_${RUN}.pdf`, mimeType: 'application/pdf', buffer: PDF } } })).json()).item;
+    expect(item.file.type).toBe('application/pdf');
+    expect((await api.put(`/api/books/filebox/${item.id}`, { data: { expectedVersion: item.version, fields: { kind: 'invoice', docDate: null, amountYen: null, partner: '', memo: `e2e ${RUN} PDF ${viewer}` } } })).ok()).toBe(true);
+    await pretendPdfViewer(page, viewer);
+    await openFilebox(page);
+    await page.getByTestId('filebox-card').filter({ hasText: `e2e ${RUN} PDF ${viewer}` }).click();
+    const detail = page.getByTestId('filebox-detail');
+    if (viewer) {
+      // The file from a blob: address of the page's own, never the file's address (that one refuses to be framed).
+      await expect(detail.getByTestId('filebox-pdf-frame')).toHaveAttribute('src', /^blob:.*#navpanes=0&view=FitH$/);
+      await expect(detail.getByTestId('filebox-pdf-fallback')).toHaveCount(0);
+    } else {
+      await expect(detail.getByTestId('filebox-pdf-fallback')).toContainText('この端末ではここに PDF を表示できません');
+      await expect(detail.getByTestId('filebox-pdf-frame')).toHaveCount(0);
+    }
+    await expect(detail.getByRole('link', { name: `${item.file.name} を新しいタブで開く` })).toHaveAttribute('href', `/api/books/receipts/${item.file.id}`);
+  });
+}
+
 test('証憑: set a file aside (対象外) and bring it back', async ({ page, playwright, baseURL }) => {
   const api = await as(playwright, baseURL!, 'u-editor-c');
   await switchOn(api, await as(playwright, baseURL!, 'u-admin'));

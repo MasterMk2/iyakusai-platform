@@ -180,6 +180,9 @@
 .filebox-preview { position: sticky; top: calc(var(--tabs-h) + var(--sub-h, 0px) + 12px); display: grid; gap: 8px; justify-items: center; padding: 16px; border-radius: 6px; background: var(--surface-sunken); }
 .filebox-preview img { max-width: 100%; max-height: 72vh; object-fit: contain; background: #fff; box-shadow: var(--shadow-soft); }
 .filebox-preview .hint { margin: 0; }
+/* A PDF in the page (2026-12-05): the browser's viewer, as tall as a picture may be; the same height while it loads. */
+.filebox-pdf-view { justify-self: stretch; display: grid; place-items: center; height: 72vh; background: #fff; box-shadow: var(--shadow-soft); }
+.filebox-pdf-view iframe { width: 100%; height: 100%; border: 0; }
 .filebox-open { font-size: 14px; overflow-wrap: anywhere; }
 .filebox-panel { display: grid; gap: 14px; min-width: 0; }
 .filebox-panel .status { margin: 0; }
@@ -214,6 +217,7 @@
   .filebox-detail-body { grid-template-columns: minmax(0, 1fr); }
   .filebox-preview { position: static; }
   .filebox-preview img { max-height: 52vh; }
+  .filebox-pdf-view { height: 52vh; }
 }
 @media (max-width: 680px) {
   .filebox-head-actions { justify-items: stretch; width: 100%; }

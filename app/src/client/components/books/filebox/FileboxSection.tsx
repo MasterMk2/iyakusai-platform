@@ -19,6 +19,7 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf, History, parseYen } from '../common';
 import { EntryForm } from '../EntryForm';
+import { canShowPdfInPage, PdfPreview } from './PdfPreview';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる). The list: the states as tabs with their counts, the files as
 // a grid of pictures (No., the state, the day, amount and partner). A file opened: its picture on the left, what it is
@@ -54,6 +55,18 @@ function Thumb({ item, large = false }: { item: FileboxItemView; large?: boolean
     );
   }
   return <img src={large ? fileUrl(item) : (item.thumbUrl ?? fileUrl(item))} alt={large ? `${item.file.name}（証憑の写真）` : ''} loading="lazy" />;
+}
+
+/** A PDF that is not shown in the page: its mark, and why (the link to open it follows). */
+function PdfMark({ item, reason }: { item: FileboxItemView; reason: string }) {
+  return (
+    <>
+      <Thumb item={item} large />
+      <p className="hint" data-testid="filebox-pdf-fallback">
+        {reason}
+      </p>
+    </>
+  );
 }
 
 /**
@@ -436,7 +449,11 @@ function FileboxDetail({
               <p className="hint">帳簿に添付したファイルは「会計を見る」の権限がある人が開けます。</p>
             </>
           ) : isPdf(item) ? (
-            <Thumb item={item} large />
+            canShowPdfInPage() ? (
+              <PdfPreview key={item.file.id} src={fileUrl(item)} name={item.file.name} fallback={(reason) => <PdfMark item={item} reason={reason} />} />
+            ) : (
+              <PdfMark item={item} reason="この端末ではここに PDF を表示できません。下のリンクから開いてください。" />
+            )
           ) : (
             <img src={fileUrl(item)} alt={`${item.file.name}（証憑の写真）`} />
           )}
