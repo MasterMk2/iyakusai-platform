@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { DiscordSessionResponse } from '../../shared/api';
 import { api, fmtDate, toFailure } from '../api';
+import { forgetThisDevice } from '../push';
 import { Masthead } from './AppShell';
 
 /** Header for the Discord account login: who is signed in and logout, then any warning that needs action. */
@@ -10,6 +11,8 @@ export function DiscordBar({ session, onLoggedOut, onOpenSettings }: { session: 
   async function logout() {
     setError(null);
     try {
+      // This device stops receiving this person's notifications (2026-12-04), while the session still says who it is.
+      await forgetThisDevice();
       await api('POST', '/api/auth/logout', {});
       onLoggedOut();
     } catch (err) {

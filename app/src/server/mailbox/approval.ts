@@ -104,7 +104,8 @@ export class MailApprovals {
       if (!row) return;
       const targets = kind === 'requested' ? this.reviewersOf(row) : author && !author.disabled ? [author] : [];
       if (targets.length === 0) return;
-      this.notifier({ kind, requestId: row.id, version: row.version, actor, targets, mailboxName: this.mailboxOf(row).name, authorName: this.name(row.author_id) });
+      const subject = (JSON.parse(row.message_json) as MailApprovalMessage).subject;
+      this.notifier({ kind, requestId: row.id, version: row.version, actor, targets, mailboxName: this.mailboxOf(row).name, authorName: this.name(row.author_id), subject });
     } catch {
       // The step is done; the screens show it.
     }
