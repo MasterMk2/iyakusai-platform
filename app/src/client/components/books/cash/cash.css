@@ -1,0 +1,86 @@
+/* 現金 (現金出納帳・金庫, 担当 B, 2026-12-04). Built on payments.css (.pay-head, .pay-form, .pay-badge). Used at the safe
+   on a phone as much as on a PC: every control is 44px high on every pointer, one column, nothing wider than the
+   screen (lists instead of tables). The colours are §4 of docs/ui-guidelines.md through the variables of styles.css. */
+
+.cash { display: grid; gap: 8px; min-width: 0; }
+.cash button, .cash select, .cash input:not([type='checkbox']):not([type='radio']) { min-height: 44px; }
+.cash h3 { font-size: 1.05rem; margin: 0; }
+
+.cash-balances { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; margin: 0; font-size: 15px; }
+.cash-balances strong { font-variant-numeric: tabular-nums; }
+.cash-balances .hint { margin: 0; }
+
+/* The views of the section: tabs under the switch of 会計, a line under the one shown. */
+.cash-tabs { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 0 4px; border-bottom: 1px solid var(--line); }
+.cash-tabs button { min-height: 44px; padding: 6px 12px; background: transparent; color: var(--ink); border: 0; border-bottom: 3px solid transparent; border-radius: 0; font-weight: 400; }
+.cash-tabs button:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); border-color: transparent; border-bottom-color: var(--line); }
+.cash-tabs button[aria-pressed='true'], .cash-tabs button[aria-pressed='true']:hover:not(:disabled) { border-bottom-color: var(--blue-fill); font-weight: 700; color: var(--ink); }
+
+.cash-pane { display: grid; gap: 16px; min-width: 0; max-width: 760px; }
+.cash-block { display: grid; gap: 6px; min-width: 0; }
+.cash-waiting { padding: 10px 12px; border: 1px solid var(--amber-line); background: var(--amber-bg); border-radius: 8px; }
+.cash-waiting .hint { color: var(--ink); }
+
+/* The form: the kind as three large choices, then one field a line. */
+.cash-form { max-width: 520px; }
+.cash-form .hint { font-weight: 400; }
+.cash-form .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cash-kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.cash-kinds legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+.pay-form .cash-kind { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 4px 6px; border: 1px solid var(--field); border-radius: 8px; background: var(--surface); text-align: center; font-weight: 700; cursor: pointer; }
+.pay-form .cash-kind input { width: auto; min-height: 0; margin: 0; }
+.pay-form .cash-kind.cash-kind-on { border: 2px solid var(--blue-fill); background: var(--selected); }
+.cash-kind-name { display: grid; line-height: 1.3; }
+.cash-kind-sub { font-size: 14px; font-weight: 400; color: var(--muted); }
+/* A field's name and its 必須・任意 on one line (the label itself is a grid, one line a child). */
+.cash-field-name { display: block; }
+.cash-required { color: var(--red); font-size: 14px; }
+.cash-optional { color: var(--muted); font-size: 14px; font-weight: 400; }
+.cash-line { font-size: 14px; font-weight: 400; }
+.cash-line.cash-line-on { color: var(--amber); font-weight: 700; }
+
+/* A list of movements, counts or rows of the book: the words on the left, the amount on the right. */
+.cash-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); min-width: 0; }
+.cash-row { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.cash-waiting .cash-list { border-top-color: var(--amber-line); }
+.cash-waiting .cash-row { border-bottom-color: var(--amber-line); }
+.cash-row-main { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; min-width: 0; }
+.cash-row-what { display: grid; gap: 2px; min-width: 0; }
+.cash-row-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 14px; color: var(--muted); }
+.cash-row-title { overflow-wrap: anywhere; }
+.cash-sub { display: block; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.cash-waiting .cash-sub { color: var(--ink); }
+.cash-row-amount { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.cash-row-figures { display: grid; justify-items: end; gap: 2px; }
+.cash-row-gone .cash-row-title, .cash-row-gone .cash-row-amount { text-decoration: line-through; color: var(--muted); }
+.cash-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.cash-reason { display: grid; gap: 6px; flex: 1 1 260px; min-width: 0; }
+.cash-reason label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; }
+.cash-reason input, .cash-reason .hint { width: 100%; min-width: 0; font-weight: 400; }
+.cash-reason .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 実査: one line a note or coin (its face, the pieces, the amount). */
+.cash-pieces { display: grid; gap: 4px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.cash-pieces legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+.pay-form .cash-piece { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) 8em; gap: 8px; align-items: center; font-weight: 400; }
+.cash-piece-face { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.cash-piece-sum { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.cash-figures { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 4px 16px; font-size: 15px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.cash-figures dt { color: var(--muted); }
+.cash-figures dd { margin: 0; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cash-ok { color: var(--green); }
+.cash-warn { color: var(--amber); }
+
+.cash-tools { display: grid; gap: 4px; }
+.cash-tools label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; max-width: 360px; }
+.cash-book-head { font-size: 1rem; }
+.cash-book-closing { margin: 0; text-align: right; }
+.cash-accounts { display: grid; gap: 2px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.cash-accounts legend { font-size: 14px; font-weight: 700; padding: 0; }
+
+@media (max-width: 680px) {
+  .cash-tabs button { padding: 6px 10px; }
+  .pay-form .cash-piece { grid-template-columns: 5.5em minmax(0, 1fr) 7em; gap: 6px; }
+  /* The check is the one action of a waiting row: the whole width. 差し戻す・取り消す keep their own width. */
+  .cash-row-actions > .cash-confirm-button { flex: 1 1 100%; }
+}

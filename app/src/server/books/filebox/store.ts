@@ -30,6 +30,8 @@ export interface FileboxRow {
   partner: string;
   memo: string;
   thumb_type: string | null;
+  /** Where the intake took the file from (one file a place: a second call is a duplicate); null for the screen's. */
+  origin_ref: string | null;
   ignored_at: string | null;
   ignored_by: string | null;
   version: number;
@@ -49,7 +51,7 @@ export interface FileboxRow {
 
 const STATE_SQL = `CASE WHEN r.removed_at IS NOT NULL THEN 'ignored' WHEN r.owner_kind='box' AND f.ignored_at IS NOT NULL THEN 'ignored' WHEN r.owner_kind='box' THEN 'open' ELSE 'attached' END`;
 // thumb itself is read on its own (thumbOf), not with every row.
-const ROWS = `SELECT f.id, f.no, f.receipt_id, f.kind, f.doc_date, f.amount_yen, f.partner, f.memo, f.thumb_type, f.ignored_at, f.ignored_by, f.version, f.created_at, f.created_by, f.updated_at, f.updated_by, r.owner_kind AS owner_kind, r.owner_id AS owner_id, r.name AS file_name, r.type AS file_type, r.bytes AS file_bytes, r.removed_at AS file_removed_at, ${STATE_SQL} AS state FROM filebox_items f JOIN receipts r ON r.id=f.receipt_id`;
+const ROWS = `SELECT f.id, f.no, f.receipt_id, f.kind, f.doc_date, f.amount_yen, f.partner, f.memo, f.thumb_type, f.origin_ref, f.ignored_at, f.ignored_by, f.version, f.created_at, f.created_by, f.updated_at, f.updated_by, r.owner_kind AS owner_kind, r.owner_id AS owner_id, r.name AS file_name, r.type AS file_type, r.bytes AS file_bytes, r.removed_at AS file_removed_at, ${STATE_SQL} AS state FROM filebox_items f JOIN receipts r ON r.id=f.receipt_id`;
 
 const rowOf = (raw: unknown): FileboxRow => {
   const r = raw as Record<string, unknown>;
@@ -77,12 +79,20 @@ const where = (filter: FileboxFilter, by: string | null = null) => {
 const ADDED_COLUMNS: [string, string][] = [
   ['thumb', 'BLOB'],
   ['thumb_type', 'TEXT'],
+  ['origin_ref', 'TEXT'], // the intake (2026-12-04)
 ];
 
 export class FileboxStore {
   constructor(readonly books: BooksStore) {
     const have = new Set((books.db.prepare('PRAGMA table_info(filebox_items)').all() as { name: string }[]).map((c) => c.name));
     for (const [name, type] of ADDED_COLUMNS) if (have.size > 0 && !have.has(name)) books.db.exec(`ALTER TABLE filebox_items ADD COLUMN ${name} ${type}`);
+    // After the columns (a table made before origin_ref has none until the line above): one file a place.
+    if (have.size > 0) books.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS filebox_items_origin ON filebox_items(origin_ref) WHERE origin_ref IS NOT NULL');
+  }
+
+  itemOfOrigin(ref: string): FileboxRow | null {
+    const raw = this.db.prepare(`SELECT * FROM (${ROWS}) WHERE origin_ref=?`).get(ref);
+    return raw ? rowOf(raw) : null;
   }
 
   private get db() {
@@ -132,13 +142,13 @@ export class FileboxStore {
   }
 
   /** Puts a file in the box: its receipt and its row together (with the list's small picture, if one came). */
-  add(file: { name: string; type: ReceiptType; data: Buffer }, fields: FileboxFields | null, actor: string, now: string, thumb: { data: Buffer; type: string } | null = null): FileboxRow {
+  add(file: { name: string; type: ReceiptType; data: Buffer }, fields: FileboxFields | null, actor: string, now: string, thumb: { data: Buffer; type: string } | null = null, originRef: string | null = null): FileboxRow {
     const id = newId('fb');
     this.books.addReceipt('box', id, file, 1, actor, now, (receipt: ReceiptRow) => {
       const no = Number((this.db.prepare('SELECT COALESCE(MAX(no),0)+1 AS n FROM filebox_items').get() as { n: number }).n);
       this.db
-        .prepare('INSERT INTO filebox_items(id,no,receipt_id,kind,doc_date,amount_yen,partner,memo,thumb,thumb_type,version,created_at,created_by,updated_at,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')
-        .run(id, no, receipt.id, fields?.kind ?? null, fields?.docDate ?? null, fields?.amountYen ?? null, fields?.partner ?? '', fields?.memo ?? '', thumb?.data ?? null, thumb?.type ?? null, now, actor, now, actor);
+        .prepare('INSERT INTO filebox_items(id,no,receipt_id,kind,doc_date,amount_yen,partner,memo,thumb,thumb_type,origin_ref,version,created_at,created_by,updated_at,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')
+        .run(id, no, receipt.id, fields?.kind ?? null, fields?.docDate ?? null, fields?.amountYen ?? null, fields?.partner ?? '', fields?.memo ?? '', thumb?.data ?? null, thumb?.type ?? null, originRef, now, actor, now, actor);
     });
     return this.item(id)!;
   }

@@ -64,3 +64,53 @@
 
 - `app/tests/contacts/books-filebox.test.ts`（デモの合成データ・15 本）：切り替え・権限（証憑を入れるだけの人は自分の分だけ・添付後は開けない・外すと見えない）・入れる・一覧用の小さい画像（前の作りの表に列を足すことも）・直す・409・対象外と戻す・候補（同じ金額・検索・近い日付）・添付と同じ要求の繰り返し・ほかの先への添付の拒否・帳簿の画面の「外す」で箱に戻る・直接の領収書は今までどおり・5 枚の上限・前の版の「外す」の扱い・版 `'2'` の取引への添付。
 - `app/tests/e2e/books-filebox.spec.ts`：写真を入れる → 内容を書く → 記帳して添付 → 同じ金額の 2 枚目を既存の仕訳に添付、対象外 → 未処理に戻す。
+
+## 7. 取り込み API（鍵で呼ぶ入口、2026-12-04）
+
+ブラウザのログインを使わずに、本番の中のプログラム（Bot・サーバーの上のスクリプト）が証憑を入れて、帳簿に添付するための入口です。委員長の決定：「C で」（自動処理用の API を足す）、「① で」（鍵ごとに誰として記録するかを決める）、「設定で分ける」（入れるだけ／添付も）。
+
+### 設定 `books-filebox-ingest.json`（メールの設定の隣）
+
+```json
+{ "version": 1, "keys": [
+  { "id": "bot", "keyFile": "/secrets/filebox-ingest-bot.key", "as": null, "attach": false },
+  { "id": "chair-import", "keyFile": "/secrets/filebox-ingest-chair.key", "as": "<委員の利用者 ID>", "attach": true }
+] }
+```
+
+- `as: null` の鍵は「自動取り込み（<id>）」として記録します。委員の利用者 ID を書いた鍵は、その委員として記録し、その委員の権限のまま動きます（入れるには「証憑を入れる」、添付には「請求と入金の確定」）。
+- `attach: false` の鍵は、入れることと、自分が入れた証憑の内容を直すことだけができます。`attach: true` で、候補を見て帳簿に添付できます。
+- 鍵は 32 バイト以上のランダム値、所有者だけが読める権限（600）、鍵どうしもメールの設定のほかの鍵とも別にします。ログや記録に出しません。
+- 鍵が示すのは「その鍵を持っている人」です。委員に結んだ鍵は、その委員の実行でだけ読める場所に置きます（VPS に入れる保守の人は読めるので、人数を絞る）。
+- ファイルが無いか読めないときは、入口が無いだけで、アプリはふつうに起動します。
+
+### 経路（どれも POST・JSON）
+
+| 経路 | 中身 |
+|---|---|
+| `/internal/books/filebox/items` | 入れる：`{ ref, name, data（base64）, thumb?（base64・一覧用の小さい画像）, fields? }`。同じ `ref`（取り込み元の印。例 `drive:sha256:<16進>`・`discord:<メッセージ ID>:<番号>`）は 2 回目から `duplicate` で何もしない |
+| `/internal/books/filebox/list` | 一覧：`{ state?, page?, ref? }` |
+| `/internal/books/filebox/update` | 内容を直す：`{ id, expectedVersion, fields }` |
+| `/internal/books/filebox/candidates` | 添付する先の候補：`{ id, q? }`（`attach` の鍵だけ） |
+| `/internal/books/filebox/attach` | 添付：`{ id, expectedVersion, target: { kind, id } }`（`attach` の鍵だけ） |
+
+- 署名は svc-auth/v1（`app/src/server/tasks/signing.ts`）。client は `filebox-ingest:<鍵の id>`、actor は空、時刻は 30 秒以内、ノンスは 1 回だけ、パスと本文のバイト列に掛けます。
+- インターネット経由（信頼するプロキシ＝Caddy から来た要求）は、鍵に関係なく 404。ログインの Cookie だけでは通りません（401）。
+- 証憑の切り替えが「使わない」のあいだは 404。
+
+### 道具 `app/scripts/filebox-ingest.py`（Python 3・標準ライブラリだけ）
+
+```bash
+python3 filebox-ingest.py --base http://<アプリの内部の宛先>:5178 --key-id bot --key-file <鍵> list --state open
+python3 filebox-ingest.py ... put <ファイル> --ref drive:sha256:<16進> [--thumb <小さい JPEG>] [--fields '<JSON>']
+python3 filebox-ingest.py ... candidates <fb_…> [--q 言葉]
+python3 filebox-ingest.py ... attach <fb_…> --version <n> --journal <jn_…>
+python3 filebox-ingest.py ... batch <manifest.jsonl>   # 1 行 1 件：{"file","ref","thumb"?,"fields"?,"attach"?}
+```
+
+本番では VPS の上から、アプリのコンテナの内部の宛先へ直接呼びます（Caddy を通らない道）。2026-12-04 に、ホストから内部の経路へ届くこと（鍵なしで 401）を読むだけで確かめました。
+
+### 試したこと
+
+- `app/tests/mailbox/books-filebox-ingest.test.ts`（Discord ログインの形・本番と同じ門・7 本）：プロキシ経由・鍵の設定なし・切り替えが使わないは 404、署名なし・知らない鍵・本文の差し替え・時刻ずれ・ノンスの使い回し・actor 付き・ログインの Cookie だけは 401、重複、入れるだけの鍵は自分の分だけ直せて添付は 403、委員に結んだ鍵はその委員の権限（証憑を入れるが無いと 403・確定が無いと添付は 403）で記録もその委員、委員でない ID の鍵は 403、設定ファイルの検査。
+- Python の道具は、手元で立てたサーバーに対して put・重複・list・candidates・batch（入れて添付）を通した（使い捨ての試験・リポジトリには入れていない）。

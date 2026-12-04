@@ -33,6 +33,7 @@ import type { LinePushConnector } from '../line/connector.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import type { Fetch } from '../line/messaging-api.js';
 import { collectLineItems, lineLabelFacets, namesFrom } from '../line/queries.js';
+import { canReadLine } from '../line/access.js';
 import type { CommitteeAddresses } from './addresses.js';
 import type { OutgoingAttachment } from './compose.js';
 import type { MailboxConfig, MailSendConfig } from './config.js';
@@ -106,7 +107,23 @@ export interface MailboxRouteDeps {
   decisions?: DecisionsStore | null;
   /** Tells people on Discord about the approval before sending (2026-11-11); absent: the screens' counts only. */
   approvalNotifier?: ApprovalNotifier | null;
+  /** Tells the readers of an official LINE conversation that messages arrived (push notifications, 2026-12-04). */
+  lineNotifier?: LineArrivalNotifier | null;
 }
+
+/** New received messages of one conversation, and who may read it now. */
+export interface LineArrival {
+  accountId: string;
+  conversationId: string;
+  /** The conversation's name (the 団体 and its representative), never the text. */
+  title: string;
+  count: number;
+  recipients: User[];
+}
+export type LineArrivalNotifier = (arrival: LineArrival) => void;
+
+/** A message sent longer ago than this is not news (the feed catching up after a stop): no notification. */
+export const LINE_NOTICE_MAX_AGE_MS = 6 * 3_600_000;
 
 /** Mail as a source of committee tasks (the task routes check it before linking or showing a task's origin). */
 export interface MailCaseSource {
@@ -215,7 +232,7 @@ function sendFormError(err: unknown, send: MailSendConfig): never {
 const USE_RECORD_INTERVAL_MS = 60_000;
 const FORGET_USE_AFTER_MS = 15 * 86_400_000;
 
-export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null } {
+export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null } {
   const service = new MailboxService(rt.store, rt.addresses, deps.people, rt.config.send?.mailboxIds ?? null, deps.clock);
   const sendConfig = rt.config.send;
   // EHLO says the app's public host (2026-11-03, review M6); the SMTP account itself is in the configuration.
@@ -339,6 +356,8 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     sheetsUrl: rt.config.booksSheets ? `https://docs.google.com/spreadsheets/d/${rt.config.booksSheets.spreadsheetId}/edit` : null,
     permissionsOf: (user) => (paymentsStore ? accountingPermissionsOf(paymentsStore, user) : []),
     refundKey: rt.config.booksRefund?.key ?? null,
+    fileboxIngest: rt.config.booksFileboxIngest ?? null,
+    ...(deps.fromTrustedProxy ? { fromTrustedProxy: deps.fromTrustedProxy } : {}),
   });
 
   // The bank connection (GMO あおぞらネット銀行 API, 2026-11-06), when bank.json is next to the mail configuration:
@@ -435,6 +454,30 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
           : null,
       },
     });
+    if (deps.lineNotifier) {
+      const notify = deps.lineNotifier;
+      // Received messages from the webhook feed only (never the history file or a legacy export), one notice per
+      // conversation and pass, to the people who may read it now (the mail screens' sign-in and the LINE grants).
+      opened.feed.onImported = (messages) => {
+        const at = now();
+        const counts = new Map<string, number>();
+        for (const m of messages) {
+          if (m.provenance.source === 'event_feed' && at - Date.parse(m.sentAt) <= LINE_NOTICE_MAX_AGE_MS) counts.set(m.conversationId, (counts.get(m.conversationId) ?? 0) + 1);
+        }
+        if (counts.size === 0) return;
+        const state = opened.store.current;
+        const members = deps.people.list().filter((p) => {
+          const discordUserId = deps.discordUserIdOf(p.id);
+          return !p.disabled && discordUserId !== null && opens(discordUserId);
+        });
+        for (const [conversationId, count] of counts) {
+          const conv = state.conversations.find((c) => c.id === conversationId);
+          if (!conv) continue;
+          const recipients = members.filter((p) => canReadLine(state, p, conv.accountId));
+          if (recipients.length > 0) notify({ accountId: conv.accountId, conversationId, title: conv.title, count, recipients });
+        }
+      };
+    }
     opened.feed.start();
     opened.history?.start();
     const sweep = setInterval(() => handle.sweepMedia(), 3_600_000);
@@ -711,6 +754,16 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     readable: (user, messageId) => caseReader(user) && service.provenance(user, messageId) !== null,
     provenance: (user, messageId) => (caseReader(user) ? service.provenance(user, messageId) : null),
   };
+  // For the notification settings (2026-12-04): may this member read the official LINE now (the mail screens' sign-in and
+  // the LINE grants)?
+  const committeeLine = line;
+  const lineReader = committeeLine
+    ? (user: User) => {
+        const discordUserId = deps.discordUserIdOf(user.id);
+        const state = committeeLine.store.current;
+        return !user.disabled && discordUserId !== null && opens(discordUserId) && state.accounts.some((a) => canReadLine(state, user, a.id));
+      }
+    : null;
   // The year rollover (rollover/) reads these stores; it never opens a second copy of their files.
-  return { service, cases, organizations, line: line?.store ?? null };
+  return { service, cases, organizations, line: line?.store ?? null, lineReader };
 }

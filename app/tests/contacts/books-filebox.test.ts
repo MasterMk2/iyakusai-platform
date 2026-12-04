@@ -320,11 +320,15 @@ describe('証憑: attaching to the single-entry book (版 2: transactions)', () 
 
 describe('証憑: a file an earlier build wrote', () => {
   it('adds the columns of the small picture when they are missing', async () => {
+    // The table as production has it before the intake (thumb, no origin_ref), and as the first build had it.
+    books.db.exec('DROP INDEX IF EXISTS filebox_items_origin');
+    books.db.exec('ALTER TABLE filebox_items DROP COLUMN origin_ref');
     books.db.exec('ALTER TABLE filebox_items DROP COLUMN thumb_type');
     books.db.exec('ALTER TABLE filebox_items DROP COLUMN thumb');
     const files = fileboxStore(books);
     const cols = (books.db.prepare('PRAGMA table_info(filebox_items)').all() as { name: string }[]).map((c) => c.name);
-    expect(cols).toEqual(expect.arrayContaining(['thumb', 'thumb_type']));
+    expect(cols).toEqual(expect.arrayContaining(['thumb', 'thumb_type', 'origin_ref']));
+    expect(books.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='filebox_items_origin'").get()).toBeTruthy();
     expect(files.counts().all).toBe(5);
   });
 });

@@ -47,6 +47,9 @@ import type { MailboxRuntime } from './mailbox/routes.js';
 import { MailboxStore } from './mailbox/store.js';
 import { smtpTransport } from './mailbox/smtp.js';
 import { BulletinStore } from './bulletin/store.js';
+import { AssignmentsStore } from './assignments/store.js';
+import { PushStore } from './push/store.js';
+import { PushService } from './push/service.js';
 import { seedBulletinDemo } from './bulletin/seed.js';
 import { VaultCipher } from './vault/cipher.js';
 import type { VaultRuntime } from './vault/routes.js';
@@ -406,6 +409,18 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     if (bulletin && config.auth.mode === 'demo') seedBulletinDemo(bulletin, initial.users.find((u) => u.canManageAccess)?.id ?? initial.users[0]?.id ?? 'system', now);
   }
 
+  // 部署の割り振り (2026-12-04): assignments.sqlite3 beside the notice board (the mail folder in production, so its backup
+  // carries it; the demo's data folder, empty until 「Discord のロールから取り込む」). A file that cannot be opened turns
+  // this part off only.
+  let assignments: AssignmentsStore | null = null;
+  if (decisionsDir) {
+    try {
+      assignments = new AssignmentsStore(decisionsDir);
+    } catch {
+      console.error('部署の割り振りの保存ファイル（assignments.sqlite3）を開けないか、形式が正しくないため、部署の割り振りだけを止めました。ファイルは変更していません。ほかの機能は動きます。');
+    }
+  }
+
   // パスワード帳 (2026-11-23): vault.sqlite3 beside the decision register (the mail folder in production, so the app's
   // backup carries the sealed entries; the key stays in the configuration folder). On with vault.json next to the mail
   // configuration (its key file), or in the demo (synthetic entries, a fixed public demo key). Off otherwise. A file that
@@ -426,6 +441,20 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     } catch {
       console.error('パスワード帳の保存ファイル（vault.sqlite3）を開けないか、形式が正しくないため、パスワード帳だけを止めました。ファイルは変更していません。ほかの機能は動きます。');
       vault = null;
+    }
+  }
+
+  // Push notifications (2026-12-04): push.sqlite3 beside the decision register (the mail folder in production). On with
+  // push.json next to the mail configuration (the server's key) and an https public origin (the push services' contact).
+  // Not in the demo: a browser's push service is out on the internet. A file that cannot be opened turns it off only.
+  let push: PushService | null = null;
+  const pushConfig = config.mailbox?.push ?? null;
+  const pushOrigin = config.auth.mode === 'discord' && config.auth.publicOrigin.startsWith('https://') ? config.auth.publicOrigin : null;
+  if (decisionsDir && pushConfig && pushOrigin) {
+    try {
+      push = new PushService({ store: new PushStore(decisionsDir), keys: pushConfig.keys, subject: pushOrigin });
+    } catch {
+      console.error('通知の保存ファイル（push.sqlite3）を開けないか、形式が正しくないため、通知だけを止めました。ファイルは変更していません。ほかの機能は動きます。');
     }
   }
 
@@ -512,7 +541,9 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     demoBooks,
     dayof,
     bulletin,
+    assignments,
     vault,
+    push,
     // The website editor (2026-11-23): on with site-editor.json next to the mail configuration (site-editor/config.ts).
     // Who may write and publish, as the access administrators chose: site-editor-access.json in the mail folder.
     siteEditor: config.mailbox?.siteEditor ? { config: config.mailbox.siteEditor, access: new SiteEditorAccessStore(path.join(config.mailbox.dataDir, SITE_EDITOR_ACCESS_FILE)) } : null,
@@ -527,6 +558,14 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
   if (bulletin) {
     const opened = bulletin;
+    app.addHook('onClose', async () => opened.close());
+  }
+  if (assignments) {
+    const opened = assignments;
+    app.addHook('onClose', async () => opened.close());
+  }
+  if (push) {
+    const opened = push.store;
     app.addHook('onClose', async () => opened.close());
   }
   if (vault) {
