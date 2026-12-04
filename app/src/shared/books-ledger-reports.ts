@@ -14,6 +14,7 @@ export const REPORT_OWNER_LABELS: Record<ItemOwner, string> = {
   cash: '現金',
   purchase: '購入申請',
   migration: '前の帳簿から移したもの',
+  yayoi: '弥生から取り込んだもの',
 };
 
 // ---- 残高と予算 (GET /api/books/ledger/report)
