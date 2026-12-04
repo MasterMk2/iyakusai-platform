@@ -18,6 +18,31 @@
 .books-tabs a:focus-visible { outline-offset: -5px; }
 .books-tab-count { display: inline-flex; align-items: center; padding: 0 8px; border-radius: 10px; background: var(--amber-bg); color: var(--amber); font-size: 14px; font-weight: 700; line-height: 1.6; font-variant-numeric: tabular-nums; }
 
+/* やること (2026-12-05): what waits, one line each with the way to it; the year's figures; the map of the screens. */
+.books-todo { max-width: 960px; }
+.books-todo .pay-head { margin-bottom: 16px; }
+.books-todo-block { margin: 0 0 24px; }
+.books-todo-block h3 { margin: 0 0 8px; font-size: 1rem; }
+.books-todo-none { margin: 0; padding: 12px 0; color: var(--muted); }
+.books-todo-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); }
+.books-todo-list li { border-bottom: 1px solid var(--line-soft); }
+.books-todo-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 16px; align-items: center; min-height: 48px; padding: 6px 8px; color: var(--ink); text-decoration: none; }
+.books-todo-list a:hover { background: var(--hover); }
+.books-todo-what { font-weight: 700; }
+.books-todo-count { padding: 0 8px; border-radius: 10px; background: var(--amber-bg); color: var(--amber); font-size: 14px; font-weight: 700; line-height: 1.6; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.books-todo-go { color: var(--blue); font-size: 14px; font-weight: 700; white-space: nowrap; }
+.books-todo-figures { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
+.books-todo-figures > div { display: grid; gap: 0; }
+.books-todo-figures dt { font-size: 14px; color: var(--muted); }
+.books-todo-figures dd { margin: 0; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.books-todo-more { margin: 8px 0 0; font-size: 14px; }
+.books-todo-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px 32px; }
+.books-todo-map h4 { margin: 0 0 4px; font-size: 14px; color: var(--muted); }
+.books-todo-map dl { margin: 0; display: grid; gap: 8px; }
+.books-todo-map dt { font-weight: 700; }
+.books-todo-map dt a { display: inline-flex; align-items: center; min-height: 32px; }
+.books-todo-map dd { margin: 0; font-size: 14px; color: var(--muted); }
+
 .books-totals { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0 0 8px; font-size: 14px; color: var(--muted); }
 .books-totals strong { color: var(--ink); }
 .books-tools { grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; }
@@ -135,6 +160,9 @@
   .books-layout .main { padding: 12px 12px 40px; }
   .books-tabs { margin: 0 -12px 12px; padding: 0 4px; }
   .books-tabs a { min-height: 48px; padding: 0 10px; }
+  .books-todo-list a { grid-template-columns: minmax(0, 1fr) auto; }
+  .books-todo-go { grid-column: 1 / -1; }
+  .books-todo-map dt a { min-height: 44px; }
   .books-deposit-fields { padding-left: 4px; }
   .pay-form .books-budget-line { grid-template-columns: minmax(0, 1fr) 128px auto; }
   .books-lines th, .books-lines td, .books-table th, .books-table td { padding: 6px 4px; }

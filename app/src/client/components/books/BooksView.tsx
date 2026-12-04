@@ -17,6 +17,7 @@ import { LedgerReportSection } from './ledger/ReportSection';
 import { DepositsLedgerSection } from './ledger/DepositsLedgerSection';
 import { YayoiLedgerSection } from './ledger/YayoiLedgerSection';
 import { ReportsSection } from './ReportsSection';
+import { TodoSection } from './TodoSection';
 import { BooksSettingsSection } from './SettingsSection';
 import { YayoiSection } from './YayoiSection';
 import '../payments/payments.css';
@@ -44,7 +45,14 @@ export interface BooksSectionProps {
   onChanged: () => void;
   /** The payments screen's permissions (入金確認), once read. */
   payments: PaymentsMe | null;
+  /** The summary's loading, failure and retry (やること says when the counts could not be read). */
+  summaryState: BooksSummaryState;
+  /** The sections this person sees, in the order of the tabs, and the way to open one. */
+  sections: readonly BooksSectionDef[];
+  onSection: (section: BooksSection) => void;
 }
+
+export type BooksSummaryState = ReturnType<typeof useLoader<BooksSummary | null>>;
 
 export interface BooksSectionDef {
   key: BooksSection;
@@ -61,8 +69,9 @@ export interface BooksSectionDef {
    */
   mode?: BooksMe['bookMode'];
   /**
-   * Where it stands in the row of screens (2026-12-05): 'work' = what comes in to be dealt with, 'books' = the books
-   * and what they add up to, 'admin' = 弥生 and the settings. Absent: 'books'. A line splits the groups.
+   * Where it stands in the row of screens (2026-12-05): 'home' = やること, 'work' = what comes in to be dealt with,
+   * 'books' = the books and what they add up to, 'admin' = 弥生 and the settings. Absent: 'books'. A line splits the
+   * groups.
    */
   group?: BooksGroup;
   /** One line on what the screen is for (the hover text on its tab). */
@@ -75,22 +84,26 @@ export interface BooksSectionDef {
   render: (p: BooksSectionProps) => ReactNode;
 }
 
-export type BooksGroup = 'work' | 'books' | 'admin';
-const GROUP_ORDER: readonly BooksGroup[] = ['work', 'books', 'admin'];
+export type BooksGroup = 'home' | 'work' | 'books' | 'admin';
+const GROUP_ORDER: readonly BooksGroup[] = ['home', 'work', 'books', 'admin'];
 
 /**
  * The sections in the order of the switch. A part adds one entry, e.g.
  * `{ key: 'cash', label: '現金出納帳', feature: 'cash', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '…', render: (p) => <CashSection {...p} /> },`
  */
 const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
+  {
+    key: 'todo',
+    label: 'やること',
+    group: 'home',
+    description: '待っているものと今年度の数字、会計の画面の案内です。',
+    visible: (me) => me.canView,
+    render: (p) => <TodoSection year={p.year} onYear={p.onYear} summary={p.summaryState} sections={p.sections.filter((s) => s.key !== 'todo')} groups={inGroups} onSection={p.onSection} />,
+  },
   { key: 'claims', label: '立替精算', group: 'work', description: '委員が立て替えて払った分の申請を確かめて、返金します。', visible: () => true, count: (s) => s.claimsWaiting, countMeaning: '確認待ちの立替精算', countLabel: '確認待ち', render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'ledger', label: '帳簿', mode: 'journals', group: 'books', description: 'お金の出入り（仕訳）の一覧です。記帳もここからします。', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   { key: 'ledger', label: '帳簿', mode: 'ledger', group: 'books', description: 'お金の出入り（取引）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'filebox', label: '証憑', feature: 'filebox', group: 'work', description: '領収書・請求書の写真を入れておき、帳簿に付けます。', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', countLabel: '未処理', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
-  { key: 'reports', label: '残高と予算', mode: 'journals', group: 'books', description: '口座ごとの残高と、科目ごとの予算と実績を見ます。', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
-  { key: 'reports', label: '残高と予算', mode: 'ledger', group: 'books', description: '口座の残高、予算と実績、未収と未払を見ます。', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'deposits', label: '入金から記帳', mode: 'ledger', group: 'work', description: '入金確認で確かめた入金を、帳簿に入れます。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <DepositsLedgerSection me={p.me} onChanged={p.onChanged} /> },
-  { key: 'cash', label: '現金', mode: 'ledger', feature: 'cash', group: 'books', description: '現金の出し入れを記録し、金庫の現金を数えて合わせます。', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <CashSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
     key: 'payments',
     label: '入金確認',
@@ -99,6 +112,10 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     visible: (me, payments) => me.canView && payments?.canView === true,
     render: (p) => p.payments && <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />,
   },
+  { key: 'reports', label: '残高と予算', mode: 'journals', group: 'books', description: '口座ごとの残高と、科目ごとの予算と実績を見ます。', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
+  { key: 'reports', label: '残高と予算', mode: 'ledger', group: 'books', description: '口座の残高、予算と実績、未収と未払を見ます。', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'deposits', label: '入金から記帳', mode: 'ledger', group: 'work', description: '入金確認で確かめた入金を、帳簿に入れます。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <DepositsLedgerSection me={p.me} onChanged={p.onChanged} /> },
+  { key: 'cash', label: '現金', mode: 'ledger', feature: 'cash', group: 'books', description: '現金の出し入れを記録し、金庫の現金を数えて合わせます。', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <CashSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'yayoi', label: '弥生', mode: 'journals', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計の仕訳と期首残高を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', countLabel: '書き出し待ち', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'yayoi', label: '弥生', mode: 'ledger', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計で記帳した分を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.sectionCounts.yayoi ?? 0, countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの', countLabel: '書き出し待ち', render: (p) => <YayoiLedgerSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
@@ -209,7 +226,8 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
     },
     [canView, shownYear, refresh],
   );
-  const summary = useLoader(loadSummary).data;
+  const summaryState = useLoader(loadSummary);
+  const summary = summaryState.data;
 
   if (!me.data) {
     return (
@@ -220,11 +238,12 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
     );
   }
   const who = me.data;
-  const available = BOOKS_SECTIONS.filter((s) => (!s.mode || s.mode === who.bookMode) && s.visible(who, payments) && (!s.feature || switchedOn(who, s.feature)));
-  const home = who.canView && available.some((s) => s.key === 'ledger') ? 'ledger' : 'claims';
+  const available = inGroups(BOOKS_SECTIONS.filter((s) => (!s.mode || s.mode === who.bookMode) && s.visible(who, payments) && (!s.feature || switchedOn(who, s.feature)))).flatMap((g) => g.sections);
+  // The accounting section starts at やること (2026-12-05; it was 帳簿), every other member at 立替精算.
+  const home = available.some((s) => s.key === 'todo') ? 'todo' : available.some((s) => s.key === 'ledger') ? 'ledger' : 'claims';
   const current: BooksSection = section && available.some((s) => s.key === section) ? section : home;
   const shown = available.find((s) => s.key === current);
-  const props: BooksSectionProps = { me: who, year: shownYear, onYear: setYear, summary, onChanged: changed, payments };
+  const props: BooksSectionProps = { me: who, year: shownYear, onYear: setYear, summary, onChanged: changed, payments, summaryState, sections: available, onSection };
 
   return (
     <CurrentYearContext.Provider value={who.fiscalYear}>
