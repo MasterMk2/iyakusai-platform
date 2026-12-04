@@ -53,7 +53,8 @@ export function EntryForm({
   accounts: AccountView[];
   editing: JournalView | null;
   onSaved: (journal: JournalView) => void;
-  onCancel: () => void;
+  /** Absent: no やめる (the form is one of the choices on its screen, as in 証憑). */
+  onCancel?: () => void;
   initial?: Partial<EntryInput>;
   heading?: string;
   submitLabel?: string;
@@ -219,9 +220,11 @@ export function EntryForm({
         <button type="submit" disabled={busy} data-testid="entry-submit">
           {busy ? '保存しています…' : editing ? '直す' : (submitLabel ?? '記帳する')}
         </button>
-        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
-        </button>
+        {onCancel && (
+          <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+            やめる
+          </button>
+        )}
       </div>
     </form>
   );

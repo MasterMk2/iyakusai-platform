@@ -138,7 +138,11 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
         id={openId}
         filter={filter}
         me={me}
-        onOpen={setOpenId}
+        notice={notice}
+        onOpen={(next, message) => {
+          setOpenId(next);
+          setNotice(message ?? null);
+        }}
         onClose={(message) => {
           setOpenId(null);
           setNotice(message ?? null);
@@ -278,7 +282,24 @@ interface Detail {
   history: BooksHistoryView[];
 }
 
-function FileboxDetail({ id, filter, me, onOpen, onClose, onChanged }: { id: string; filter: FileboxFilter; me: BooksMe; onOpen: (id: string) => void; onClose: (message?: string) => void; onChanged: () => void }) {
+function FileboxDetail({
+  id,
+  filter,
+  me,
+  notice: arrived,
+  onOpen,
+  onClose,
+  onChanged,
+}: {
+  id: string;
+  filter: FileboxFilter;
+  me: BooksMe;
+  /** What was done to the file before this one (添付しました), shown when the next one opens. */
+  notice: string | null;
+  onOpen: (id: string, message?: string) => void;
+  onClose: (message?: string) => void;
+  onChanged: () => void;
+}) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -291,7 +312,7 @@ function FileboxDetail({ id, filter, me, onOpen, onClose, onChanged }: { id: str
   const [pane, setPane] = useState<'attach' | 'fields'>('attach');
   const [error, setError] = useState<string | null>(null);
   // What was just done, kept here: the panel below is drawn afresh with the saved version.
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(arrived);
   const [busy, setBusy] = useState(false);
   const d = detail.data;
 
@@ -316,7 +337,7 @@ function FileboxDetail({ id, filter, me, onOpen, onClose, onChanged }: { id: str
     if (!d) return;
     const next = d.next ?? d.previous;
     if (filter === 'open' && next) {
-      onOpen(next);
+      onOpen(next, message);
       return;
     }
     if (filter === 'open') onClose(message);
@@ -410,11 +431,11 @@ function FileboxDetail({ id, filter, me, onOpen, onClose, onChanged }: { id: str
             </div>
           )}
           {item.canAttach && (
-            <div className="filebox-panel-tabs" role="tablist" aria-label="この証憑でする操作">
-              <button type="button" role="tab" aria-selected={shown === 'attach'} onClick={() => setPane('attach')} data-testid="filebox-pane-attach">
+            <div className="filebox-panel-tabs" role="group" aria-label="この証憑でする操作">
+              <button type="button" aria-pressed={shown === 'attach'} onClick={() => setPane('attach')} data-testid="filebox-pane-attach">
                 帳簿に付ける
               </button>
-              <button type="button" role="tab" aria-selected={shown === 'fields'} onClick={() => setPane('fields')} data-testid="filebox-pane-fields">
+              <button type="button" aria-pressed={shown === 'fields'} onClick={() => setPane('fields')} data-testid="filebox-pane-fields">
                 内容
               </button>
             </div>
@@ -458,13 +479,13 @@ function AttachPane({ item, busy, onAttach, ledger }: { item: FileboxItemView; b
   const thing = ledger ? '取引' : '仕訳';
   return (
     <div className="filebox-attach" data-testid="filebox-attach">
-      <div className="filebox-segment" role="radiogroup" aria-label="付け方">
+      <div className="filebox-segment" role="group" aria-label="付け方">
         {!ledger && (
-          <button type="button" role="radio" aria-checked={how === 'new'} onClick={() => setHow('new')} data-testid="filebox-how-new">
+          <button type="button" aria-pressed={how === 'new'} onClick={() => setHow('new')} data-testid="filebox-how-new">
             記帳して添付
           </button>
         )}
-        <button type="button" role="radio" aria-checked={how === 'existing'} onClick={() => setHow('existing')} data-testid="filebox-how-existing">
+        <button type="button" aria-pressed={how === 'existing'} onClick={() => setHow('existing')} data-testid="filebox-how-existing">
           既存の{thing}に添付
         </button>
       </div>
@@ -502,7 +523,6 @@ function NewEntry({ item, busy, onAttach }: { item: FileboxItemView; busy: boole
         setSaved(journal);
         onAttach({ kind: 'journal', id: journal.id }, journal.number);
       }}
-      onCancel={() => setSaved(null)}
     />
   );
 }

@@ -59,6 +59,8 @@ test('証憑: put a photo in, describe it, 記帳して添付; then attach anoth
   const form = page.getByTestId('entry-form');
   await expect(page.getByTestId('entry-amount')).toHaveValue(String(AMOUNT));
   await expect(page.getByTestId('entry-memo')).toHaveValue(`e2e ${RUN} 文具`);
+  // One of the two ways on this screen: no やめる that would do nothing.
+  await expect(form.getByRole('button', { name: 'やめる' })).toHaveCount(0);
   await page.getByTestId('entry-money').selectOption({ label: '普通預金' });
   await page.getByTestId('entry-account').selectOption({ label: '消耗品費' });
   await form.getByTestId('entry-submit').click();
@@ -85,6 +87,8 @@ test('証憑: put a photo in, describe it, 記帳して添付; then attach anoth
   const candidates = page.getByTestId('filebox-candidates');
   await expect(candidates.locator('li').first()).toContainText(journal.number);
   await candidates.locator('li').first().getByRole('button', { name: `${journal.number} に添付` }).click();
+  // Said where it went, on the next file or on the list.
+  await expect(page.getByRole('status').filter({ hasText: `${journal.number} に添付しました` })).toBeVisible();
   await expect.poll(async () => (await (await api.get(`/api/books/journals/${journal.id}`)).json()).journal.receipts.length).toBe(2);
 });
 
