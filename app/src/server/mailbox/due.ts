@@ -1,4 +1,5 @@
 import { addDays, DUE_SOON_DAYS, japaneseDay, jstDay, type MailDueEntry, type MessageDueView, type ThreadDueView } from '../../shared/mailDue.js';
+import { CLOSED_STATUSES, type HandlingStatus } from '../../shared/api.js';
 import type { MailboxStore } from './store.js';
 
 // Deadlines of committee mail (2026-11-03), kept in mail.sqlite3 next to the messages:
@@ -59,7 +60,7 @@ export function messageDueView(due: DueState, status: string, today: string, ver
   return {
     version,
     responseDue: due.responseDue,
-    responseOverdue: due.responseDue !== null && status !== 'done' && due.responseDue < today,
+    responseOverdue: due.responseDue !== null && !CLOSED_STATUSES.includes(status as HandlingStatus) && due.responseDue < today,
     replyWait: due.replySince !== null && due.replyDue !== null ? { dueOn: due.replyDue, since: due.replySince, overdue: due.replyDue < today } : null,
     canEdit,
     replyWaitAllowed,
@@ -71,7 +72,7 @@ export function threadDueView(rows: { status: string; due: DueState }[], today: 
   let responseDue: string | null = null;
   let wait: { dueOn: string; since: string } | null = null;
   for (const { status, due } of rows) {
-    if (due.responseDue !== null && status !== 'done' && (responseDue === null || due.responseDue < responseDue)) responseDue = due.responseDue;
+    if (due.responseDue !== null && !CLOSED_STATUSES.includes(status as HandlingStatus) && (responseDue === null || due.responseDue < responseDue)) responseDue = due.responseDue;
     if (due.replySince !== null && due.replyDue !== null && (wait === null || due.replyDue < wait.dueOn)) wait = { dueOn: due.replyDue, since: due.replySince };
   }
   return {
@@ -90,7 +91,7 @@ export function dueFilterSql(alias: string, kind: 'awaiting' | 'overdue', today:
   const inThread = `EXISTS (SELECT 1 FROM message_due d JOIN messages x ON x.id = d.message_id WHERE x.thread_id = ${alias}.thread_id AND `;
   if (kind === 'awaiting') return { sql: `${inThread}d.reply_since IS NOT NULL)`, params: [] };
   return {
-    sql: `${inThread}((d.reply_since IS NOT NULL AND d.reply_due < ?) OR (d.response_due IS NOT NULL AND d.response_due < ? AND x.status <> 'done')))`,
+    sql: `${inThread}((d.reply_since IS NOT NULL AND d.reply_due < ?) OR (d.response_due IS NOT NULL AND d.response_due < ? AND x.status NOT IN ('done','not_needed'))))`,
     params: [today, today],
   };
 }
@@ -100,7 +101,7 @@ export function nearestDueSql(alias: string): string {
   return `(SELECT min(v) FROM (
     SELECT d.reply_due AS v FROM message_due d JOIN messages x ON x.id = d.message_id WHERE x.thread_id = ${alias}.thread_id AND d.reply_since IS NOT NULL
     UNION ALL
-    SELECT d.response_due AS v FROM message_due d JOIN messages x ON x.id = d.message_id WHERE x.thread_id = ${alias}.thread_id AND x.status <> 'done' AND d.response_due IS NOT NULL))`;
+    SELECT d.response_due AS v FROM message_due d JOIN messages x ON x.id = d.message_id WHERE x.thread_id = ${alias}.thread_id AND x.status NOT IN ('done','not_needed') AND d.response_due IS NOT NULL))`;
 }
 
 function insertHistory(store: MailboxStore, messageId: string, at: string, actorId: string, rows: DueHistoryInput[]): void {
@@ -192,7 +193,7 @@ export function openDueRows(store: MailboxStore, mailboxIds: string[]): OpenDueR
     .prepare(
       `SELECT m.id AS message_id, m.thread_id, m.subject, m.from_address, m.text, m.status, d.response_due, d.reply_due, d.reply_since
        FROM message_due d JOIN messages m ON m.id = d.message_id
-       WHERE (d.reply_since IS NOT NULL OR (d.response_due IS NOT NULL AND m.status <> 'done'))
+       WHERE (d.reply_since IS NOT NULL OR (d.response_due IS NOT NULL AND m.status NOT IN ('done','not_needed')))
          AND EXISTS (SELECT 1 FROM message_mailboxes mm WHERE mm.message_id = m.id AND mm.mailbox_id IN (${mailboxIds.map(() => '?').join(',')}))
        ORDER BY m.received_at, m.id`,
     )
@@ -213,7 +214,7 @@ export function dueEntries(rows: { row: OpenDueRow; mailboxName: string; subject
       const cur = replies.get(row.thread_id);
       if (!cur || row.reply_due < cur.dueOn) replies.set(row.thread_id, entry('reply', row.reply_due));
     }
-    if (row.response_due !== null && row.status !== 'done' && row.response_due <= soon) {
+    if (row.response_due !== null && !CLOSED_STATUSES.includes(row.status as HandlingStatus) && row.response_due <= soon) {
       const cur = responses.get(row.thread_id);
       if (!cur || row.response_due < cur.dueOn) responses.set(row.thread_id, entry('response', row.response_due));
     }
