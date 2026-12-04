@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS filebox_items(
   memo TEXT NOT NULL DEFAULT '',
   thumb BLOB,
   thumb_type TEXT,
+  origin_ref TEXT,
   ignored_at TEXT,
   ignored_by TEXT,
   version INTEGER NOT NULL,

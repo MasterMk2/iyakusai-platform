@@ -58,6 +58,7 @@ import { registerRolloverRoutes } from '../rollover/routes.js';
 import type { RolloverStore } from '../rollover/store.js';
 import { registerSystemStatusRoutes, type SystemStatus } from '../ops/system-status.js';
 import type { OrganizationsStore } from '../organizations/store.js';
+import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
 import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
@@ -426,8 +427,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // The minutes worker (α 2026-11-02): exempt like the Bot data source, so without minutes.json it answers 404.
       ...Object.values(MINUTES_WORKER_PATHS),
     ];
-    // The Bot's internal LINE routes (2026-11-02): reached over the internal network only, refused through the proxy.
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, serverToServerPaths, internalPaths: DISCORD_LINE_PATHS });
+    // The Bot's internal LINE routes (2026-11-02) and the 証憑 intake (2026-12-04): reached over the internal network
+    // only, refused through the proxy.
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST] });
   } else {
     // Every request (including reads and static files) must address the loopback
     // server by a loopback name, so a DNS-rebinding origin cannot reach the API at all.

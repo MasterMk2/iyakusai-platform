@@ -22,6 +22,7 @@ import type { BooksRouteContext } from '../context.js';
 import { bookMode } from '../ledger/mode.js';
 import { LedgerStore } from '../ledger/store.js';
 import { journalViews } from '../views.js';
+import { registerFileboxIngestRoutes } from './ingest-routes.js';
 import { fileboxStore, FileboxRefused, type FileboxRefusal, type FileboxRow } from './store.js';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる) at /api/books/filebox, switched on one by one
@@ -127,7 +128,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     return null;
   };
 
-  const view = (row: FileboxRow, user: User): FileboxItemView => ({
+  const itemFields = (row: FileboxRow) => ({
     id: row.id,
     no: row.no,
     state: row.state,
@@ -144,12 +145,16 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     attached: attachedOf(row),
     ignoredAt: row.ignored_at,
     ignoredByName: row.ignored_by ? ctx.nameOf(row.ignored_by) : null,
+    version: row.version,
+  });
+
+  const view = (row: FileboxRow, user: User): FileboxItemView => ({
+    ...itemFields(row),
     canEdit: mayEdit(user, row),
     canIgnore: row.state === 'open' ? mayEdit(user, row) : row.state === 'ignored' ? confirms(user) || row.created_by === user.id : false,
     canAttach: confirms(user) && row.state === 'open',
     // The file itself: once attached it is the books' (会計を見る).
     canOpenFile: ctx.can(user, 'accounting.view') || (row.created_by === user.id && row.owner_kind === 'box'),
-    version: row.version,
   });
 
   /** A file this member may see (another member's file is 404 without 会計を見る). */
@@ -285,7 +290,14 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     editor(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const q = deps.parse(z.strictObject({ q: z.string().max(FILEBOX_LIMITS.query).optional() }), request.query);
-    const row = rowOr404(fileboxId, ctx.editor(request));
+    return candidatesFor(rowOr404(fileboxId, ctx.editor(request)), q.q);
+  });
+
+  /**
+   * What a file may be attached to, in the book in use: the same amount first (or what the search names), the days
+   * nearest the file's day first. Journals and transactions taken back are left out.
+   */
+  function candidatesFor(row: FileboxRow, query: string | undefined): FileboxCandidates {
     const day = row.doc_date ?? ctx.today();
     const year = ctx.yearOf(day);
     const titles = new Map(ctx.accountViews().map((a) => [a.id, a.title]));
@@ -310,7 +322,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
         return { kind: 'tx', id: t.id, number: t.number, date: t.date, amountYen: t.amountYen, counterparty: t.counterparty, memo: t.memo, accountTitle: t.categoryId ? (titles.get(t.categoryId) ?? null) : null, receipts: n, full: n >= BOOKS_LIMITS.receipts };
       });
     }
-    const words = fold(q.q?.trim() ?? '');
+    const words = fold(query?.trim() ?? '');
     let basis: FileboxCandidates['basis'] = 'recent';
     let chosen = all;
     if (words) {
@@ -326,7 +338,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const distance = (d: string) => Math.abs(Date.parse(`${d}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`));
     chosen = [...chosen].sort((a, b) => distance(a.date) - distance(b.date) || b.number.localeCompare(a.number));
     return { candidates: chosen.slice(0, FILEBOX_LIMITS.candidates), basis };
-  });
+  }
 
   app.post('/api/books/filebox/:fileboxId/attach', async (request) => {
     const user = editor(request);
@@ -347,6 +359,8 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     ctx.changed();
     return { item: view(saved, user) };
   });
+
+  registerFileboxIngestRoutes(app, ctx, { files, itemFields, view, mayEdit, candidatesFor, refusing });
 }
 
 /** Whether a member may open a file in the box: 会計を見る, or 証憑を入れる for the files they put in. */
