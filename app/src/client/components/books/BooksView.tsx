@@ -107,11 +107,19 @@ export function parseBooksSection(value: string | undefined): BooksSection | nul
 const switchedOn = (me: BooksMe, feature: string) => (me.features as Record<string, boolean> | undefined)?.[feature] === true;
 
 export function BooksView({ section, onSection }: { section: BooksSection | null; onSection: (section: BooksSection) => void }) {
-  const loadMe = useCallback((signal: AbortSignal) => api<BooksMe>('GET', '/api/books/me', undefined, signal), []);
+  const [refresh, setRefresh] = useState(0);
+  // After a write the summary and BooksMe are read again: a part switched on or off (機能の切り替え) shows or hides its
+  // section at once, without opening 会計 again (the last BooksMe stays on screen while it is read).
+  const loadMe = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      return api<BooksMe>('GET', '/api/books/me', undefined, signal);
+    },
+    [refresh],
+  );
   const me = useLoader(loadMe);
   const [payments, setPayments] = useState<PaymentsMe | null>(null);
   const [year, setYear] = useState<number | null>(null);
-  const [refresh, setRefresh] = useState(0);
   const changed = useCallback(() => setRefresh((n) => n + 1), []);
   const canView = me.data?.canView === true;
 
