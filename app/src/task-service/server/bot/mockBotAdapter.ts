@@ -157,7 +157,7 @@ function parseVersion(value: string | undefined): number | undefined {
 
 function parseStatus(value: string): TaskStatus {
   const status = lookup(STATUS_ALIASES, value);
-  if (!status) throw new BotInputError('状態は todo / in_progress / blocked / done（または 未着手 / 進行中 / 保留 / 完了）で指定してください。');
+  if (!status) throw new BotInputError('状態は unconfirmed / todo / in_progress / blocked / done（または 未確認 / 未着手 / 進行中 / 保留 / 完了）で指定してください。');
   return status;
 }
 

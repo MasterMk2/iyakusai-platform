@@ -18,6 +18,8 @@ export default defineConfig({
     trace: 'off',
     screenshot: 'off',
     video: 'off',
+    // The app's service worker (2026-12-04) stays out of the way of route mocks and request counts; tests/e2e/pwa.spec.ts allows it.
+    serviceWorkers: 'block',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {

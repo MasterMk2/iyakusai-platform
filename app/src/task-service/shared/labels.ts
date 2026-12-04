@@ -1,6 +1,7 @@
 import type { ChangeSource, RequirementField, Role, TaskField, TaskStatus } from './types.js';
 
 export const STATUS_LABELS: Record<TaskStatus, string> = {
+  unconfirmed: '未確認',
   todo: '未着手',
   in_progress: '進行中',
   blocked: '保留',

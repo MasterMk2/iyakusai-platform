@@ -139,8 +139,7 @@ node scripts/pages-demo/serve.mjs   # http://127.0.0.1:5207/iyakusai-platform/ �
 
 ## 7. 既知の問題
 
-- 統合アプリの `vitest` には、2026-11-03 の時点で既知の失敗が 36 件あります。運用中の版でも同じで、新しい失敗を増やさないことを基準にしています。一覧は `app/tests/known-failures.json` にあり、CI は一覧に無い失敗が出たときに止まります（手元では `npx vitest run --reporter=json --outputFile=report.json` のあと `node scripts/check-test-baseline.mjs report.json`）。直した試験は一覧から消してください。
-  - 大半は、合成データ版のメールの権限（受信箱ごとに閲覧を許す）を前提にした試験です。委員全員がメールを読める方針（[mail.md](mail.md)）に変えたあとの動きと合っていません。
-  - ほかに、Host と Origin の検査、API の応答のキャッシュの指定、Bot のデータソースの応答の形の試験が数件あります。原因はまだ調べていません。
+- 統合アプリの `vitest` の既知の失敗は 0 件です（2026-12-04）。一覧 `app/tests/known-failures.json` は空のまま残し、CI は一覧に無い失敗が出たときに止まります（手元では `npx vitest run --reporter=json --outputFile=report.json` のあと `node scripts/check-test-baseline.mjs report.json`）。やむを得ず失敗を残すときだけ一覧に足し、直したら消してください。
+  - 2026-11-03 から 12-04 まで載っていた 36 件は、合成データ版のメールを「現役委員は承認済みの共有受信箱をすべて読む」方針（[`app/docs/requirements.md`](../app/docs/requirements.md)・R02・R13）に変えたあと、試験が古い前提（受信箱ごとに閲覧を許す・委員であることの確認なし・`trusted-proxy` でもメールを読める）のままだったものと、Bot のデータソースの物品の項目の一覧が古かったものです。試験を今の方針に合わせて直しました。
 - 統合アプリの `vitest` を全部まとめて流すと、負荷で時間切れになる試験がまれにあります。単独で流すと合格します。
 - `npm run demo:integrated` と `npm run test:cross` は、以前に別リポジトリだったタスクサービスのチェックアウト（`SMM_TASK_SERVICE_DIR`）を前提にしていて、このリポジトリだけでは動きません。

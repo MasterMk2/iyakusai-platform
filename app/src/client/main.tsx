@@ -8,6 +8,7 @@ import { completeBankReturn, readBankReturn } from './components/bank/return-flo
 import { parseLoginCardUrl } from '../shared/card-login';
 import { BANK_CALLBACK_PATH } from '../shared/bank';
 import { startTheme } from './theme';
+import { registerServiceWorker } from './pwa';
 
 const cardEntry = window.location.pathname === '/card';
 const cardToken = cardEntry ? parseLoginCardUrl(window.location.href, window.location.origin) : null;
@@ -20,6 +21,7 @@ const bankReturn = bankEntry ? readBankReturn(window.location.search) : null;
 if (bankEntry) window.history.replaceState(null, '', BANK_CALLBACK_PATH);
 const bankCompletion = bankEntry ? completeBankReturn(bankReturn) : null;
 startTheme();
+registerServiceWorker();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

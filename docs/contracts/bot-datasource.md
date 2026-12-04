@@ -82,6 +82,8 @@ Bot はそれを Markdown に整え、資料の写し（ミラー）の kiban/ �
 }
 ```
 
+物品の `items` の 1 件の項目（`OverviewItem`、`app/src/server/rental/store.ts`）：`code`・`name`・`status`・`item_scope`（物品区分：学内・学外・委員会・区分未確認。未設定は null）・`item_owner`（借用元。無ければ null）・`phase`・`group`・`lent_at`・`lent_condition`・`lent_note`・`lent_photo_skip`・`returned_at`・`return_condition`・`return_note`。試験（`app/tests/api/bot-datasource.test.ts`）がこの一覧を確かめる。
+
 ### 渡さないもの（試験で「無いこと」を確かめる）
 
 差出人・宛先のメールアドレス、To・Cc、メールの本文（text・html）、添付の中身とファイル名、アカウント ID・Discord ID・学籍番号・ログイン ID（`assignee_id`・`author_id`・`actor_id` などの生の ID）、権限（grants）、監査・ログインの記録、対応の履歴（history）、セッション、物品のスタッフ・発行（issuance）の URL、写真。

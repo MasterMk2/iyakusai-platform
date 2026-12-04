@@ -374,8 +374,13 @@ describe('phone screen', () => {
       expect(String(page.raw)).toContain('/rental/app.js');
     }
     expect((await call('/i/not-an-item', { user: null })).status).toBe(404);
+    // The app's one worker (2026-12-04): the rental screen's old address serves the same file as /sw.js.
     const worker = await call('/rental-sw.js', { user: null });
     expect(worker.headers['service-worker-allowed']).toBe('/');
+    const shared = await call('/sw.js', { user: null });
+    expect(shared.status).toBe(200);
+    expect(String(shared.raw)).toBe(String(worker.raw));
+    expect(String(readFileSync(path.join(ROOT, 'src', 'rental-web', 'app.js'), 'utf8'))).toContain("navigator.serviceWorker.register('/sw.js', { scope: '/' })");
     expect((await call('/rental/vendor/jsQR.js', { user: null })).status).toBe(200);
     // The tabs' two menus (連絡・運営, 2026-11-23) open with their own small script.
     expect(String((await call('/rental', { user: null })).raw)).toContain('<script src="/rental/nav.js" defer></script>');

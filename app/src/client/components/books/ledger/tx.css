@@ -1,0 +1,41 @@
+/* 帳簿・記帳 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04). Built on payments.css and books.css
+   (the list and the opened item side by side, the forms, the facts) like the journals' screen; this file adds the
+   search row, the other conditions and the revisions. Every class starts with ledger-tx-. On a phone the search takes
+   the row, the kind and the account share the next one, and every tapped control is at least 44px high. */
+
+.ledger-tx-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) minmax(0, 14rem) auto; align-items: end; }
+.ledger-tx-tools select { width: 100%; min-width: 0; }
+.ledger-tx-toggle { white-space: nowrap; }
+.ledger-tx-more { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: 8px 12px; align-items: end; }
+.ledger-tx-check { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; }
+.pay-form .ledger-tx-check { display: flex; grid-template-columns: none; font-weight: 400; }
+.ledger-tx-check input { width: 20px; height: 20px; margin: 0; flex: none; }
+
+/* What cannot change on this transaction (立替・請求で減らした・明細と結び付いた) reads as such, not only by its hint. */
+.ledger-tx-form input:disabled, .ledger-tx-form select:disabled { background: var(--neutral-bg); color: var(--muted); cursor: not-allowed; }
+.ledger-tx-form .books-forms:disabled .books-form-choice { cursor: not-allowed; color: var(--muted); }
+
+/* A long 摘要 or 相手先 without a break (a pasted reference) wraps instead of widening a phone's page. */
+.ledger-tx-pane { overflow-wrap: anywhere; }
+.ledger-tx-pane .pane-title h2 { min-width: 0; }
+
+.ledger-tx-ask { display: grid; gap: 8px; max-width: 560px; }
+.ledger-tx-ask label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; min-width: 0; }
+.ledger-tx-ask input, .ledger-tx-ask select { width: 100%; min-width: 0; font-weight: 400; }
+.ledger-tx-ask .hint, .ledger-tx-ask .field-error { margin: 0; }
+
+.ledger-tx-revisions { list-style: none; margin: 0; padding: 0; }
+.ledger-tx-revisions > li { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.ledger-tx-revisions > li > .hint { margin: 0; }
+.ledger-tx-revisions ul { margin: 2px 0 0; padding-left: 20px; font-size: 14px; }
+
+@media (max-width: 900px) {
+  .ledger-tx-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ledger-tx-tools .list-search, .ledger-tx-tools .ledger-tx-toggle { grid-column: 1 / -1; }
+  .ledger-tx-tools .ledger-tx-toggle { justify-self: start; }
+  .ledger-tx-open .ledger-tx-tools { display: none; }
+}
+@media (pointer: coarse) {
+  .ledger-tx-toggle { min-height: 44px; }
+  .ledger-tx-check input { width: 22px; height: 22px; }
+}
