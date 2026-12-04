@@ -50,6 +50,7 @@ import { committeeMember } from '../contacts/routes.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
+import { registerCashRoutes } from './cash/routes.js';
 import { registerClaimRefundRoutes } from './claims/refund-routes.js';
 import { registerConversionRoutes } from './ledger/switch-routes.js';
 import { registerLedgerReportRoutes } from './ledger-screens/report-routes.js';
@@ -88,6 +89,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerConversionRoutes, // 単式の帳簿への切り替えの下見 (ledger/switch-routes.ts, 担当 P1)
   registerFileboxRoutes, // 証憑 (filebox/, 担当 UI)
   registerLedgerReportRoutes, // 版 '2' の残高と予算・出納帳・期首 (ledger-screens/report-routes.ts, 担当 P1-5)
+  registerCashRoutes, // 現金出納帳・金庫 (cash/, 担当 B)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
