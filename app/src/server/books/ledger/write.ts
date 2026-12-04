@@ -45,8 +45,8 @@ const invalid = (field: string | null, message: string): never => {
   throw new BooksValidationError(field, message);
 };
 
-/** The feature that made a transaction changes it; the books' own entry screen also changes the converted ones. */
-const mayChange = (by: TxSource, source: TxSource) => by === source || (by === 'manual' && source === 'migration');
+/** The feature that made a transaction changes it; the books' own entry screen also changes the converted ones and 弥生's (as the old books let it void a journal from 弥生). */
+const mayChange = (by: TxSource, source: TxSource) => by === source || (by === 'manual' && (source === 'migration' || source === 'yayoi'));
 
 // ---- checks shared by the writes
 

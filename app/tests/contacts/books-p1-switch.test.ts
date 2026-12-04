@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BooksValidationError } from '../../src/shared/books.js';
-import { createTx, LedgerStore, lineLinks, moneyBalance, openItem, settleItems, yearCheck } from '../../src/server/books/ledger/index.js';
+import { createTx, LedgerStore, lineLinks, moneyBalance, openItem, settleItems, voidTx, yearCheck } from '../../src/server/books/ledger/index.js';
 import { LedgerRefused } from '../../src/server/books/ledger/refusals.js';
 import { bookVersion } from '../../src/server/books/ledger/store.js';
 import {
   ConversionCheckFailed,
   conversionDecisions,
+  RevertRefused,
   conversionPreview,
   revertSwitch,
   saveConversionDecisions,
@@ -400,6 +401,36 @@ describe('the way back on the day', () => {
       expect((err as LedgerRefused).reason).toBe('ledger_has_new');
     }
     expect(bookVersion(books)).toBe('2');
+  });
+});
+
+describe('for 弥生 (P1y の頼み R1〜R3)', () => {
+  it('refuses the way back while another part keeps a record made after the switch', () => {
+    const { a } = setup();
+    decide(a);
+    switchToLedger(books, { planHash: conversionPreview(books).planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const exported = { key: 'yayoi', owner: 'P1y', blockers: (_b: BooksStore, since: string) => (since === NOW ? ['切り替えのあとに弥生へ書き出した記録が 1 件あります。'] : []) };
+    try {
+      revertSwitch(books, { reason: '戻したい', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' }, [exported]);
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(RevertRefused);
+      expect((err as RevertRefused).reasons).toEqual(['切り替えのあとに弥生へ書き出した記録が 1 件あります。']);
+    }
+    expect(bookVersion(books)).toBe('2');
+    expect(revertSwitch(books, { reason: '戻す', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' }, []).removed).toBeGreaterThan(0);
+  });
+
+  it('lists an item kept by 弥生, and lets the entry screen void a transaction that came from 弥生', () => {
+    const { a } = setup();
+    decide(a);
+    switchToLedger(books, { planHash: conversionPreview(books).planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const ledger = LedgerStore.of(books);
+    const w = { actor: ACTOR, now: '2026-12-04T10:30:00.000Z' };
+    const item = openItem(ledger, { kind: 'payable', owner: 'yayoi', ownerRef: 'yayoi-key-0001', accrualDate: '2026-12-01', dueDate: null, amountYen: 700, categoryId: a.supp, counterparty: '', memo: '', department: '' }, w);
+    expect(item.owner).toBe('yayoi');
+    const tx = createTx(ledger, { kind: 'expense', date: '2026-12-02', accrualDate: '2026-12-02', amountYen: 300, accountId: a.cash, toAccountId: null, categoryId: a.supp, toCategoryId: null, counterparty: '', memo: '', department: '', source: 'yayoi', sourceRef: 'yayoi-key-0002' }, { ...w, by: 'yayoi' });
+    expect(voidTx(ledger, tx.id, tx.version, '弥生で取り消した', { ...w, by: 'manual' }).voided).toBe(true);
   });
 });
 
