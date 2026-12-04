@@ -48,6 +48,8 @@ import { MailboxStore } from './mailbox/store.js';
 import { smtpTransport } from './mailbox/smtp.js';
 import { BulletinStore } from './bulletin/store.js';
 import { AssignmentsStore } from './assignments/store.js';
+import { PushStore } from './push/store.js';
+import { PushService } from './push/service.js';
 import { seedBulletinDemo } from './bulletin/seed.js';
 import { VaultCipher } from './vault/cipher.js';
 import type { VaultRuntime } from './vault/routes.js';
@@ -442,6 +444,20 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     }
   }
 
+  // Push notifications (2026-12-04): push.sqlite3 beside the decision register (the mail folder in production). On with
+  // push.json next to the mail configuration (the server's key) and an https public origin (the push services' contact).
+  // Not in the demo: a browser's push service is out on the internet. A file that cannot be opened turns it off only.
+  let push: PushService | null = null;
+  const pushConfig = config.mailbox?.push ?? null;
+  const pushOrigin = config.auth.mode === 'discord' && config.auth.publicOrigin.startsWith('https://') ? config.auth.publicOrigin : null;
+  if (decisionsDir && pushConfig && pushOrigin) {
+    try {
+      push = new PushService({ store: new PushStore(decisionsDir), keys: pushConfig.keys, subject: pushOrigin });
+    } catch {
+      console.error('通知の保存ファイル（push.sqlite3）を開けないか、形式が正しくないため、通知だけを止めました。ファイルは変更していません。ほかの機能は動きます。');
+    }
+  }
+
   // Free/busy from members' Google calendars (2026-11-20): availability.sqlite3 beside the decision register (the mail
   // folder in production, so its backup carries the members' choices; the busy periods stay in memory and are never
   // written). On with availability.json next to the mail configuration (Google, as the service account), or in the
@@ -527,6 +543,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     bulletin,
     assignments,
     vault,
+    push,
     // The website editor (2026-11-23): on with site-editor.json next to the mail configuration (site-editor/config.ts).
     // Who may write and publish, as the access administrators chose: site-editor-access.json in the mail folder.
     siteEditor: config.mailbox?.siteEditor ? { config: config.mailbox.siteEditor, access: new SiteEditorAccessStore(path.join(config.mailbox.dataDir, SITE_EDITOR_ACCESS_FILE)) } : null,
@@ -545,6 +562,10 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
   if (assignments) {
     const opened = assignments;
+    app.addHook('onClose', async () => opened.close());
+  }
+  if (push) {
+    const opened = push.store;
     app.addHook('onClose', async () => opened.close());
   }
   if (vault) {

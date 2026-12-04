@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { TrustedProxyAuth } from '../src/server/auth.js';
 import { createSeedState } from '../src/server/domain/seed.js';
+import { syntheticCommitteeReader } from '../src/server/domain/shared-mail-policy.js';
 import { StateStore } from '../src/server/domain/store.js';
 import { receiptIdFor } from '../src/server/domain/sync.js';
 import { buildApp, SESSION_COOKIE, type AppOptions } from '../src/server/http/app.js';
@@ -40,6 +41,16 @@ export function userOf(state: AppState, id: string): User {
   const user = state.users.find((u) => u.id === id);
   if (!user) throw new Error(`no user ${id}`);
   return user;
+}
+
+/**
+ * The user as the demo composition presents them for one request: a synthetic current committee member
+ * (A〜D) carries the request-scoped member proof that mail reads require; anyone else (the demo
+ * administrator, a disabled user, someone dropped from the member list) comes back without it.
+ * Call it again for each "request": the proof is short-lived on purpose.
+ */
+export function memberOf(state: AppState, id: string): User {
+  return syntheticCommitteeReader(state, userOf(state, id));
 }
 
 export interface TestApp {

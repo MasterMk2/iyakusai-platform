@@ -134,7 +134,7 @@ export function installAccount(app: FastifyInstance, rt: AccountRuntime, deps: A
       return reply.code(403).send(fail('forbidden', '別オリジンからの API 要求は受け付けません。'));
     }
     // Codes, secrets and passwords never travel in URLs.
-    if (path.startsWith('/api/auth/') && request.url.includes('?')) return reply.code(400).send(fail('invalid_request', 'クエリ文字列は受け付けません。'));
+    if ((path.startsWith('/api/auth/') || (request.routeOptions.url ?? '').startsWith('/api/auth/')) && request.url.includes('?')) return reply.code(400).send(fail('invalid_request', 'クエリ文字列は受け付けません。'));
   });
 
   // ---- session resolution (server-side only)

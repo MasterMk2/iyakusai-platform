@@ -1,6 +1,7 @@
 # main への PR と main への push で、統合アプリ・Bot・タスク API・収集の試験と、アプリのイメージのビルドを回す。
 # 統合アプリの vitest には既知の失敗がある（app/tests/known-failures.json）。表に無い失敗が出たときだけ止める。
-# main の保護で、この 4 ジョブを必須のチェックにしている。ジョブの name を変えるときは、保護の設定も同時に直す。
+# main の保護で、統合アプリ（まとめ役）・アプリのイメージ・Bot・タスク API・登録・収集・議事録の処理役の 4 つを
+# 必須のチェックにしている。この 4 つの name を変えるときは、保護の設定も同時に直す。
 # on に paths を付けない。付けると、走らなかった PR の必須のチェックが待ちのままになり、マージできなくなる。
 name: CI
 
@@ -18,10 +19,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  app:
-    name: 統合アプリ
+  # 統合アプリは、静的な検査と試験（2 つに分けて同時に流す）を並べ、最後のまとめ役が結果を 1 つにする。
+  # 必須のチェックはまとめ役（統合アプリ）だけ。分けた側の name は保護に関係しないので、自由に変えてよい。
+  app-static:
+    name: 統合アプリ：lint・型検査・ビルド
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: app
@@ -37,11 +40,49 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+
+  app-test:
+    name: 統合アプリ：試験 ${{ matrix.shard }}/2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # vitest はビルドの成果物を使わないので、ビルドは待たない
       - name: vitest（既知の失敗の表と照らす）
         run: |
           # まとめて流すと負荷で時間切れになる試験がまれにあるので、1 回だけ流し直す
-          npx vitest run --retry=1 --reporter=default --reporter=json --outputFile.json=vitest-report.json || true
+          npx vitest run --shard=${{ matrix.shard }}/2 --retry=1 --reporter=default --reporter=json --outputFile.json=vitest-report.json || true
+          # 照らすのはこの半分の結果だけ。表にある失敗がもう半分にあると「通るようになった」と出るが、知らせだけで止まらない
           node scripts/check-test-baseline.mjs vitest-report.json
+
+  app:
+    name: 統合アプリ
+    needs: [app-static, app-test]
+    # 前のジョブが落ちても動いて失敗を報告する（飛ばされたジョブは必須のチェックでは合格扱いになるため）。取り消しのときだけ動かない
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: lint・型検査・ビルドと試験の結果
+        env:
+          STATIC: ${{ needs.app-static.result }}
+          TEST: ${{ needs.app-test.result }}
+        run: |
+          echo "lint・型検査・ビルド: $STATIC / 試験: $TEST"
+          test "$STATIC" = success && test "$TEST" = success
 
   image:
     name: アプリのイメージ

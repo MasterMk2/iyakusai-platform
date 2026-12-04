@@ -323,15 +323,15 @@ def render_tasks(views: list, names: dict[str, str], now: datetime, interval_min
     today = today_jst() if now is None else now.astimezone(_JST).strftime("%Y-%m-%d")
     open_views = [v for v in views if v.task.status != "done"]
     done_views = [v for v in views if v.task.status == "done"]
-    by_status = {s: sum(1 for v in open_views if v.task.status == s) for s in ("in_progress", "blocked", "todo")}
+    by_status = {s: sum(1 for v in open_views if v.task.status == s) for s in ("in_progress", "blocked", "todo", "unconfirmed")}
     overdue = [v for v in open_views if v.overdue]
     due_today = [v for v in open_views if v.task.deadline == today]
     out = _header("基盤システムの写し: 委員会タスク(/todo・アプリのタスク画面と同じ台帳)", now, [
         f"- 正本: Bot ホストのタスク DB。アプリ(app.iyakusai.com)のタスク画面と Discord の /todo は同じ台帳を見ている。約{interval_min}分ごとに作り直す",
-        f"- 件数: 全 {len(views)} 件 / 未完了 {len(open_views)} 件(進行中 {by_status['in_progress']}・保留 {by_status['blocked']}・未着手 {by_status['todo']})/ 完了 {len(done_views)} 件",
+        f"- 件数: 全 {len(views)} 件 / 未完了 {len(open_views)} 件(進行中 {by_status['in_progress']}・保留 {by_status['blocked']}・未着手 {by_status['todo']}・未確認 {by_status['unconfirmed']})/ 完了 {len(done_views)} 件",
         f"- 生成時点で期限超過 {len(overdue)} 件 / 今日({today})が期限 {len(due_today)} 件",
         "- 番号 `#12` はアプリと /todo の通し番号。部局はタグで、1件に複数付くことがある(部の件数にはその部の課の分も含む)",
-        "- 状態: 未着手 / 進行中 / 保留(止まっている) / 完了",
+        "- 状態: 未確認(AI が起票し人がまだ確かめていない) / 未着手 / 進行中 / 保留(止まっている) / 完了",
     ])
 
     out += ["## 部局ごとの未完了件数", "| 部局 | 未完了 | うち期限超過 |", "|---|---|---|"]

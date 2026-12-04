@@ -1,7 +1,7 @@
 # 委員会メールの扱い
 
 統合アプリの「メール」の画面（`SMM_AUTH_MODE=discord` のとき）に、委員会のメールをどう載せ、誰が何をできるかをまとめます。
-合成データ版（`demo`・`trusted-proxy`・`account` の各モード）の受信箱は、受信箱ごとの閲覧の許可で動く別の規則です（[`app/docs/requirements.md`](../app/docs/requirements.md)）。
+合成データ版（`demo`・`account-mock`・`account` の各モード）の受信箱は別の実装（`app/src/server/domain/`）です。現役委員であることを要求ごとに確かめた人が、承認済みの共有受信箱を部署を問わずすべて読み、編集は受信箱ごとの許可（Grant）に従います（[`app/docs/requirements.md`](../app/docs/requirements.md) の「委員会共有メールの閲覧方針」・R02・R13）。`trusted-proxy` モードには委員であることを確かめる仕組みが無いため、メールは読めません（403）。
 
 実装は `app/src/server/mailbox/`。
 

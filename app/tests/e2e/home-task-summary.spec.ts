@@ -27,7 +27,7 @@ test('home counts, department link, date detail and phone layout', async ({ page
   await page.screenshot({ path: '.tmp/home-task-counts-desktop.png', fullPage: true });
   await home.getByRole('link', { name: 'サンプル企画委員会', exact: true }).click();
   const statuses = page.getByRole('group', { name: '表示する状態' });
-  for (const name of ['未着手', '進行中', '保留']) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
+  for (const name of ['未確認', '未着手', '進行中', '保留']) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
   await expect(statuses.getByRole('checkbox', { name: '完了', exact: true })).not.toBeChecked();
   await expect(page.getByTestId('task-workspace')).toHaveValue('ws-planning');
   // Rows carry a "完了" status button, so count the status labels instead of searching the text.

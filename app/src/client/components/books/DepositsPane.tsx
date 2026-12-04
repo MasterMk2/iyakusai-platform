@@ -8,6 +8,8 @@ import { failureOf } from './common';
 // 入金から記帳 (2026-11-05): the deposits the payments screen confirmed against an invoice, not in the books yet. Each
 // goes in as 収入 (the bank account ← the income of the organization's kind, as the settings say), several together;
 // one already entered in 弥生 is marked so instead (it then stays out of the books here).
+// After the switch (版 '2', P1-6) the same pane works on the single-entry book: `base` is /api/books/ledger/deposits,
+// the numbers are the transactions' (T-…), and a booking is taken back here (the line is untied with the transaction).
 
 interface Deposits {
   paymentsAvailable: boolean;
@@ -20,14 +22,28 @@ interface Deposits {
   incomeAccounts: AccountView[];
 }
 
-export function DepositsPane({ canEdit, onBooked, onOpenJournal }: { canEdit: boolean; onBooked: (notice: string) => void; onOpenJournal: (id: string) => void }) {
+export function DepositsPane({
+  canEdit,
+  onBooked,
+  onOpenJournal,
+  base = '/api/books/deposits',
+  ledger = false,
+}: {
+  canEdit: boolean;
+  onBooked: (notice: string) => void;
+  /** Opens the journal (版 '1'); absent: the number is shown as text. */
+  onOpenJournal?: (id: string) => void;
+  base?: string;
+  /** 版 '2': a booking can be taken back here, with the reason. */
+  ledger?: boolean;
+}) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      return api<Deposits>('GET', '/api/books/deposits', undefined, signal);
+      return api<Deposits>('GET', base, undefined, signal);
     },
-    [refresh],
+    [refresh, base],
   );
   const loader = useLoader(load);
   const data = loader.data;
@@ -36,6 +52,8 @@ export function DepositsPane({ canEdit, onBooked, onOpenJournal }: { canEdit: bo
   const [income, setIncome] = useState<Record<string, string>>({});
   const [marking, setMarking] = useState<string | null>(null);
   const [note, setNote] = useState('');
+  const [undoing, setUndoing] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const moneyOf = (d: DepositToBook) => money[d.depositId] ?? data?.settings.depositMoneyAccountId ?? '';
@@ -54,6 +72,8 @@ export function DepositsPane({ canEdit, onBooked, onOpenJournal }: { canEdit: bo
       setPicked(new Set());
       setMarking(null);
       setNote('');
+      setUndoing(null);
+      setReason('');
       setRefresh((n) => n + 1);
       onBooked(text);
     } catch (err) {
@@ -65,9 +85,50 @@ export function DepositsPane({ canEdit, onBooked, onOpenJournal }: { canEdit: bo
   };
   const book = () =>
     run(async () => {
-      const res = await api<{ booked: number }>('POST', '/api/books/deposits/book', { items: chosen.map((d) => ({ depositId: d.depositId, moneyAccountId: moneyOf(d), accountId: incomeOf(d) })) });
+      const res = await api<{ booked: number }>('POST', `${base}/book`, { items: chosen.map((d) => ({ depositId: d.depositId, moneyAccountId: moneyOf(d), accountId: incomeOf(d) })) });
       return `${res.booked} 件の入金を帳簿に入れました（${yen(chosen.reduce((s, d) => s + d.amountYen, 0))}）。`;
     });
+
+  const number = (d: DepositToBook & { journalNumber: string }, label = d.journalNumber) =>
+    onOpenJournal ? (
+      <button type="button" className="link-button pay-link" onClick={() => onOpenJournal(d.journalId!)}>
+        {label}
+      </button>
+    ) : (
+      <span>{d.journalNumber}</span>
+    );
+  const unbook = (d: DepositToBook & { journalNumber: string }) =>
+    ledger && canEdit ? (
+      undoing === d.depositId ? (
+        <div className="pay-row-extra">
+          <label>
+            取り消す理由
+            <input type="text" value={reason} maxLength={200} placeholder="入金確認で確定を取り消したため" onChange={(e) => setReason(e.target.value)} autoFocus />
+          </label>
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy || !reason.trim()}
+              onClick={() =>
+                void run(async () => {
+                  await api('POST', `${base}/unbook`, { depositId: d.depositId, reason });
+                  return `${d.journalNumber} を取り消し、${d.orgName} の入金を「記帳する入金」に戻しました。`;
+                })
+              }
+            >
+              記帳を取り消す
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setUndoing(null)}>
+              やめる
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="secondary" disabled={busy} onClick={() => setUndoing(d.depositId)}>
+          取り消す…
+        </button>
+      )
+    ) : null;
 
   if (!data.paymentsAvailable) return <p className="status error">入金確認の保存ファイルを開けないため、ここには何も出せません。</p>;
 
@@ -79,9 +140,10 @@ export function DepositsPane({ canEdit, onBooked, onOpenJournal }: { canEdit: bo
         <div className="status warning" role="note">
           入金確認で確定を取り消した入金が、帳簿に残っています。
           {data.takenBack.map((d) => (
-            <button key={d.depositId} type="button" className="secondary" onClick={() => onOpenJournal(d.journalId!)}>
-              {d.journalNumber} を開く
-            </button>
+            <span key={d.depositId} className="actions">
+              {number(d, `${d.journalNumber} を開く`)}
+              {unbook(d)}
+            </span>
           ))}
         </div>
       )}
@@ -152,7 +214,7 @@ export function DepositsPane({ canEdit, onBooked, onOpenJournal }: { canEdit: bo
                         <input type="text" value={note} maxLength={BOOKS_LIMITS.note} placeholder="弥生で記帳済み" onChange={(e) => setNote(e.target.value)} autoFocus />
                       </label>
                       <div className="actions">
-                        <button type="button" disabled={busy} onClick={() => void run(async () => { await api('POST', '/api/books/deposits/mark', { depositId: d.depositId, note }); return `${d.orgName} の入金を「別に記帳済み」にしました。`; })}>
+                        <button type="button" disabled={busy} onClick={() => void run(async () => { await api('POST', `${base}/mark`, { depositId: d.depositId, note }); return `${d.orgName} の入金を「別に記帳済み」にしました。`; })}>
                           記帳済みにする
                         </button>
                         <button type="button" className="secondary" disabled={busy} onClick={() => setMarking(null)}>
@@ -200,7 +262,7 @@ export function DepositsPane({ canEdit, onBooked, onOpenJournal }: { canEdit: bo
                     {d.bookedOn} · {d.orgName} · {yen(d.amountYen)} · {d.note}
                   </span>
                   {canEdit && (
-                    <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => { await api('POST', '/api/books/deposits/unmark', { depositId: d.depositId }); return `${d.orgName} の入金を「記帳する入金」に戻しました。`; })}>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => { await api('POST', `${base}/unmark`, { depositId: d.depositId }); return `${d.orgName} の入金を「記帳する入金」に戻しました。`; })}>
                       印を外す
                     </button>
                   )}
@@ -220,9 +282,8 @@ export function DepositsPane({ canEdit, onBooked, onOpenJournal }: { canEdit: bo
                   <span>
                     {d.bookedOn} · {d.orgName} · {yen(d.amountYen)}
                   </span>
-                  <button type="button" className="link-button pay-link" onClick={() => onOpenJournal(d.journalId!)}>
-                    {d.journalNumber}
-                  </button>
+                  {number(d)}
+                  {unbook(d)}
                 </span>
               </li>
             ))}

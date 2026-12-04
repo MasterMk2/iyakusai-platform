@@ -243,7 +243,8 @@ for (const width of [375, 1440]) {
     const pane = page.getByRole('region', { name: 'タスク一覧', exact: true });
     const statuses = pane.getByRole('group', { name: '表示する状態' });
     const rows = pane.locator('[data-task-id]');
-    const open = ['未着手', '進行中', '保留'];
+    // 未確認 (2026-12-04) is open too: it starts checked, though no synthetic task has it.
+    const open = ['未確認', '未着手', '進行中', '保留'];
     const all = [...open, '完了'];
     // Since 2026-12-01 the list starts without done tasks, and says how many are left out.
     await expect(rows).toHaveCount(3);
@@ -269,7 +270,7 @@ for (const width of [375, 1440]) {
     await expect(pane.getByRole('button', { name: '絞り込みを解除' })).toHaveCount(0);
     await statuses.getByText('完了', { exact: true }).click();
     await expect(rows).toHaveCount(3);
-    // Two statuses at once: to-do and on hold.
+    // Leaving one out: to-do and on hold remain (no task is 未確認).
     await statuses.getByText('進行中', { exact: true }).click();
     await expect(rows).toHaveCount(2);
     await expect(pane.locator('[data-task-id="UX-002"]')).toBeVisible();
@@ -277,6 +278,7 @@ for (const width of [375, 1440]) {
     await expect(pane.locator('.task-list-summary .count')).toHaveText('2 件を表示');
     await shot(page, `task-status-filter-${width}`);
     // With nothing chosen the list says why it is empty, and clearing brings back every status but done.
+    await statuses.getByText('未確認', { exact: true }).click();
     await statuses.getByText('未着手', { exact: true }).click();
     await statuses.getByText('保留', { exact: true }).click();
     await expect(rows).toHaveCount(0);
@@ -421,7 +423,7 @@ test('the home remaining link opens the list with everything but done', async ({
   const statuses = pane.getByRole('group', { name: '表示する状態' });
   await expect(pane.locator('[data-task-id]')).toHaveCount(3);
   await expect(pane.locator('[data-task-id="UX-004"]')).toHaveCount(0);
-  for (const name of ['未着手', '進行中', '保留']) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
+  for (const name of ['未確認', '未着手', '進行中', '保留']) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
   await expect(statuses.getByRole('checkbox', { name: '完了', exact: true })).not.toBeChecked();
   await statuses.getByText('完了', { exact: true }).click();
   await expect(pane.locator('[data-task-id]')).toHaveCount(4);
