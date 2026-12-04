@@ -57,6 +57,7 @@ import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } fro
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
 import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
+import { fileboxIngestActorName } from './filebox/ingest-config.js';
 import { canReadFileboxReceipt, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
 import { bookMode } from './ledger/mode.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
@@ -146,7 +147,8 @@ const note = z.string().max(BOOKS_LIMITS.note * 2).optional();
 const SHEET_FAILURE = SHEETS_FAILURE_LABELS as Record<string, string>;
 
 export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | null, deps: BooksRouteDeps): void {
-  const nameOf = (userId: string) => deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
+  // The 証憑 intake records its calls as 自動取り込み（<key>） (filebox/ingest-config.ts).
+  const nameOf = (userId: string) => fileboxIngestActorName(userId) ?? deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
   const member = (request: FastifyRequest): User => {
     try {
       return committeeMember(deps, request);
