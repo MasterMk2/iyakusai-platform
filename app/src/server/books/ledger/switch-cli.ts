@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { PAYMENTS_FILE, PaymentsStore } from '../../payments/store.js';
 import { BooksStore } from '../store.js';
 import { ConversionCheckFailed, conversionPreview, revertSwitch, switchToLedger } from './switch.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './refusals.js';
@@ -13,7 +14,8 @@ import { LEDGER_REFUSALS, LedgerRefused } from './refusals.js';
 //     Converts and sets version '2' in one transaction; anything refused or different leaves the book as it was.
 //   node dist/server/books/ledger/switch-cli.js revert <data dir> <actor id> <reason>
 //     The way back on the day: version '1', the single-entry book emptied. Refused once anything else was written to it.
-// <data dir> is the folder of books.sqlite3. Output never contains names, amounts or account numbers.
+// <data dir> is the folder of books.sqlite3 (and payments.sqlite3, read by the steps when it is there). Output never
+// contains names, amounts or account numbers.
 
 function open(dir: string | undefined): BooksStore {
   if (!dir) throw new Error('帳簿のフォルダを指定してください。');
@@ -22,8 +24,14 @@ function open(dir: string | undefined): BooksStore {
   return new BooksStore(root);
 }
 
-function printPreview(books: BooksStore): void {
-  const p = conversionPreview(books);
+/** The payments screen's file beside the books, when it is there (never made here). */
+function openPayments(dir: string | undefined): PaymentsStore | null {
+  if (!dir || !existsSync(path.join(path.resolve(dir), PAYMENTS_FILE))) return null;
+  return new PaymentsStore(path.resolve(dir));
+}
+
+function printPreview(books: BooksStore, payments: PaymentsStore | null): void {
+  const p = conversionPreview(books, undefined, payments);
   const s = p.summary;
   const lines = [
     `帳簿の版: ${p.version}${p.switchedAt ? `（切り替え ${p.switchedAt}）` : ''}`,
@@ -48,14 +56,16 @@ function printPreview(books: BooksStore): void {
 
 const [command, dir, ...rest] = process.argv.slice(2);
 let books: BooksStore | null = null;
+let payments: PaymentsStore | null = null;
 try {
   books = open(dir);
+  payments = openPayments(dir);
   const now = new Date().toISOString();
   if (command === 'preview') {
-    printPreview(books);
+    printPreview(books, payments);
   } else if (command === 'switch' && rest.length >= 3) {
     const [planHash, actor, ...why] = rest;
-    const r = switchToLedger(books, { planHash: planHash!, actor: actor!, reason: why.join(' '), now });
+    const r = switchToLedger(books, { planHash: planHash!, actor: actor!, reason: why.join(' '), now, payments });
     console.log(`切り替えました（${r.switchedAt}）。取引 ${r.txs} 件・一覧の項目 ${r.items} 件・口座の起点 ${r.openings} 件・ほかの手順 ${r.steps.join('・') || 'なし'}。`);
   } else if (command === 'revert' && rest.length >= 2) {
     const [actor, ...why] = rest;
@@ -76,5 +86,6 @@ try {
   }
   process.exitCode = 1;
 } finally {
+  payments?.close();
   books?.close();
 }

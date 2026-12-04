@@ -449,7 +449,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
 
   // Contacts, organizations and payments on synthetic data next to the demo data file (2026-11-03); null if they cannot be opened.
-  const demoBooks = config.auth.mode === 'demo' ? openDemoBooks(path.dirname(config.dataFile), initial.users, now) : null;
+  // SMM_DEMO_BOOKS_VERSION=2: the demo's books after the switch to the single-entry book (the screens of 版 '2').
+  const demoBooks = config.auth.mode === 'demo' ? openDemoBooks(path.dirname(config.dataFile), initial.users, now, { bookVersion: process.env.SMM_DEMO_BOOKS_VERSION === '2' ? '2' : '1' }) : null;
 
   // Year rollover (2026-11-04): rollover.sqlite3 in the mail folder (Discord login; the backup covers it), or beside the
   // demo data file (the demo has no committee mailbox). The demo's rollover uses the demo books' organizations ledger

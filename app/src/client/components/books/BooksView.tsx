@@ -48,6 +48,12 @@ export interface BooksSectionDef {
   visible: (me: BooksMe, payments: PaymentsMe | null) => boolean;
   /** A part that is switched on one by one (books-features.ts): hidden while off. */
   feature?: string;
+  /**
+   * Which book the section works on (BooksMe.bookMode: 'journals' = 版 '1', 'ledger' = 版 '2' after the switch).
+   * Absent: both. A screen of the old journals and its single-entry counterpart share the key (the same URL) and each
+   * says its mode, so the switch changes the screen behind #/books/<key> (版2の画面の入口_v1.md).
+   */
+  mode?: BooksMe['bookMode'];
   /** The count on the switch (nothing at 0), and what it counts, for the screen reader. */
   count?: (summary: BooksSummary) => number;
   countMeaning?: string;
@@ -60,16 +66,16 @@ export interface BooksSectionDef {
  */
 const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   { key: 'claims', label: '立替精算', visible: () => true, count: (s) => s.claimsWaiting, countMeaning: '確認待ち', render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'ledger', label: '帳簿', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
+  { key: 'ledger', label: '帳簿', mode: 'journals', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   { key: 'filebox', label: '証憑', feature: 'filebox', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
-  { key: 'reports', label: '残高と予算', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
+  { key: 'reports', label: '残高と予算', mode: 'journals', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   {
     key: 'payments',
     label: '入金確認',
     visible: (me, payments) => me.canView && payments?.canView === true,
     render: (p) => p.payments && <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />,
   },
-  { key: 'yayoi', label: '弥生', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'yayoi', label: '弥生', mode: 'journals', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
     key: 'settings',
     label: '科目と設定',
@@ -125,9 +131,10 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
     );
   }
   const who = me.data;
-  const available = BOOKS_SECTIONS.filter((s) => s.visible(who, payments) && (!s.feature || switchedOn(who, s.feature)));
-  const current: BooksSection = section && available.some((s) => s.key === section) ? section : who.canView ? 'ledger' : 'claims';
-  const shown = BOOKS_SECTIONS.find((s) => s.key === current);
+  const available = BOOKS_SECTIONS.filter((s) => (!s.mode || s.mode === who.bookMode) && s.visible(who, payments) && (!s.feature || switchedOn(who, s.feature)));
+  const home = who.canView && available.some((s) => s.key === 'ledger') ? 'ledger' : 'claims';
+  const current: BooksSection = section && available.some((s) => s.key === section) ? section : home;
+  const shown = available.find((s) => s.key === current);
   const props: BooksSectionProps = { me: who, year: shownYear, onYear: setYear, summary, onChanged: changed, payments };
 
   return (
@@ -153,7 +160,7 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
             })}
           </nav>
         )}
-        {shown && <Fragment key={shown.key}>{shown.render(props)}</Fragment>}
+        {shown && <Fragment key={`${shown.key}:${shown.mode ?? ''}`}>{shown.render(props)}</Fragment>}
       </main>
     </CurrentYearContext.Provider>
   );
