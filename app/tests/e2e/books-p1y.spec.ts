@@ -11,9 +11,10 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 //
 // The demo's book stays between runs (the demo reset leaves it) and is shared with the other specs of this port, and
 // an export cannot be taken back: each run makes its own transactions through the API (synthetic, 摘要 starting with
-// "p1y-e2e") and looks at those only. What stays in the demo's folder: those transactions (withdrawn at the end), the
-// export files and the halves written, and the "fixed in 弥生" marks. The bridge for 前受金 is put back to the default
-// (none) at the end, so the next run finds the same stop; a run that fails before its export withdraws what it made.
+// "p1y-e2e") and looks at those only. What stays in the demo's folder a run: three transactions (two withdrawn at the
+// end; the money received before its 発生日 stays, written to 弥生), two export files and the halves written, the
+// "fixed in 弥生" marks and the record of the bridge settings. The bridge for 前受金 is put back to the default (none)
+// at the end, so the next run finds the same stop; a run that fails before its export withdraws what it made.
 
 test.use({ baseURL: 'http://127.0.0.1:5183' });
 
