@@ -154,6 +154,8 @@ function shiftJis(text: string): Buffer {
 }
 
 interface YRow {
+  /** 伝票No: the key is then no:日付:伝票No, and the same number with another content is a journal changed in 弥生. */
+  no?: string;
   date: string;
   debit: string;
   credit: string;
@@ -162,9 +164,9 @@ interface YRow {
 }
 
 const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-/** One journal of two lines (識別フラグ 2000, 27 項目). No 伝票No: its key is its content's, new each run (the run's id in 摘要). */
+/** One journal of two lines (識別フラグ 2000, 27 項目). Without 伝票No its key is its content's, new each run (the run's id in 摘要). */
 const yrow = (r: YRow) =>
-  ['2000', '', '', r.date.replaceAll('-', '/'), r.debit, '', '', '対象外', String(r.yen), '0', r.credit, '', '', '対象外', String(r.yen), '0', r.memo, '', '', '0', '', '', '', '', 'no', '', ''].map(cell).join(',');
+  ['2000', r.no ?? '', '', r.date.replaceAll('-', '/'), r.debit, '', '', '対象外', String(r.yen), '0', r.credit, '', '', '対象外', String(r.yen), '0', r.memo, '', '', '0', '', '', '', '', 'no', '', ''].map(cell).join(',');
 const yfile = (rows: string[]) => shiftJis(rows.map((r) => `${r}\r\n`).join(''));
 
 /**
@@ -298,6 +300,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
   const book = await bookApi(api);
   const y = book.year;
   const B = amountBase();
+  const NO = String(100_000 + Math.floor(Math.random() * 900_000));
   const d = (n: number) => `${y}-01-${String(n).padStart(2, '0')}`;
   // Entered here by hand, and in 弥生 as well (line 7): matched, not imported twice.
   const same = await book.make({ kind: 'expense', date: d(17), accrualDate: d(17), amountYen: B + 17, account: '普通預金', category: '消耗品費', memo: `${MARK} 合成の記録済み ${RUN}` });
@@ -313,15 +316,27 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     yrow({ date: d(18), debit: UNKNOWN, credit: '普通預金', yen: B + 18, memo: `${MARK} 合成の勘定 ${RUN}` }), // 8 a 科目 of unknown kind
     '2000,読めない行', // 9
     first, // 10 twice in the file
-    // 11 an income: 普通預金 gets back what lines 1, 4, 5, 6 and `same` take out.
-    yrow({ date: d(18), debit: '普通預金', credit: '雑収入', yen: 5 * B + 68, memo: `${MARK} 合成の戻し ${RUN}` }),
+    // 11 an income: 普通預金 gets back what lines 1, 4, 5, 6 and `same` take out (with a 伝票No: changed in 弥生 below).
+    yrow({ no: NO, date: d(18), debit: '普通預金', credit: '雑収入', yen: 5 * B + 68, memo: `${MARK} 合成の戻し ${RUN}` }),
   ]);
   const NAME = `p1y-e2e-${RUN}.csv`;
   const isPreview = (url: URL) => url.pathname === '/api/books/ledger/yayoi/import' && url.searchParams.get('dryRun') === '1';
   let imported = false;
   try {
     await openYayoi(page);
+    // The first preview fails (the server, made up here once): said, and read again from the same file.
+    let failed = false;
+    const failOnce = async (route: import('@playwright/test').Route) => {
+      if (failed) return route.continue();
+      failed = true;
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'internal', message: 'サーバー内部でエラーが発生しました。' }) });
+    };
+    await page.route(isPreview, failOnce);
     await chooseFile(page, 'yayoi-import-file', NAME, file);
+    await expect(page.getByTestId('yayoi-import-error')).toContainText('下見を読めませんでした：サーバー内部でエラーが発生しました。');
+    await expect(page.getByTestId('yayoi-import-preview')).toHaveCount(0);
+    await page.unroute(isPreview, failOnce);
+    await page.getByTestId('yayoi-import-retry').click();
 
     // The preview, read as soon as the file is chosen: the counts, and the import waits for the two that do not fit.
     await expect(page.getByTestId('yayoi-import-summary')).toContainText(`${NAME}（Shift_JIS・弥生の標準）の仕訳 11 件`);
@@ -440,6 +455,21 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(page.getByTestId('yayoi-import-count-mismatch')).toContainText('扱いを決める 1 件');
     await page.getByTestId('yayoi-import-cancel').click();
     await expect(page.getByTestId('yayoi-import-preview')).toHaveCount(0);
+
+    // The income of line 11 changed in 弥生 since (the same 伝票No and day, another amount): shown with what it became
+    // here, not changed here, and nothing to choose for it.
+    const changedName = `p1y-e2e-changed-${RUN}.csv`;
+    await chooseFile(page, 'yayoi-import-file', changedName, yfile([yrow({ no: NO, date: d(18), debit: '普通預金', credit: '雑収入', yen: 5 * B + 69, memo: `${MARK} 合成の戻し ${RUN}` })]));
+    await expect(page.getByTestId('yayoi-import-count-changed')).toContainText('弥生で変わった 1 件');
+    const changed = page.getByTestId('yayoi-import-changed');
+    await expect(changed).toHaveAttribute('open', '');
+    await expect(line(page, 1)).toHaveAttribute('data-action', 'changed');
+    await expect(line(page, 1).getByTestId('yayoi-import-becomes')).toContainText(/基盤では：T-\d{4}-\d{6}/);
+    await expect(line(page, 1).getByTestId('yayoi-import-reason')).toContainText('自動では直しません');
+    await expect(line(page, 1).locator('button')).toHaveCount(0);
+    await expect(run).toHaveText('取り込む仕訳はありません');
+    await expect(run).toBeDisabled();
+    await page.getByTestId('yayoi-import-cancel').click();
   } finally {
     if (!imported) await book.voidTx(same.id);
     await api.dispose();
@@ -472,7 +502,7 @@ test('a file written to 弥生, read back, imports nothing: only 弥生’s keys
     const run = page.getByTestId('yayoi-import-run');
     await expect(run).toHaveText(`弥生の番号だけ控える（${count} 件）`);
     await run.click();
-    await expect(page.getByTestId('yayoi-import-done')).toContainText(`仕訳 0 件を取り込みました（取引 0 件・未払・未収の項目 0 件・基盤から書き出したもの ${count} 件の番号を控えた）`);
+    await expect(page.getByTestId('yayoi-import-done')).toContainText(`${NAME} の、基盤から書き出したもの ${count} 件の弥生での番号を控えました（帳簿に入れた仕訳はありません）`);
 
     // Read again: nothing to import, nothing to keep.
     await chooseFile(page, 'yayoi-import-file', NAME, bytes);

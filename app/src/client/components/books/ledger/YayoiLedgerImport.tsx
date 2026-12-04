@@ -3,6 +3,7 @@ import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, type AccountKind, type AccountView 
 import { YAYOI_IMPORT_ACTION_LABELS, YAYOI_IMPORT_ACTIONS, YAYOI_IMPORT_CHOICE_LABELS, type YayoiImportAction, type YayoiImportDecision, type YayoiImportRowView, type YayoiLedgerImportPreview } from '../../../../shared/books-yayoi';
 import { api, apiForm } from '../../../api';
 import { useLoader } from '../../../useLoader';
+import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
 import { ImportRow } from './YayoiLedgerImportRow';
 import { choicesText, EMPTY_DRAFT, importButton, rowsIn, unknownKindNames, withDecision, withKind, withoutDecision, type ImportDraft } from './yayoiImportDraft';
@@ -182,6 +183,15 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
           下見を読んでいます…
         </p>
       )}
+      {!reading && !p && file && error && !fileError && (
+        // The first preview failed (the network, the server): the same file stays chosen, so it is read again from here.
+        <div className="status error yl-first-error" role="alert" data-testid="yayoi-import-error">
+          <p>下見を読めませんでした：{error.message}</p>
+          <button type="button" className="secondary" onClick={() => void read(file, draft)} data-testid="yayoi-import-retry">
+            もう一度下見を見る
+          </button>
+        </div>
+      )}
       {p && shown && (
         <div className="yl-preview" aria-busy={reading} data-testid="yayoi-import-preview">
           <div className="books-export" data-testid="yayoi-import-summary">
@@ -212,6 +222,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
               {notice}
             </p>
           )}
+          {accountsLoader.error && <LoadStatus loader={accountsLoader} what="科目（「科目を決める」で選ぶもの）" compact />}
           {error && !fileError && (
             <p className="status error" role="alert" data-testid="yayoi-import-error">
               {error.message}
@@ -302,6 +313,14 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
 
 function DoneMessage({ done }: { done: { result: YayoiLedgerImportPreview; fileName: string } }) {
   const w = done.result.writes;
+  if (w.journals === 0) {
+    const kept = [w.ours > 0 ? `基盤から書き出したもの ${w.ours} 件` : '', w.matched > 0 ? `基盤で記録済みにしたもの ${w.matched} 件` : ''].filter(Boolean).join('・');
+    return (
+      <p className="status ok yl-done" role="status" data-testid="yayoi-import-done">
+        {done.fileName} の、{kept}の弥生での番号を控えました（帳簿に入れた仕訳はありません）。
+      </p>
+    );
+  }
   const parts = [`取引 ${w.txs} 件`, `未払・未収の項目 ${w.items} 件`];
   if (w.matched > 0) parts.push(`基盤で記録済み ${w.matched} 件`);
   if (w.ours > 0) parts.push(`基盤から書き出したもの ${w.ours} 件の番号を控えた`);

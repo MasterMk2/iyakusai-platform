@@ -6,6 +6,8 @@
 .yl { display: grid; gap: 4px; min-width: 0; }
 .yl button, .yl select, .yl input:not([type='checkbox']):not([type='radio']), .yl a.button, .yl .link-button, .yl summary { min-height: 44px; }
 .yl .link-button { display: inline-flex; align-items: center; }
+/* The chip shown while a list is read again has its own small button (styles.css): 44px here too, it is tapped. */
+.yl .status-reloading button { min-height: 44px; }
 .yl .books-report { overflow-x: visible; }
 .yl .yl-inline { justify-self: start; }
 .yl .books-more summary { cursor: pointer; display: flex; align-items: center; font-weight: 700; }
@@ -55,6 +57,8 @@
 .yl-file { display: grid; gap: 4px; max-width: 560px; font-weight: 700; }
 .yl-file input { width: 100%; max-width: 100%; min-width: 0; font-weight: 400; }
 .yl-preview { display: grid; gap: 8px; min-width: 0; }
+.yl-first-error { display: grid; gap: 6px; justify-items: start; }
+.yl-first-error p { margin: 0; }
 .yl-preview[aria-busy='true'] .yl-rows { opacity: 0.7; }
 .yl-attn-text { color: var(--amber); font-weight: 700; }
 .yl-group > .hint { margin: 0 0 6px; max-width: 72ch; }
