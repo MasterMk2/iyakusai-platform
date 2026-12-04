@@ -3,6 +3,8 @@ import type { AccessManagerRole, AccessManagersResponse } from '../../shared/api
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
+import { TermsHelp } from './Help';
+import { MANAGER_ROLE_TEXT, termsOf } from './settingsHelp';
 
 const ROLES: [AccessManagerRole, string][] = [
   ['none', 'なし'],
@@ -104,6 +106,7 @@ export function AccessManagersPanel({ onChanged, onAvailable }: { onChanged: () 
               マスター管理者 {count('master')} 人・権限設定者 {count('setter')} 人
             </p>
           </div>
+          <TermsHelp title="役割の意味" terms={termsOf(ROLES, MANAGER_ROLE_TEXT)} />
           {!data.canEdit && <p className="hint">変えられるのはマスター管理者だけです。変えたいときはマスター管理者に頼んでください。</p>}
           {byConfig.length > 0 && (
             <p className="hint">
