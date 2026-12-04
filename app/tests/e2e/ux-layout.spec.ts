@@ -233,6 +233,47 @@ for (const width of WIDTHS) {
   });
 }
 
+// 2026-12-05: with 未確認 (2026-12-04) a row has five status buttons. On a wide list they wrapped to two lines,
+// grew upwards and covered the deadline and the row above. They stay on one line, inside their own row and
+// clear of the row's text.
+for (const width of WIDTHS) {
+  test(`task row status buttons keep to their own row at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const state = await syntheticWorkspace(page);
+    await page.goto(`/#/tasks?ws=${WORKSPACE}`);
+    const rows = page.getByRole('region', { name: 'タスク一覧', exact: true }).locator('.task-row.has-buttons');
+    await expect(rows).toHaveCount(3);
+    await settleAndCheck(page);
+    const measured = await rows.evaluateAll(items => items.map(li => {
+      const box = (el: Element | null) => el?.getBoundingClientRect() ?? null;
+      const hit = (a: DOMRect | null, b: DOMRect | null) => !!a && !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const row = li.getBoundingClientRect();
+      const group = box(li.querySelector(':scope > .status-buttons'));
+      const lines = new Set([...li.querySelectorAll(':scope > .status-buttons > .status-button')].map(b => Math.round(b.getBoundingClientRect().top)));
+      const texts = [li.querySelector('.subject'), li.querySelector('.due'), ...li.querySelectorAll('.row-meta > span')];
+      return {
+        id: (li.querySelector('[data-task-id]') as HTMLElement).dataset.taskId,
+        lines: lines.size,
+        inside: !!group && group.top >= row.top - 0.5 && group.bottom <= row.bottom + 0.5 && group.left >= row.left - 0.5 && group.right <= row.right + 0.5,
+        covers: texts.filter(t => hit(group, box(t))).map(t => t!.textContent),
+      };
+    }));
+    expect(measured).toEqual(measured.map(r => ({ id: r.id, lines: 1, inside: true, covers: [] })));
+    await shot(page, `task-row-buttons-${width}`);
+    // The detail: the five buttons on one line, each label on one line.
+    await page.locator(`[data-task-id="${FIRST_TASK}"]`).click();
+    const buttons = page.getByRole('region', { name: 'タスク詳細', exact: true }).getByRole('group', { name: /」の状態$/ }).locator('.status-button');
+    await expect(buttons).toHaveCount(5);
+    const detail = await buttons.evaluateAll(items => ({
+      rows: new Set(items.map(b => Math.round(b.getBoundingClientRect().top))).size,
+      wrapped: items.filter(b => { const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(b => b.textContent),
+    }));
+    expect(detail).toEqual({ rows: 1, wrapped: [] });
+    await shot(page, `task-detail-buttons-${width}`);
+    expect(state.unexpected).toEqual([]);
+  });
+}
+
 for (const width of [375, 1440]) {
   test(`task status filter shows several statuses at once at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
