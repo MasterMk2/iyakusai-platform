@@ -15,6 +15,10 @@
 .ledger-tx-form input:disabled, .ledger-tx-form select:disabled { background: var(--neutral-bg); color: var(--muted); cursor: not-allowed; }
 .ledger-tx-form .books-forms:disabled .books-form-choice { cursor: not-allowed; color: var(--muted); }
 
+/* A long 摘要 or 相手先 without a break (a pasted reference) wraps instead of widening a phone's page. */
+.ledger-tx-pane { overflow-wrap: anywhere; }
+.ledger-tx-pane .pane-title h2 { min-width: 0; }
+
 .ledger-tx-ask { display: grid; gap: 8px; max-width: 560px; }
 .ledger-tx-ask label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; min-width: 0; }
 .ledger-tx-ask input, .ledger-tx-ask select { width: 100%; min-width: 0; font-weight: 400; }

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
 // 帳簿・記帳 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04), on the demo of port 5183
@@ -10,6 +10,13 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 test.use({ baseURL: 'http://127.0.0.1:5183' });
 
 const RUN = Date.now().toString(36);
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+
+async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
+  const ctx = await playwright.request.newContext({ baseURL });
+  expect((await ctx.post('/api/session', { data: { userId } })).ok()).toBe(true);
+  return ctx;
+}
 
 async function openLedger(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
@@ -87,6 +94,48 @@ test('a reader sees the list and an opened transaction, without the buttons that
   await expect(page.getByTestId('tx-void')).toHaveCount(0);
 });
 
+test('a transaction the claims made: changed on their screen (the buttons say why), its 科目 here', async ({ page, playwright, baseURL }) => {
+  // A claim filed, approved and paid back through the API (A-2): its payment is a 支出 of the source 立替精算.
+  const member = await as(playwright, baseURL!, 'u-noaccess-d');
+  const editor = await as(playwright, baseURL!, 'u-editor-c');
+  const purpose = `合成の延長コード ${RUN}`;
+  const filed = await member.post('/api/books/claims', {
+    data: { clientToken: `e2e-books-p1tx-${RUN}-claim`, claim: { spentOn: today(), amountYen: 2_200, payee: '合成電器', purpose, department: '', accountId: null, preapproval: '' } },
+  });
+  expect(filed.ok()).toBe(true);
+  const claim = (await filed.json()).claim as { id: string; version: number };
+  const accounts = (await (await editor.get('/api/books/settings')).json()).accounts as { id: string; name: string }[];
+  const id = (name: string) => accounts.find((a) => a.name === name)!.id;
+  const approved = await editor.post(`/api/books/claims/${claim.id}/approve`, { data: { expectedVersion: claim.version, accountId: id('消耗品費') } });
+  expect(approved.ok()).toBe(true);
+  const paid = await editor.post('/api/books/claims/pay', { data: { paidOn: today(), moneyAccountId: id('現金'), claims: [{ id: claim.id, expectedVersion: (await approved.json()).claim.version }] } });
+  expect(paid.ok()).toBe(true);
+
+  await openLedger(page);
+  const row = page.getByTestId('ledger-tx-row').filter({ hasText: purpose });
+  await expect(row).toContainText('立替精算');
+  await row.click();
+  const pane = page.getByTestId('tx-pane');
+  await expect(pane.locator('#tx-blocked')).toContainText('立替精算の画面');
+  await expect(pane.getByTestId('tx-edit')).toBeDisabled();
+  await expect(pane.getByTestId('tx-void')).toBeDisabled();
+  await expect(pane.getByTestId('tx-item')).toContainText('立替精算の未払を払ったもの');
+
+  // 科目を直す is for it: unchanged is asked again, a reason is asked, then it is kept in the revisions.
+  await pane.getByTestId('tx-recategorize').click();
+  await pane.getByTestId('tx-confirm').click();
+  await expect(pane.getByRole('alert')).toContainText('科目が今と同じ');
+  await pane.getByTestId('tx-recategorize-category').selectOption({ label: '事務用品費' });
+  await pane.getByTestId('tx-reason-input').fill('文具だった');
+  await pane.getByTestId('tx-confirm').click();
+  await expect(page.getByRole('status').filter({ hasText: '科目を直しました' })).toBeVisible();
+  await expect(pane).toContainText('事務用品費');
+  await pane.getByTestId('tx-revisions').locator('summary').click();
+  await expect(pane.getByTestId('tx-revisions')).toContainText('科目: 消耗品費 → 事務用品費');
+  await member.dispose();
+  await editor.dispose();
+});
+
 test.describe('on a phone (375px, touch)', () => {
   test.use({ viewport: { width: 375, height: 740 }, hasTouch: true, isMobile: true });
 
@@ -122,10 +171,12 @@ test.describe('on a phone (375px, touch)', () => {
     await fits(page, 'the form');
     await form.getByTestId('tx-accrual-toggle').tap();
 
-    const memo = `合成の模造紙 ${RUN}`;
+    // A long 摘要 and 相手先 without a break (a pasted reference) wrap instead of widening the page.
+    const memo = `合成の模造紙 ${RUN} ${'X'.repeat(160)}`;
     await form.getByTestId('tx-amount').fill('880');
     await form.getByTestId('tx-account').selectOption({ label: '現金' });
     await form.getByTestId('tx-category').selectOption({ label: '消耗品費' });
+    await form.getByTestId('tx-counterparty').fill('Y'.repeat(60));
     await form.getByTestId('tx-memo').fill(memo);
     await form.getByTestId('tx-submit').tap();
     const pane = page.getByTestId('tx-pane');
@@ -137,8 +188,14 @@ test.describe('on a phone (375px, touch)', () => {
     await fits(page, 'the reason asked');
     await pane.getByTestId('tx-confirm').tap();
     await expect(page.getByRole('status').filter({ hasText: '取り消しました' })).toBeVisible();
+    await fits(page, 'withdrawn');
     await page.getByRole('button', { name: '← 一覧に戻る' }).tap();
     await expect(page.getByTestId('ledger-tx-row').filter({ hasText: memo })).toHaveCount(0);
     await expect(page.getByTestId('ledger-tx-row').first()).toBeVisible();
+    // In the list too (shown with the withdrawn ones; the other conditions are still open from the start).
+    if (!(await page.getByTestId('ledger-tx-voided').isVisible())) await page.getByTestId('ledger-tx-more').tap();
+    await page.getByTestId('ledger-tx-voided').check();
+    await expect(page.getByTestId('ledger-tx-row').filter({ hasText: memo })).toHaveCount(1);
+    await fits(page, 'the list with a long 摘要');
   });
 });

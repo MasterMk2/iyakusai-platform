@@ -70,21 +70,45 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
       );
     });
 
+  const fieldError = (field: string) =>
+    error?.field === field ? (
+      <p className="field-error" role="alert">
+        {error.message}
+      </p>
+    ) : null;
+  /** 科目を直す: checked here first (an empty 先 or nothing changed would only be a bare refusal of the server). */
+  const recategorize = () => {
+    if (categoryId === (t.categoryId ?? '') && (t.kind !== 'reclass' || toCategoryId === (t.toCategoryId ?? ''))) {
+      setError({ message: '科目が今と同じです。直す先の科目を選んでください。', field: 'categoryId' });
+      return;
+    }
+    if (t.kind === 'reclass' && !toCategoryId) {
+      setError({ message: '付け替える先の科目を選んでください。', field: 'toCategoryId' });
+      return;
+    }
+    void act('recategorize', t.kind === 'reclass' ? { categoryId, toCategoryId } : { categoryId }, `${t.number} の科目を直しました。`);
+  };
+  const shownFields = ['reason', 'categoryId', 'toCategoryId'];
+
   const reasonField = (label: string): ReactNode => (
     <>
       <label>
         {label}（記録に残ります）
         <input type="text" value={reason} maxLength={LEDGER_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} autoFocus={asking !== 'recategorize'} data-testid="tx-reason-input" />
       </label>
-      {error?.field === 'reason' && (
-        <p className="field-error" role="alert">
-          {error.message}
-        </p>
-      )}
+      {fieldError('reason')}
     </>
   );
   const cancel = (
-    <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(null)}>
+    <button
+      type="button"
+      className="secondary"
+      disabled={busy}
+      onClick={() => {
+        setAsking(null);
+        setError(null);
+      }}
+    >
       やめる
     </button>
   );
@@ -139,6 +163,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
               {options(categories)}
             </select>
           </label>
+          {fieldError('categoryId')}
           {t.kind === 'reclass' && (
             <label>
               付け替える先の科目
@@ -148,15 +173,11 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
               </select>
             </label>
           )}
+          {t.kind === 'reclass' && fieldError('toCategoryId')}
           {reasonField('科目を直す理由')}
           <p className="hint">金額の一部だけを別の科目に移すときは、「記帳する」の付け替えを使います。</p>
           <div className="actions">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void act('recategorize', t.kind === 'reclass' ? { categoryId, toCategoryId } : { categoryId }, `${t.number} の科目を直しました。`)}
-              data-testid="tx-confirm"
-            >
+            <button type="button" disabled={busy} onClick={recategorize} data-testid="tx-confirm">
               科目を直す
             </button>
             {cancel}
@@ -200,7 +221,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
   const item = data.item;
   const link = data.link;
   return (
-    <div className="books-pane" data-testid="tx-pane">
+    <div className="books-pane ledger-tx-pane" data-testid="tx-pane">
       <div className="pane-title">
         <h2>{t.memo || t.counterparty || t.categoryTitle || t.number}</h2>
         {t.voided && <span className="pay-badge short">取り消し</span>}
@@ -210,7 +231,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
           取り消しました{t.voidedByName ? `（${t.voidedByName}・${t.voidedAt ? fmtDate(t.voidedAt) : ''}）` : ''}。理由: {t.voidReason}
         </p>
       )}
-      {error && error.field !== 'reason' && (
+      {error && (error.field === null || !shownFields.includes(error.field) || asking === null) && (
         <p className="status error" role="alert">
           {error.message}
         </p>
