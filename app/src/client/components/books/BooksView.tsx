@@ -13,6 +13,7 @@ import { ConversionSection } from './ledger/ConversionSection';
 import { LedgerSection } from './LedgerSection';
 import { TxSection } from './ledger/TxSection';
 import { LedgerReportSection } from './ledger/ReportSection';
+import { DepositsLedgerSection } from './ledger/DepositsLedgerSection';
 import { ReportsSection } from './ReportsSection';
 import { BooksSettingsSection } from './SettingsSection';
 import { YayoiSection } from './YayoiSection';
@@ -74,6 +75,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   { key: 'filebox', label: '証憑', feature: 'filebox', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
   { key: 'reports', label: '残高と予算', mode: 'journals', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   { key: 'reports', label: '残高と予算', mode: 'ledger', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'deposits', label: '入金から記帳', mode: 'ledger', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に入れる入金', render: (p) => <DepositsLedgerSection me={p.me} onChanged={p.onChanged} /> },
   {
     key: 'payments',
     label: '入金確認',
