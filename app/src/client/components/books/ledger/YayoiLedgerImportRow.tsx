@@ -81,7 +81,7 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
       )}
       {row.memo && <span className="yl-memo">{row.memo}</span>}
       {(row.action === 'mismatch' || row.action === 'unreadable' || row.action === 'changed' || row.action === 'duplicate' || row.action === 'ours') && row.reason && (
-        <span className={row.action === 'mismatch' || row.action === 'unreadable' ? 'yl-row-why' : 'hint'} data-testid="yayoi-import-reason">
+        <span className={row.action === 'mismatch' ? 'yl-row-why' : row.action === 'unreadable' ? 'yl-row-why yl-warn' : 'hint'} data-testid="yayoi-import-reason">
           {row.reason}
         </span>
       )}
@@ -135,7 +135,7 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
               </button>
             ))
           ) : (
-            <button type="button" className="secondary" disabled={busy} onClick={() => setChanging(true)} data-testid="yayoi-import-change">
+            <button type="button" className="link-button pay-link" disabled={busy} onClick={() => setChanging(true)} data-testid="yayoi-import-change">
               扱いを変える
             </button>
           )}

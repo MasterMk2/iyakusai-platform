@@ -119,7 +119,7 @@
 @media (max-width: 680px) {
   .yl-kind { grid-template-columns: minmax(0, 1fr); }
   .yl-balance { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .yl-balance-name { grid-column: 1 / -1; }
+  .yl-balance-name, .yl-balance-diff { grid-column: 1 / -1; }
   .yl-import-go .actions button { flex: 1 1 100%; }
   .yl-panel .actions button { flex: 1 1 auto; }
 }

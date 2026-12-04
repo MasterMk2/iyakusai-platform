@@ -108,7 +108,7 @@ export function YayoiOpeningsCheckSection() {
                   <span>
                     帳簿 <span className="num">{r.baseYen === null ? '—' : yen(r.baseYen)}</span>
                   </span>
-                  <span className={r.diffYen ? 'yl-warn' : undefined}>
+                  <span className={r.diffYen ? 'yl-balance-diff yl-warn' : 'yl-balance-diff'}>
                     {r.diffYen ? `差 ${r.diffYen > 0 ? '+' : '−'}${yen(Math.abs(r.diffYen))}（違います）` : '差 なし'}
                   </span>
                   {r.line === 0 && <span className="hint yl-balance-note">弥生のファイルにない口座です</span>}

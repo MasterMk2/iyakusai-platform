@@ -22,10 +22,10 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 // withdrawn at the end; the money received before its 発生日 stays, written to 弥生), two export files and the halves
 // written, the "fixed in 弥生" marks and the record of the bridge settings (the bridge for 前受金 is put back to the
 // default, none, at the end, so the next run finds the same stop; a run that fails before its export withdraws what it
-// made); from the import, the transactions written by hand to match and to send back (one matched with 弥生, one
-// written to 弥生 again by the second export), the imported transactions and items of three files (source 弥生: the
-// items are paid in the same file, so none is left open), 弥生's keys kept, the "in 弥生" halves of the matched one
-// and three records of imports. The 科目 of unknown kind is left for later, so it is never made.
+// made); from the import, two transactions written by hand (one matched with a journal of 弥生, its 摘要 edited once;
+// one written to 弥生 by a second export file), the transactions and items imported from two files (source 弥生: the
+// items are paid in the same file, so none is left open), 弥生's keys of three files, the "in 弥生" halves of the
+// matched one and three records of imports. The 科目 of unknown kind is left for later, so it is never made.
 
 test.use({ baseURL: 'http://127.0.0.1:5183' });
 
@@ -167,8 +167,12 @@ const yrow = (r: YRow) =>
   ['2000', '', '', r.date.replaceAll('-', '/'), r.debit, '', '', '対象外', String(r.yen), '0', r.credit, '', '', '対象外', String(r.yen), '0', r.memo, '', '', '0', '', '', '', '', 'no', '', ''].map(cell).join(',');
 const yfile = (rows: string[]) => shiftJis(rows.map((r) => `${r}\r\n`).join(''));
 
-/** Amounts new each run: an item a run before left open is not paired by the sums with this run's payments. */
-const amountBase = () => 20_000 + Math.floor(Math.random() * 70_000) * 10;
+/**
+ * Amounts new each run (an item a run before left open is not paired by the sums with this run's payments), and small.
+ * The files pay through 普通預金 only and bring the same back (an income line), so the money accounts the other specs
+ * count (現金 for the safe's count of books-b) do not drift run after run.
+ */
+const amountBase = () => 1_000 + Math.floor(Math.random() * 9_000);
 
 /** A 科目 the demo does not have and whose name tells no kind (left for later, so never made). */
 const UNKNOWN = 'e2e合成の勘定';
@@ -296,19 +300,21 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
   const B = amountBase();
   const d = (n: number) => `${y}-01-${String(n).padStart(2, '0')}`;
   // Entered here by hand, and in 弥生 as well (line 7): matched, not imported twice.
-  const same = await book.make({ kind: 'expense', date: d(17), accrualDate: d(17), amountYen: B + 17, account: '現金', category: '消耗品費', memo: `${MARK} 合成の記録済み ${RUN}` });
-  const first = yrow({ date: d(11), debit: '消耗品費', credit: '現金', yen: B + 11, memo: `${MARK} 合成の画鋲 ${RUN}` });
+  const same = await book.make({ kind: 'expense', date: d(17), accrualDate: d(17), amountYen: B + 17, account: '普通預金', category: '消耗品費', memo: `${MARK} 合成の記録済み ${RUN}` });
+  const first = yrow({ date: d(11), debit: '消耗品費', credit: '普通預金', yen: B + 11, memo: `${MARK} 合成の画鋲 ${RUN}` });
   const file = yfile([
     first, // 1 a 支出
     yrow({ date: d(12), debit: '旅費交通費', credit: '立替金', yen: B + 12, memo: `${MARK} 合成の交通費A ${RUN}` }), // 2 an advance (発生)
     yrow({ date: d(13), debit: '旅費交通費', credit: '立替金', yen: B + 12, memo: `${MARK} 合成の交通費B ${RUN}` }), // 3 another, the same amount
     yrow({ date: d(14), debit: '立替金', credit: '普通預金', yen: B + 12, memo: `${MARK} 合成の返金1 ${RUN}` }), // 4 paid back (the sums: 2)
     yrow({ date: d(15), debit: '立替金', credit: '普通預金', yen: B + 12, memo: `${MARK} 合成の返金2 ${RUN}` }), // 5 paid back (the sums: 3)
-    yrow({ date: d(16), debit: '立替金', credit: '現金', yen: B + 16, memo: `${MARK} 合成の返金3 ${RUN}` }), // 6 pays nothing in the file
-    yrow({ date: d(17), debit: '消耗品費', credit: '現金', yen: B + 17, memo: `${MARK} 合成の記録済み ${RUN}` }), // 7 = `same`
-    yrow({ date: d(18), debit: UNKNOWN, credit: '現金', yen: B + 18, memo: `${MARK} 合成の勘定 ${RUN}` }), // 8 a 科目 of unknown kind
+    yrow({ date: d(16), debit: '立替金', credit: '普通預金', yen: B + 16, memo: `${MARK} 合成の返金3 ${RUN}` }), // 6 pays nothing in the file
+    yrow({ date: d(17), debit: '消耗品費', credit: '普通預金', yen: B + 17, memo: `${MARK} 合成の記録済み ${RUN}` }), // 7 = `same`
+    yrow({ date: d(18), debit: UNKNOWN, credit: '普通預金', yen: B + 18, memo: `${MARK} 合成の勘定 ${RUN}` }), // 8 a 科目 of unknown kind
     '2000,読めない行', // 9
     first, // 10 twice in the file
+    // 11 an income: 普通預金 gets back what lines 1, 4, 5, 6 and `same` take out.
+    yrow({ date: d(18), debit: '普通預金', credit: '雑収入', yen: 5 * B + 68, memo: `${MARK} 合成の戻し ${RUN}` }),
   ]);
   const NAME = `p1y-e2e-${RUN}.csv`;
   const isPreview = (url: URL) => url.pathname === '/api/books/ledger/yayoi/import' && url.searchParams.get('dryRun') === '1';
@@ -318,8 +324,8 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await chooseFile(page, 'yayoi-import-file', NAME, file);
 
     // The preview, read as soon as the file is chosen: the counts, and the import waits for the two that do not fit.
-    await expect(page.getByTestId('yayoi-import-summary')).toContainText(`${NAME}（Shift_JIS・弥生の標準）の仕訳 10 件`);
-    await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 6 件');
+    await expect(page.getByTestId('yayoi-import-summary')).toContainText(`${NAME}（Shift_JIS・弥生の標準）の仕訳 11 件`);
+    await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 7 件');
     await expect(page.getByTestId('yayoi-import-count-mismatch')).toContainText('扱いを決める 2 件');
     await expect(page.getByTestId('yayoi-import-count-unreadable')).toContainText('読めない 1 件');
     await expect(page.getByTestId('yayoi-import-count-duplicate')).toContainText('取り込み済み・重複 1 件');
@@ -327,7 +333,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(run).toBeDisabled();
     await expect(page.locator('#yl-import-why')).toContainText('扱いを決めていない仕訳が 2 件');
     await expect(line(page, 1)).toContainText('帳簿では：支出 1 件');
-    await expect(line(page, 1)).toContainText('消耗品費／現金');
+    await expect(line(page, 1)).toContainText('消耗品費／普通預金');
     await expect(line(page, 2)).toContainText('未払の項目（立替金）');
     await expect(line(page, 4).getByTestId('yayoi-import-paired')).toContainText('2 行目の発生');
     await expect(line(page, 5).getByTestId('yayoi-import-paired')).toContainText('3 行目の発生');
@@ -401,9 +407,9 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(page.getByTestId('yayoi-import-new-accounts')).toHaveCount(0);
 
     await expect(page.getByTestId('yayoi-import-count-mismatch')).toHaveCount(0);
-    await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 6 件');
-    await expect(page.getByTestId('yayoi-import-writes')).toContainText('取引 4 件（うち未払・未収の項目を減らすもの 2 件）・未払・未収の項目 2 件');
-    await expect(run).toHaveText('仕訳 6 件を取り込む');
+    await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 7 件');
+    await expect(page.getByTestId('yayoi-import-writes')).toContainText('取引 5 件（うち未払・未収の項目を減らすもの 2 件）・未払・未収の項目 2 件');
+    await expect(run).toHaveText('仕訳 7 件を取り込む');
 
     // The book changes after the preview (the matched transaction is edited): refused (409), read again, choices kept.
     const now = (await (await api.get(`/api/books/ledger/tx/${same.id}`)).json()).tx as Record<string, unknown> & { version: number; memo: string };
@@ -418,19 +424,19 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(line(page, 4).getByTestId('yayoi-import-chosen')).toContainText('1 件の発生と組む');
     await run.click();
     const done = page.getByTestId('yayoi-import-done');
-    await expect(done).toContainText(`${NAME} から、仕訳 6 件を取り込みました（取引 4 件・未払・未収の項目 2 件・基盤で記録済み 1 件・あとで 1 件）`);
+    await expect(done).toContainText(`${NAME} から、仕訳 7 件を取り込みました（取引 5 件・未払・未収の項目 2 件・基盤で記録済み 1 件・あとで 1 件）`);
     imported = true;
     await expect(page.getByTestId('yayoi-import-preview')).toHaveCount(0);
     const records = page.getByTestId('yayoi-import-records');
     await records.locator('summary').click();
-    await expect(records.getByTestId('yayoi-import-record').first()).toContainText(`${NAME} · 仕訳 6 件（取引 4 件・項目 2 件・基盤で記録済み 1 件・あとで 1 件）`);
+    await expect(records.getByTestId('yayoi-import-record').first()).toContainText(`${NAME} · 仕訳 7 件（取引 5 件・項目 2 件・基盤で記録済み 1 件・あとで 1 件）`);
     // The matched transaction's halves are in 弥生 now: not written to 弥生 again.
     expect((await book.plan()).entries.filter((e) => e.txId === same.id)).toEqual([]);
 
     // The same file again: nothing new (line 8, left for later, asks for its kind again).
     await chooseFile(page, 'yayoi-import-file', NAME, file);
     await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 0 件');
-    await expect(page.getByTestId('yayoi-import-count-duplicate')).toContainText('取り込み済み・重複 8 件');
+    await expect(page.getByTestId('yayoi-import-count-duplicate')).toContainText('取り込み済み・重複 9 件');
     await expect(page.getByTestId('yayoi-import-count-mismatch')).toContainText('扱いを決める 1 件');
     await page.getByTestId('yayoi-import-cancel').click();
     await expect(page.getByTestId('yayoi-import-preview')).toHaveCount(0);
@@ -445,7 +451,7 @@ test('a file written to 弥生, read back, imports nothing: only 弥生’s keys
   const book = await bookApi(api);
   await book.clearLeftovers();
   const y = book.year;
-  const made = await book.make({ kind: 'expense', date: `${y}-01-19`, accrualDate: `${y}-01-19`, amountYen: amountBase() + 19, account: '現金', category: '消耗品費', memo: `${MARK} 合成の往復 ${RUN}` });
+  const made = await book.make({ kind: 'income', date: `${y}-01-19`, accrualDate: `${y}-01-19`, amountYen: amountBase() + 19, account: '普通預金', category: '学内寄付金', memo: `${MARK} 合成の往復 ${RUN}` });
   let exported = false;
   try {
     const plan = await book.plan();
@@ -553,15 +559,16 @@ test.describe('on a phone (375px, touch)', () => {
     const NAME = `p1y-e2e-phone-${RUN}.csv`;
     const file = yfile([
       // A long 摘要 without a break wraps instead of widening the page.
-      yrow({ date: `${y}-01-21`, debit: '消耗品費', credit: '現金', yen: B + 21, memo: `${MARK} 合成の付箋 ${RUN} ${'X'.repeat(80)}` }), // 1
-      yrow({ date: `${y}-01-22`, debit: '立替金', credit: '現金', yen: B + 22, memo: `${MARK} 合成の返金 ${RUN}` }), // 2 pays nothing
+      yrow({ date: `${y}-01-21`, debit: '消耗品費', credit: '普通預金', yen: B + 21, memo: `${MARK} 合成の付箋 ${RUN} ${'X'.repeat(80)}` }), // 1
+      yrow({ date: `${y}-01-22`, debit: '立替金', credit: '普通預金', yen: B + 22, memo: `${MARK} 合成の返金 ${RUN}` }), // 2 pays nothing
       yrow({ date: `${y}-01-23`, debit: '旅費交通費', credit: '立替金', yen: B + 23, memo: `${MARK} 合成の交通費 ${RUN}` }), // 3
       yrow({ date: `${y}-01-24`, debit: '立替金', credit: '普通預金', yen: B + 23, memo: `${MARK} 合成の返金 ${RUN}` }), // 4 pays 3
+      yrow({ date: `${y}-01-25`, debit: '普通預金', credit: '雑収入', yen: 2 * B + 44, memo: `${MARK} 合成の戻し ${RUN}` }), // 5 brings back 1 and 4
     ]);
     try {
       await openYayoi(page);
       await chooseFile(page, 'yayoi-import-file', NAME, file);
-      await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 3 件');
+      await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 4 件');
       await expect(line(page, 2)).toHaveAttribute('data-action', 'mismatch');
       await fits(page, 'the import preview');
 
@@ -587,9 +594,9 @@ test.describe('on a phone (375px, touch)', () => {
       await line(page, 2).getByTestId('yayoi-import-choice-later').tap();
       await expect(line(page, 2)).toHaveAttribute('data-action', 'later');
       const run = page.getByTestId('yayoi-import-run');
-      await expect(run).toHaveText('仕訳 3 件を取り込む');
+      await expect(run).toHaveText('仕訳 4 件を取り込む');
       await run.tap();
-      await expect(page.getByTestId('yayoi-import-done')).toContainText('仕訳 3 件を取り込みました');
+      await expect(page.getByTestId('yayoi-import-done')).toContainText('仕訳 4 件を取り込みました');
       await fits(page, 'imported');
       await page.getByTestId('yayoi-import-records').locator('summary').tap();
       await expect(page.getByTestId('yayoi-import-record').first()).toContainText(NAME);
