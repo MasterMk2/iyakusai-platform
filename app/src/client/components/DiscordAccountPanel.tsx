@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, OwnEmailCodeResponse } from '../../shared/api';
 import { api, toFailure } from '../api';
+import { forgetThisDevice, stopOtherDevices } from '../push';
 
 /** Settings for the Discord account: student ID (the login ID), login e-mail, password, and signing out everywhere. */
 export function DiscordAccountPanel({ session, onChanged }: { session: DiscordSessionResponse; onChanged: () => void }) {
@@ -40,11 +41,17 @@ export function DiscordAccountPanel({ session, onChanged }: { session: DiscordSe
       await api('POST', '/api/auth/password', { currentPassword, newPassword });
       setCurrentPassword('');
       setNewPassword('');
+      // The other devices' sign-ins ended: their notifications stop too (2026-12-04); this device keeps its own.
+      await stopOtherDevices();
     }, 'パスワードを変更しました。ほかの端末のログインはすべて終了しました。');
   };
 
   const logoutEverywhere = () =>
     void run(async () => {
+      // Every device of this person stops receiving notifications too (2026-12-04): a lost phone among them. A server
+      // without notifications answers 404.
+      await forgetThisDevice();
+      await stopOtherDevices();
       await api('POST', '/api/auth/logout', { everywhere: true });
     }, 'すべての端末からログアウトしました。');
 

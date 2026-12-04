@@ -39,6 +39,9 @@ import { registerMailboxRoutes, type MailboxRuntime } from '../mailbox/routes.js
 import { attachRentalDriveSync, SYNC_ACK_PATH } from '../rental/drive-sync.js';
 import { registerRentalRoutes, type RentalRuntime } from '../rental/routes.js';
 import { registerPwaRoutes } from '../pwa/routes.js';
+import { registerPushRoutes } from '../push/routes.js';
+import { availableKinds, type PushService } from '../push/service.js';
+import { approvalPush, bulletinPush, linePush } from '../push/messages.js';
 import { registerTaskRoutes, type TaskRuntime } from '../tasks/routes.js';
 import { AssistantServiceError } from '../assistant/client.js';
 import { registerAssistantRoutes, type AssistantRuntime } from '../assistant/routes.js';
@@ -102,6 +105,8 @@ export interface AppOptions {
   demoBooks?: DemoBooks | null;
   /** The notice board (bulletin.sqlite3). Absent: the board is off (its meta route answers enabled: false). */
   bulletin?: BulletinStore | null;
+  /** Push notifications (push.sqlite3 and the key of push.json, 2026-12-04). Absent: off (meta answers enabled: false). */
+  push?: PushService | null;
   /**
    * パスワード帳 (vault.sqlite3 and the key of vault.json). Absent: off (its meta route answers enabled: false). Used with
    * the Discord login (the sign-in's password time) or the demo, whose persona has always just typed the password unless
@@ -333,6 +338,12 @@ function approvalNotifierFor(assistant: AssistantRuntime, publicOrigin: string |
   };
 }
 
+/** The Discord notice and the push notification of an approval step, each when it is on. */
+function approvalNotifiers(...notifiers: (ApprovalNotifier | null)[]): ApprovalNotifier | null {
+  const on = notifiers.filter((n): n is ApprovalNotifier => n !== null);
+  return on.length === 0 ? null : (notice) => on.forEach((notify) => notify(notice));
+}
+
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store } = options;
   const auth: AuthConfig = options.auth ?? { mode: 'demo' };
@@ -344,6 +355,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
   if (auth.mode === 'discord' && !options.discord) throw new ConfigError('discord モードのログイン構成がありません。');
   const mailbox = options.mailbox ?? null;
+  const push = options.push ?? null;
   const minutesOn = !!mailbox?.config.minutes;
   if (mailbox && (auth.mode !== 'discord' || options.line)) throw new ConfigError('委員会の受信箱は discord モードでだけ使えます（LINE の模擬受信とは併用できません）。');
   const botDatasourceKey = options.botDatasourceKey ?? null;
@@ -512,7 +524,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         publicOrigin: auth.mode === 'discord' ? auth.publicOrigin : null,
         fromTrustedProxy: (request) => discordApi!.fromTrustedProxy(request),
         decisions: options.decisions ?? null,
-        approvalNotifier: options.assistant ? approvalNotifierFor(options.assistant, auth.mode === 'discord' ? auth.publicOrigin : null) : null,
+        approvalNotifier: approvalNotifiers(
+          options.assistant ? approvalNotifierFor(options.assistant, auth.mode === 'discord' ? auth.publicOrigin : null) : null,
+          push ? (notice) => void push.notify(notice.targets.map((u) => u.id), 'mail_approval', approvalPush(notice)) : null,
+        ),
+        lineNotifier: push ? (arrival) => void push.notify(arrival.recipients.map((u) => u.id), 'line', linePush(arrival)) : null,
       })
     : null;
 
@@ -600,6 +616,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         .map((u) => ({ id: u.id, departments: departmentsOfLabel(u.roleLabel) })),
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     clock,
+    parse,
+    onAnnounced: push ? (row, recipientIds) => void push.notify(recipientIds, 'bulletin', bulletinPush(row)) : null,
+  });
+  // Push notifications (2026-12-04): committee members as for the notice board. The kinds a person can turn on are the
+  // ones their permissions let them receive now. The service exists with the Discord login only (runtime.ts), or a test's.
+  registerPushRoutes(app, push, {
+    viewer: (request) => {
+      const user = requireUser(request);
+      if (!isBoardMember(user)) return null;
+      const session = discordApi?.currentSession(request) ?? null;
+      if (discordApi && (discordApi.discordUserIdOf(user.id) === null || session?.temporaryStaff === true || session?.discordUserId.startsWith('staff:'))) return null;
+      return user;
+    },
+    kindsOf: (user) =>
+      availableKinds((kind) => (kind === 'mail_approval' ? committeeMail !== null : kind === 'line' ? committeeMail?.lineReader?.(user) === true : options.bulletin != null)),
     parse,
   });
   // パスワード帳 (2026-11-23): committee members as for the notice board, with the time the password was last typed on
