@@ -127,7 +127,7 @@ export function SiteView() {
           )}
           {edition && state === 'preparing' && (
             <p className="status info site-edition-note" data-testid="site-edition-note">
-              「{edition.label}」は準備中です。公開すると、試しの場所{edition.url ? `（${edition.url}）` : ''}に出ます。検索には出ませんが、URL を知っている人は見られます。ブログは年をまたいで続くので、読む人に届ける記事は「{liveLabel}」で書いてください。
+              「{edition.label}」は準備中です。公開すると、試しの場所{edition.url ? `（${edition.url}）` : ''}に出ます。検索には出ませんが、URL を知っている人は見られます。
             </p>
           )}
           {edition && state === 'past' && (
@@ -143,7 +143,14 @@ export function SiteView() {
               </button>
             </p>
           )}
-          {state === 'past' ? null : editPosts ? (
+          {state === 'past' ? null : state === 'preparing' && (editPosts || editPages) ? (
+            // Next year's site: its pages are written here; the blog runs on across the years, so posts are written on
+            // the live site (one word about posts, not the live site's).
+            <p className="hint" data-testid="site-preparing-hint">
+              {editPages && 'ページはエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまで試しの場所には出ません。'}
+              {editPosts && `記事は「${liveLabel}」（公開中のサイト）で書きます。`}
+            </p>
+          ) : editPosts ? (
             <p className="hint">
               {m.canPublish ? 'あなたは書くことと公開（非公開に戻すことも）ができます。' : '書いた記事は、公開できる人か権限管理者が公開します。'}
               {editPages ? '記事もページもエディタ（別のタブ）で書きます。' : '記事はエディタ（別のタブ）で書きます。'}書いた内容は自動で下書きに保存され、「公開」を押すまでサイトには出ません。
@@ -157,7 +164,8 @@ export function SiteView() {
           )}
           {!listsReady && !editionsLoaded.error && <p className="status loading">読み込んでいます…</p>}
           {listsReady && (editPosts || editPages) && <SiteLists key={edition?.id ?? ''} base={base} readOnly={state === 'past'} newPosts={state === 'live'} editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
-          {m.canAdminister && <AccessEditor onSaved={() => setRefresh((n) => n + 1)} />}
+          {/* One rule for every edition: said so where there is a choice of site, so it is not taken for the chosen one's. */}
+          {m.canAdminister && <AccessEditor onSaved={() => setRefresh((n) => n + 1)} common={editions.length > 1} />}
         </section>
       )}
     </main>
@@ -470,7 +478,7 @@ const sameDraft = (a: Draft, b: Draft) => {
 };
 
 /** Who may write and who may publish, for the access administrators: for the whole site, and for kinds split off. */
-function AccessEditor({ onSaved }: { onSaved: () => void }) {
+function AccessEditor({ onSaved, common }: { onSaved: () => void; common: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -547,7 +555,12 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
 
   return (
     <section className="site-access" aria-labelledby="site-access-title" data-testid="site-access">
-      <h3 id="site-access-title">書ける人・公開できる人</h3>
+      <h3 id="site-access-title">{common ? '書ける人・公開できる人（全部の年のサイトに共通）' : '書ける人・公開できる人'}</h3>
+      {common && (
+        <p className="hint" data-testid="site-access-common">
+          ここで選ぶ人と範囲ごとの分け方は、上で選んだ年だけでなく、どの年のサイトにも同じように効きます。
+        </p>
+      )}
       <p className="hint">権限管理者は、選ばなくても書くことと公開ができます。{data.access.updatedAt ? `最後の変更：${new Date(data.access.updatedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}（${data.access.updatedByName ?? '不明'}）` : 'まだ画面から変えていません（サーバーの設定の値です）。'}</p>
 
       <RuleFields

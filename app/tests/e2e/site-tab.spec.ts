@@ -48,7 +48,10 @@ const PAST_YEAR: SiteEditorPagesResponse = {
   sitePages: [{ id: 'top', title: '合成の過去のトップ', date: null, published: true, savedAt: 1, path: 'index.html', livePath: 'index.html', lang: 'ja' }],
 };
 
-async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down' } = {}) {
+async function open(
+  page: Page,
+  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean } } = {},
+) {
   const calls: string[] = [];
   // Deleting and restoring change these, as the editor's server does: only a post that is not published is deleted.
   const posts = o.pages === 'down' ? null : structuredClone(o.pages ?? POSTS);
@@ -107,6 +110,8 @@ async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled
           canAdminister: admin,
           editorUrl: canEdit || admin ? '/site-editor/editor/posts.html' : null,
           siteUrl: canEdit || admin ? 'https://blog.example.invalid/blog/' : null,
+          // The editing split by kind of thing (2026-11-30): what this person writes.
+          ...(o.scoped ? { canEditPosts: o.scoped.posts, canEditPages: o.scoped.pages } : {}),
         } satisfies SiteEditorMetaResponse);
       }
       case 'GET /site-editor/api/pages':
@@ -270,7 +275,9 @@ test('an access administrator chooses who may write and publish under the posts'
   await expect(page.getByText('あなたは書くことと公開（非公開に戻すことも）ができます。')).toBeVisible();
   const access = page.getByTestId('site-access');
   await expect(access).toBeVisible();
-  await expect(access.getByRole('heading', { name: '書ける人・公開できる人' })).toBeVisible();
+  await expect(access.getByRole('heading', { name: '書ける人・公開できる人' })).toHaveText('書ける人・公開できる人');
+  // Without editions, nothing about the years (2026-12-04).
+  await expect(page.getByTestId('site-access-common')).toHaveCount(0);
   await expect(access.getByLabel('役員会')).toBeVisible();
 });
 
@@ -432,7 +439,10 @@ test('with editions a writer chooses next year\'s site, sees its own lists, and 
   await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('site-edition-note')).toContainText('準備中です');
   await expect(page.getByTestId('site-edition-note')).toContainText('検索には出ません');
-  await expect(page.getByTestId('site-edition-note')).toContainText('「合成 2026 年のサイト」で書いてください');
+  // One word about posts: they are written on the live site (nothing about writing them in the editor here).
+  await expect(page.getByTestId('site-preparing-hint')).toHaveText('ページはエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまで試しの場所には出ません。記事は「合成 2026 年のサイト」（公開中のサイト）で書きます。');
+  await expect(page.getByTestId('site-panel')).not.toContainText('記事もページもエディタ');
+  await expect(page.getByTestId('site-panel')).not.toContainText('読む人に届ける記事');
   await expect(page.getByTestId('site-page')).toHaveCount(1);
   await expect(page.getByTestId('site-page').getByRole('link')).toHaveText('合成の来年のトップ');
   await expect(page.getByTestId('site-page').getByRole('link')).toHaveAttribute('href', '/site-editor/e/2027/editor/index.html#p=top');
@@ -459,8 +469,9 @@ test('a past edition is read only: no editor to open, no delete, and says so (20
   await expect(page.getByTestId('site-open')).toHaveCount(0);
   await expect(page.getByTestId('site-new')).toHaveCount(0);
   await expect(page.getByTestId('site-view')).toHaveAttribute('href', 'https://site.example.invalid/2025/');
-  // Who may write and publish stays for the access administrators: one rule for every edition.
-  await expect(page.getByTestId('site-access')).toBeVisible();
+  // Who may write and publish stays for the access administrators: one rule for every edition, said so.
+  await expect(page.getByTestId('site-access').getByRole('heading', { level: 3 })).toHaveText('書ける人・公開できる人（全部の年のサイトに共通）');
+  await expect(page.getByTestId('site-access-common')).toContainText('どの年のサイトにも同じように効きます');
 });
 
 test('an edition no longer kept falls back to the live one, and a list that cannot be read says so (2026-12-04)', async ({ page }) => {
@@ -488,4 +499,33 @@ test('the choice of site fits a phone (2026-12-04)', async ({ page }) => {
     const box = await page.getByTestId(`site-edition-${id}`).boundingBox();
     expect(box!.height, id).toBeGreaterThanOrEqual(44);
   }
+});
+
+test("a person who writes posts only is told once, on next year's site, that posts are written on the live site (2026-12-04)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => window.localStorage.setItem('smm.site.edition', '2027'));
+  await open(page, { pages: SITE, editions: EDITIONS, scoped: { posts: true, pages: false } });
+  await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-preparing-hint')).toHaveText('記事は「合成 2026 年のサイト」（公開中のサイト）で書きます。');
+  await expect(page.getByTestId('site-new')).toHaveCount(0);
+  const panel = page.getByTestId('site-panel');
+  await expect(panel).not.toContainText('記事はエディタ（別のタブ）で書きます');
+  await expect(panel).not.toContainText('読む人に届ける記事');
+  await expect(panel.getByText('記事は「合成 2026 年のサイト」')).toHaveCount(1);
+  // The live site, the same person: writes posts there as before.
+  await page.getByTestId('site-edition-2026').click();
+  await expect(page.getByTestId('site-new')).toBeVisible();
+  await expect(page.getByTestId('site-preparing-hint')).toHaveCount(0);
+  await expect(panel).toContainText('記事はエディタ（別のタブ）で書きます。');
+});
+
+test("an access administrator on next year's site sees who may write and publish as common to every year (2026-12-04)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => window.localStorage.setItem('smm.site.edition', '2027'));
+  await open(page, { pages: SITE, editions: EDITIONS, admin: true });
+  await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  const access = page.getByTestId('site-access');
+  await expect(access.getByRole('heading', { level: 3 })).toHaveText('書ける人・公開できる人（全部の年のサイトに共通）');
+  await expect(page.getByTestId('site-access-common')).toHaveText('ここで選ぶ人と範囲ごとの分け方は、上で選んだ年だけでなく、どの年のサイトにも同じように効きます。');
+  await expect(access.getByLabel('役員会')).toBeVisible();
 });
