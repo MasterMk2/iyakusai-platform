@@ -9,6 +9,8 @@ import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mai
 import { installAccount, type AccountRuntime } from '../account/http.js';
 import { installDiscordAuth, type DiscordAuthRuntime } from '../discord-auth/http.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
+import { registerAssignmentsRoutes } from '../assignments/routes.js';
+import type { AssignmentsStore } from '../assignments/store.js';
 import { registerBulletinRoutes } from '../bulletin/routes.js';
 import type { BulletinStore } from '../bulletin/store.js';
 import { registerVaultRoutes, type VaultRuntime } from '../vault/routes.js';
@@ -56,6 +58,7 @@ import { registerRolloverRoutes } from '../rollover/routes.js';
 import type { RolloverStore } from '../rollover/store.js';
 import { registerSystemStatusRoutes, type SystemStatus } from '../ops/system-status.js';
 import type { OrganizationsStore } from '../organizations/store.js';
+import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
 import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
@@ -105,6 +108,8 @@ export interface AppOptions {
   demoBooks?: DemoBooks | null;
   /** The notice board (bulletin.sqlite3). Absent: the board is off (its meta route answers enabled: false). */
   bulletin?: BulletinStore | null;
+  /** 部署の割り振り (assignments.sqlite3). Absent: its routes do not exist (404) and the settings part is not listed. */
+  assignments?: AssignmentsStore | null;
   /** Push notifications (push.sqlite3 and the key of push.json, 2026-12-04). Absent: off (meta answers enabled: false). */
   push?: PushService | null;
   /**
@@ -422,8 +427,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // The minutes worker (α 2026-11-02): exempt like the Bot data source, so without minutes.json it answers 404.
       ...Object.values(MINUTES_WORKER_PATHS),
     ];
-    // The Bot's internal LINE routes (2026-11-02): reached over the internal network only, refused through the proxy.
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, serverToServerPaths, internalPaths: DISCORD_LINE_PATHS });
+    // The Bot's internal LINE routes (2026-11-02) and the 証憑 intake (2026-12-04): reached over the internal network
+    // only, refused through the proxy.
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST] });
   } else {
     // Every request (including reads and static files) must address the loopback
     // server by a loopback name, so a DNS-rebinding origin cannot reach the API at all.
@@ -631,6 +637,26 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     },
     kindsOf: (user) =>
       availableKinds((kind) => (kind === 'mail_approval' ? committeeMail !== null : kind === 'line' ? committeeMail?.lineReader?.(user) === true : options.bulletin != null)),
+    parse,
+  });
+  // 部署の割り振り (2026-12-04): the master administrators (マスター管理者) only keep which 部・課 each member is in; the
+  // other access administrators are answered 404 like everyone else. Without the Discord login there are no masters,
+  // and the demo's administrator stands in. The members listed are the notice board's. The roles are not changed.
+  registerAssignmentsRoutes(app, options.assignments ?? null, {
+    requireUser,
+    isManager: (user, request) => {
+      if (!user.canManageAccess || !isBoardMember(user)) return false;
+      if (!discordApi) return true;
+      const session = discordApi.currentSession(request);
+      if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return false;
+      return options.discord!.service.isMasterAccount(session.discordUserId);
+    },
+    members: () =>
+      (discordApi ? discordApi.listUsers() : store.current.users)
+        .filter((u) => isBoardMember(u) && (!discordApi || discordApi.discordUserIdOf(u.id) !== null))
+        .map((u) => ({ id: u.id, name: u.displayName, departments: departmentsOfLabel(u.roleLabel) })),
+    nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
+    clock,
     parse,
   });
   // パスワード帳 (2026-11-23): committee members as for the notice board, with the time the password was last typed on
