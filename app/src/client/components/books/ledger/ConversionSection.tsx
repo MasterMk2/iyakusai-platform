@@ -12,6 +12,7 @@ import {
   openingAccountOf,
   openingKey,
   restored,
+  roleOf,
   sameDecision,
   settlementKey,
   settlementOf,
@@ -112,8 +113,8 @@ export function ConversionSection() {
   }
 
   const names = namesOf(accounts);
-  const money = new Set(accounts.filter((a) => a.money).map((a) => a.id));
-  const isMoney = (id: string) => money.has(id);
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const role = (id: string) => roleOf(byId.get(id));
   const saved = p.decisions.decisions;
   const savedMap = mapOf(saved);
   const draft: DecisionMap = draftState && draftState.base === p.decisions.version ? draftState.map : savedMap;
@@ -122,6 +123,7 @@ export function ConversionSection() {
   const stale = preview.loading;
   const items = new Map(p.plan.items.map((it) => [it.ref, it]));
   const openingDay = p.plan.openings[0] ? dayBefore(p.plan.openings[0].onDate) : null;
+  const days = { openingDay, settlementDay: (ref: string) => p.journals[ref]?.date ?? null };
 
   const setDraft = (map: Record<string, ConversionDecision>) => {
     setDraftState({ base: p.decisions.version, map });
@@ -165,7 +167,7 @@ export function ConversionSection() {
 
   // ---- the settlement of a journal (for a chooser): its journal's two lines, or the items paired with it
   const settlementFor = (ref: string, pair?: PlanPair): SettlementInfo | null => {
-    const found = settlementOf(p.journals[ref], isMoney);
+    const found = settlementOf(p.journals[ref], role);
     if (found || !pair) return found;
     const first = items.get(pair.itemRefs[0] ?? '');
     const journal = p.journals[ref];
@@ -184,7 +186,7 @@ export function ConversionSection() {
     if (sameDecision(d, sd)) return null;
     return (
       <p className="conv-decided" data-testid="conv-pending">
-        {d ? <>決めた扱い（保存していません）：{decisionText(d, p.plan, names, openingDay)}</> : <>保存した扱いを外します（保存していません）：{decisionText(sd!, p.plan, names, openingDay)}</>}
+        {d ? <>決めた扱い（保存していません）：{decisionText(d, p.plan, names, days)}</> : <>保存した扱いを外します（保存していません）：{decisionText(sd!, p.plan, names, days)}</>}
       </p>
     );
   };
@@ -214,7 +216,7 @@ export function ConversionSection() {
       <li key={cardKey} className="conv-card" data-testid={`conv-mismatch-${m.ref}`}>
         <p className="conv-card-head">
           <span className="conv-ref">{account ? `期首残高：${names.of(account)}` : m.ref}</span>
-          {settlement && <span className="conv-amount">決済 {yen(settlement.amountYen)}</span>}
+          {settlement && (m.reason === 'unpaired_settlement' || m.reason === 'decision_invalid') && <span className="conv-amount">決済 {yen(settlement.amountYen)}</span>}
           {account && item && (
             <span className="conv-amount">
               期首の{ITEM_KIND_LABELS[item.kind]} {yen(item.amountYen)}
@@ -225,7 +227,7 @@ export function ConversionSection() {
         <p className="conv-note">{m.note}</p>
         {!choosable && <p className="hint">{REASONS[m.reason].how}</p>}
         {journal && <JournalView journal={journal} names={names} />}
-        {sd && !changed && <p className="conv-decided">保存した扱い：{decisionText(sd, p.plan, names, openingDay)}</p>}
+        {sd && !changed && <p className="conv-decided">保存した扱い：{decisionText(sd, p.plan, names, days)}</p>}
         {pending(key)}
         {open === cardKey && choosable ? (
           account ? (
@@ -360,7 +362,7 @@ export function ConversionSection() {
           )}
           <Badge tone={tone}>{label}</Badge>
         </p>
-        <p className="conv-decided">{decisionText(shown, p.plan, names, openingDay)}</p>
+        <p className="conv-decided">{decisionText(shown, p.plan, names, days)}</p>
         {journal && <JournalView journal={journal} names={names} />}
         {open === key && (account || settlement) ? (
           account ? (
@@ -527,7 +529,9 @@ export function ConversionSection() {
               <ul className="conv-list conv-diff-list">
                 {p.dailyDiffs.map((x) => (
                   <li key={`${x.accountId}:${x.date}`}>
-                    <strong>{names.of(x.accountId)}</strong> {x.date}：古い帳簿 {yen(x.oldYen)}・単式 {yen(x.newYen)}（差 {changeYen(x.newYen - x.oldYen)}）
+                    <span>
+                      <strong>{names.of(x.accountId)}</strong> {x.date}：古い帳簿 {yen(x.oldYen)}・単式 {yen(x.newYen)}（差 {changeYen(x.newYen - x.oldYen)}）
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -548,7 +552,9 @@ export function ConversionSection() {
                     const after = actual(r.categoryId, r.newYen);
                     return (
                       <li key={r.categoryId}>
-                        <strong>{names.of(r.categoryId)}</strong>：古い帳簿 {yen(before)}・単式 {yen(after)}（差 {changeYen(after - before)}）
+                        <span>
+                          <strong>{names.of(r.categoryId)}</strong>：古い帳簿 {yen(before)}・単式 {yen(after)}（差 {changeYen(after - before)}）
+                        </span>
                         <span className="hint conv-refs">元の仕訳：{r.refs.join('・')}</span>
                       </li>
                     );

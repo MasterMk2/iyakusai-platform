@@ -194,8 +194,10 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
   await expect(unbalanced).toContainText('帳簿でこの仕訳を直してください');
   await expect(unbalanced.locator('tbody tr')).toHaveCount(2);
   await expect(unbalanced.getByRole('button')).toHaveCount(0);
+  await expect(unbalanced.locator('.conv-card-head')).not.toContainText('決済');
   // The saved decision is listed with its journal.
-  await expect(view.getByTestId('conv-decided-J-000920')).toContainText('会議費');
+  // Its 発生日 left empty is the settlement's own day.
+  await expect(view.getByTestId('conv-decided-J-000920')).toContainText('組まずに「会議費」の取引にする（発生日 2026-06-10）');
 
   // 1. The settlement nothing pairs with: the total has to be its amount.
   const settlement = view.getByTestId('conv-mismatch-J-000901');
@@ -226,7 +228,7 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
   await expect(opening.locator('optgroup').first()).toHaveAttribute('label', '支出の科目');
   await opening.getByTestId('conv-category').selectOption(ids.supp);
   await opening.getByTestId('conv-decide').click();
-  await expect(opening.getByTestId('conv-pending')).toContainText('消耗品費 の項目にする（発生日 2025-12-31）');
+  await expect(opening.getByTestId('conv-pending')).toContainText('「消耗品費」の項目にする（発生日 2025-12-31）');
 
   // 3. A proposal: open it, read it, これでよい.
   const proposal = view.getByTestId('conv-pair-J-000910');
@@ -282,6 +284,7 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
   await expect(diffs).toContainText('2026-05-20：古い帳簿 95,000円・単式 100,000円（差 ＋5,000円）');
   await expect(diffs).toContainText('消耗品費：古い帳簿 9,000円・単式 3,000円（差 −6,000円）');
   await expect(diffs).toContainText('元の仕訳：J-000802・J-000803');
+  await page.screenshot({ path: '.tmp/books-pv/desktop-after-save.png', fullPage: true });
 });
 
 test('the demo’s own preview opens for 会計の確定 only while the part is on', async ({ page, playwright }) => {

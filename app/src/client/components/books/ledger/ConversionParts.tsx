@@ -88,12 +88,14 @@ export function refLabel(ref: string, names: Names): string {
   return account ? `期首の${names.of(account)}` : ref;
 }
 
-/** A decision in words (what the person chose). */
-export function decisionText(d: ConversionDecision, plan: ConversionPlan, names: Names, defaultDay: string | null): string {
+/**
+ * A decision in words (what the person chose). The 発生日 left empty is the settlement's day for a plain 収入・支出
+ * (`settlementDay`) and the day before the year for an opening item (`openingDay`).
+ */
+export function decisionText(d: ConversionDecision, plan: ConversionPlan, names: Names, days: { openingDay: string | null; settlementDay: (ref: string) => string | null }): string {
   if (d.kind === 'pair') return `${d.itemRefs.map((r) => refLabel(r, names)).join('・')} と組む（合計 ${yen(sumOf(d.itemRefs, plan))}）`;
-  const day = d.accrualDate ?? defaultDay;
-  if (d.kind === 'categorize') return `組まずに ${names.of(d.categoryId)} の取引にする（発生日 ${day ?? '決済の日'}）`;
-  return `${names.of(d.categoryId)} の項目にする（発生日 ${day ?? '期首の前の日'}）`;
+  if (d.kind === 'categorize') return `組まずに「${names.of(d.categoryId)}」の取引にする（発生日 ${d.accrualDate ?? days.settlementDay(d.settlementRef) ?? '決済の日'}）`;
+  return `「${names.of(d.categoryId)}」の項目にする（発生日 ${d.accrualDate ?? days.openingDay ?? '期首の前の日'}）`;
 }
 
 function CategorySelect({ value, onChange, names, prefer, testId }: { value: string; onChange: (id: string) => void; names: Names; prefer: 'income' | 'expense'; testId: string }) {

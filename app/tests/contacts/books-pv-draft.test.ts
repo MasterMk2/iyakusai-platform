@@ -13,6 +13,7 @@ import {
   pairFits,
   pairOrder,
   restored,
+  roleOf,
   sameDecision,
   settlementOf,
   sumOf,
@@ -62,7 +63,7 @@ const settlement: OldJournal = {
     { side: 'credit', accountId: BANK, amountYen: 300, partner: '', department: '' },
   ],
 };
-const isMoney = (id: string) => id === BANK;
+const role = (id: string) => (id === BANK ? 'money' : id === SUPP ? 'pl' : 'list');
 
 describe('the draft of the decisions', () => {
   const saved: ConversionDecision[] = [
@@ -102,16 +103,19 @@ describe('the draft of the decisions', () => {
 });
 
 describe('a settlement and the items it may pay', () => {
-  it('reads the settlement from its two lines (money out pays a payable)', () => {
-    const s = settlementOf(settlement, isMoney);
+  it('reads the settlement from its two lines, a money line and a list line (money out pays a payable)', () => {
+    const s = settlementOf(settlement, role);
     expect(s).toEqual({ ref: 'J-000030', date: '2026-05-20', amountYen: 300, moneyAccountId: BANK, listAccountId: ADV, itemKind: 'payable' });
-    expect(settlementOf({ ...settlement, lines: settlement.lines.map((l) => ({ ...l, side: l.side === 'debit' ? 'credit' : 'debit' })) }, isMoney)?.itemKind).toBe('receivable');
-    expect(settlementOf(undefined, isMoney)).toBeNull();
-    expect(settlementOf({ ...settlement, lines: [...settlement.lines, settlement.lines[0]!] }, isMoney)).toBeNull();
+    expect(settlementOf({ ...settlement, lines: settlement.lines.map((l) => ({ ...l, side: l.side === 'debit' ? 'credit' : 'debit' })) }, role)?.itemKind).toBe('receivable');
+    expect(settlementOf(undefined, role)).toBeNull();
+    expect(settlementOf({ ...settlement, lines: [...settlement.lines, settlement.lines[0]!] }, role)).toBeNull();
+    // An expense paid from the bank is a plain 支出, not a settlement.
+    expect(settlementOf({ ...settlement, lines: settlement.lines.map((l) => (l.accountId === ADV ? { ...l, accountId: SUPP } : l)) }, role)).toBeNull();
+    expect([roleOf({ money: true, kind: 'asset' }), roleOf({ money: false, kind: 'expense' }), roleOf({ money: false, kind: 'liability' }), roleOf(undefined)]).toEqual(['money', 'pl', 'list', undefined]);
   });
 
   it('offers the items of its list account and direction dated on or before it, in date order, and says which a pairing holds', () => {
-    const s = settlementOf(settlement, isMoney)!;
+    const s = settlementOf(settlement, role)!;
     const choices = choicesFor(s, plan, {});
     expect(choices.map((c) => c.item.ref)).toEqual(['J-000001', 'J-000002', 'J-000003']);
     expect(choices.map((c) => c.pairedWith?.pairedBy ?? null)).toEqual(['sum', 'sum', 'decision']);
@@ -123,7 +127,7 @@ describe('a settlement and the items it may pay', () => {
   });
 
   it('fits a pairing only when the chosen items add up to the settlement, and keeps them in date order', () => {
-    const s = settlementOf(settlement, isMoney)!;
+    const s = settlementOf(settlement, role)!;
     expect(sumOf(['J-000001', 'J-000002'], plan)).toBe(300);
     expect(pairFits(['J-000001', 'J-000002'], s, plan)).toBe(true);
     expect(pairFits(['J-000001'], s, plan)).toBe(false);

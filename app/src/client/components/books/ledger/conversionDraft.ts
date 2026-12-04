@@ -84,13 +84,21 @@ export interface SettlementInfo {
   itemKind: PlanItem['kind'];
 }
 
-/** The settlement an old journal is: one money line and one other line; null for any other shape. */
-export function settlementOf(j: OldJournal | undefined, isMoney: (accountId: string) => boolean): SettlementInfo | null {
+/** What an account is to the conversion: a money account (口座), an income or expense (収支), or a list account (立替金…). */
+export type AccountRole = 'money' | 'pl' | 'list';
+
+export function roleOf(a: Pick<AccountView, 'money' | 'kind'> | undefined): AccountRole | undefined {
+  if (!a) return undefined;
+  return a.money ? 'money' : a.kind === 'income' || a.kind === 'expense' ? 'pl' : 'list';
+}
+
+/** The settlement an old journal is: one money line and one list line (立替金・未払金…); null for any other shape. */
+export function settlementOf(j: OldJournal | undefined, role: (accountId: string) => AccountRole | undefined): SettlementInfo | null {
   if (!j || j.lines.length !== 2) return null;
-  const money = j.lines.filter((l) => isMoney(l.accountId));
-  const other = j.lines.filter((l) => !isMoney(l.accountId));
-  if (money.length !== 1 || other.length !== 1) return null;
-  const b = other[0]!;
+  const money = j.lines.filter((l) => role(l.accountId) === 'money');
+  const list = j.lines.filter((l) => role(l.accountId) === 'list');
+  if (money.length !== 1 || list.length !== 1) return null;
+  const b = list[0]!;
   return { ref: j.ref, date: j.date, amountYen: b.amountYen, moneyAccountId: money[0]!.accountId, listAccountId: b.accountId, itemKind: b.side === 'debit' ? 'payable' : 'receivable' };
 }
 
