@@ -41,6 +41,7 @@ import { attachMailIngest } from './ingest.js';
 import { MailApprovals } from './approval.js';
 import type { ApprovalNotifier } from './approval-notice.js';
 import { registerApprovalFormRoutes, registerApprovalRoutes, type ApprovalRouteDeps } from './approval-routes.js';
+import { openMailDrafts, registerMailDraftRoutes } from './drafts.js';
 import { MailSender } from './send.js';
 import { registerSignatureRoutes, SignatureStore } from './signature.js';
 import { DEFAULT_ORGANIZATION } from '../../shared/signature.js';
@@ -639,6 +640,15 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
 
   // ---- sending (only with "send" in the configuration)
 
+  // The mailboxes this person writes from: the ones they send from at once and, in mailbox order with them, the ones
+  // where their mail waits for an approval (2026-11-11). The send options and the drafts (2026-12-04) use the same.
+  const fromChoices = (user: User) => {
+    if (!sender) return [];
+    const approval = service.writeMailboxes(user).approval;
+    const direct = new Set(sender.options(user).from.map((f) => f.mailboxId));
+    return rt.addresses.mailboxes.filter((m) => direct.has(m.id) || approval.has(m.id)).map((m) => ({ mailboxId: m.id, name: m.name, address: m.address }));
+  };
+
   // What this person can send: names and addresses only, so it is not mail use (like the mailbox list).
   app.get('/api/mail/send/options', async (request): Promise<MailSendOptions> => {
     const user = reader(request, false);
@@ -646,11 +656,8 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     // The committee's signature (2026-11-10); without its settings file, the name alone.
     const signature = signatures?.parts(user, organization) ?? { organization, name: user.displayName, title: '', address: '', contactEmail: '', personalEmail: '' };
     const options = sender.options(user);
-    // The mailboxes where this person's mail waits for an approval are From choices too (2026-11-11), in mailbox
-    // order with the ones they send from at once.
     const approval = service.writeMailboxes(user).approval;
-    const direct = new Set(options.from.map((f) => f.mailboxId));
-    const from = rt.addresses.mailboxes.filter((m) => direct.has(m.id) || approval.has(m.id)).map((m) => ({ mailboxId: m.id, name: m.name, address: m.address }));
+    const from = fromChoices(user);
     const editable = service.grantedMailboxes(user, 'edit');
     return { ...options, from, approvalMailboxIds: from.filter((f) => approval.has(f.mailboxId)).map((f) => f.mailboxId), dueMailboxIds: from.filter((f) => editable.has(f.mailboxId)).map((f) => f.mailboxId), signature };
   });
@@ -688,6 +695,12 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     };
     const approvalDeps: ApprovalRouteDeps | null = approvals ? { approvals, reader, parse: deps.parse, now, readForm } : null;
     if (approvalDeps) registerApprovalRoutes(app, approvalDeps);
+    // Drafts (2026-12-04): their own file beside mail.sqlite3; without it the compose window keeps the text in memory.
+    const drafts = openMailDrafts(rt.config.dataDir);
+    if (drafts) {
+      app.addHook('onClose', async () => drafts.close());
+      registerMailDraftRoutes(app, { drafts, reader, fromChoices, mailboxName: (id) => rt.addresses.mailboxes.find((m) => m.id === id)?.name ?? null, parse: deps.parse, clock: deps.clock });
+    }
     void app.register(async (scope) => {
       await scope.register(multipart, {
         limits: { fileSize: sendConfig.maxAttachmentBytes, files: MAIL_ATTACHMENTS_MAX, fields: 1, fieldSize: 512 * 1024, parts: MAIL_ATTACHMENTS_MAX + 1 },

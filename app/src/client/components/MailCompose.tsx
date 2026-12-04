@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MAIL_LIMITS } from '../../shared/mailDraft';
 import type { BotReplyRequest } from '../../shared/mailHandoff';
 import {
@@ -91,6 +91,15 @@ export function sentNoteText(result: MailSendResponse): string {
 
 export { newDraft, replyDraft, signature, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 
+/** What the form holds now, for the compose window's draft (2026-12-04): files by name and size only. */
+export interface ComposeSnapshot {
+  draft: ComposeDraft;
+  replyDue: string;
+  dueSentence: boolean;
+  note: string;
+  files: { filename: string; size: number }[];
+}
+
 export function MailCompose({
   options,
   initial,
@@ -102,6 +111,13 @@ export function MailCompose({
   initialReplyDue = '',
   initialMarkDone,
   botDraft,
+  idPrefix = 'compose',
+  clientToken,
+  initialDueSentence,
+  initialNote,
+  onSnapshot,
+  inWindow = false,
+  cancelLabel = 'やめる',
 }: {
   options: MailSendOptions;
   initial: ComposeDraft;
@@ -116,7 +132,19 @@ export function MailCompose({
   initialMarkDone?: boolean;
   /** Offers the Bot's draft (not for a returned request): for a reply, the message answered; startOpen when asked for from the thread. */
   botDraft?: { reply: BotReplyRequest | null; startOpen?: boolean };
+  /** The start of the form's ids: the compose window and a reply in a thread can be open at once (2026-12-04). */
+  idPrefix?: string;
+  /** The send token kept with a draft, so a mail sent again from its draft is never sent twice. */
+  clientToken?: string;
+  initialDueSentence?: boolean;
+  initialNote?: string;
+  /** Called with what the form holds whenever it changes (the compose window saves it as a draft). */
+  onSnapshot?: (snapshot: ComposeSnapshot) => void;
+  /** In the compose window: the window's bar has the title and the close button. */
+  inWindow?: boolean;
+  cancelLabel?: string;
 }) {
+  const p = idPrefix;
   const [draft, setDraft] = useState<ComposeDraft>(initial);
   // The Bot's state, read once for its two panels (the draft above the form, the proofreading below).
   const metaLoader = useLoader(loadAssistantMeta);
@@ -128,7 +156,7 @@ export function MailCompose({
   const [files, setFiles] = useState<File[]>([]);
   // The files kept from a returned request (by idx), and the words to the reviewer.
   const [kept, setKept] = useState<ComposeResubmit['attachments']>(resubmit?.attachments ?? []);
-  const [note, setNote] = useState(resubmit?.note ?? '');
+  const [note, setNote] = useState(resubmit?.note ?? initialNote ?? '');
   const [markDone, setMarkDone] = useState(initialMarkDone ?? mode !== 'new');
   const [preview, setPreview] = useState<Checked | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -137,7 +165,7 @@ export function MailCompose({
   // Reply deadline (2026-11-03): only for a From mailbox the sender may edit; the sentence is on by default.
   const [replyDue, setReplyDue] = useState(initialReplyDue);
   // A returned mail already has its deadline sentence in the text.
-  const [dueSentence, setDueSentence] = useState(!resubmit);
+  const [dueSentence, setDueSentence] = useState(initialDueSentence ?? !resubmit);
   const [message, setMessage] = useState<{ kind: 'error' | 'warning'; text: string } | null>(null);
   const [locked, setLocked] = useState(false);
   // CC, BCC and the reply-to address are folded until asked for, and open from the start when any of them has
@@ -145,9 +173,13 @@ export function MailCompose({
   const [more, setMore] = useState(() => !!(initial.cc.trim() || initial.bcc.trim() || (initial.replyTo ?? '').trim()));
   const ccInput = useRef<HTMLTextAreaElement>(null);
   // One token per message: a second press after a lost answer gets the first result.
-  const token = useRef(crypto.randomUUID().replace(/-/g, ''));
+  const token = useRef(clientToken ?? crypto.randomUUID().replace(/-/g, ''));
   const sending = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The compose window keeps what is written as a draft: it hears of every change (its callback is stable).
+  useEffect(() => {
+    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })) });
+  }, [draft, replyDue, dueSentence, note, files, onSnapshot]);
 
   const from = options.from.find((f) => f.mailboxId === draft.mailboxId) ?? null;
   // From this mailbox the mail is not sent now: a reviewer approves it first.
@@ -313,26 +345,28 @@ export function MailCompose({
     }
   }
 
-  const field = (name: keyof typeof errors) => (errors[name] ? { 'aria-invalid': true as const, 'aria-describedby': `compose-${name}-error` } : {});
+  const field = (name: keyof typeof errors) => (errors[name] ? { 'aria-invalid': true as const, 'aria-describedby': `${p}-${name}-error` } : {});
   const errorOf = (name: keyof typeof errors) =>
     errors[name] ? (
-      <p className="field-error" id={`compose-${name}-error`}>
+      <p className="field-error" id={`${p}-${name}-error`}>
         {errors[name]}
       </p>
     ) : null;
 
   return (
-    <section className="mail-compose" aria-labelledby="compose-title" data-testid="mail-compose">
+    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? '差し戻されたメールを直す' : TITLES[mode]) : undefined} data-testid="mail-compose">
       <div className="compose-head">
         <div>
-          <h3 id="compose-title">{resubmit ? '差し戻されたメールを直す' : TITLES[mode]}</h3>
+          {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを直す' : TITLES[mode]}</h3>}
           <p className="hint compose-sub">
             {needsApproval ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送られます（承認されるまでは送られません）。' : '委員会のアドレスから送ります。送ったメールは、差出人の受信箱に「完了」で残ります。'}
           </p>
         </div>
-        <button type="button" className="quiet" onClick={onCancel} disabled={busy}>
-          閉じる
-        </button>
+        {!inWindow && (
+          <button type="button" className="quiet" onClick={onCancel} disabled={busy}>
+            閉じる
+          </button>
+        )}
       </div>
       {resubmit?.returnComment && (
         <p className="status warning approval-return" role="status" data-testid="compose-return-comment">
@@ -351,6 +385,7 @@ export function MailCompose({
             sender={[options.signature?.title, options.senderName].filter(Boolean).join(' ').slice(0, MAIL_LIMITS.senderMax)}
             startOpen={!!botDraft.startOpen}
             onUse={putBotDraft}
+            idPrefix={`${p}-bot`}
           />
         </div>
       )}
@@ -367,8 +402,8 @@ export function MailCompose({
             }
           }}
         >
-          <label htmlFor="compose-from">差出人</label>
-          <select id="compose-from" value={draft.mailboxId} onChange={(e) => changeFrom(e.target.value)} disabled={busy || !!resubmit} data-testid="compose-from">
+          <label htmlFor={`${p}-from`}>差出人</label>
+          <select id={`${p}-from`} value={draft.mailboxId} onChange={(e) => changeFrom(e.target.value)} disabled={busy || !!resubmit} data-testid="compose-from">
             {options.from.map((f) => (
               <option key={f.mailboxId} value={f.mailboxId}>
                 {f.name}（{f.address}）{options.approvalMailboxIds?.includes(f.mailboxId) ? '・承認が必要' : ''}
@@ -380,35 +415,35 @@ export function MailCompose({
               {initial.notice}
             </p>
           )}
-          <label htmlFor="compose-to">宛先</label>
-          <RecipientInput id="compose-to" rows={1} value={draft.to} onValueChange={(v) => edit('to', v)} {...field('to')} data-testid="compose-to" />
+          <label htmlFor={`${p}-to`}>宛先</label>
+          <RecipientInput id={`${p}-to`} rows={1} value={draft.to} onValueChange={(v) => edit('to', v)} {...field('to')} data-testid="compose-to" />
           {errorOf('to')}
           {more ? (
             <>
-              <label htmlFor="compose-cc">CC</label>
-              <RecipientInput ref={ccInput} id="compose-cc" rows={1} value={draft.cc} onValueChange={(v) => edit('cc', v)} {...field('cc')} data-testid="compose-cc" />
+              <label htmlFor={`${p}-cc`}>CC</label>
+              <RecipientInput ref={ccInput} id={`${p}-cc`} rows={1} value={draft.cc} onValueChange={(v) => edit('cc', v)} {...field('cc')} data-testid="compose-cc" />
               {errorOf('cc')}
-              <label htmlFor="compose-bcc">BCC</label>
-              <RecipientInput id="compose-bcc" rows={1} value={draft.bcc} onValueChange={(v) => edit('bcc', v)} aria-describedby="compose-bcc-hint" {...field('bcc')} data-testid="compose-bcc" />
+              <label htmlFor={`${p}-bcc`}>BCC</label>
+              <RecipientInput id={`${p}-bcc`} rows={1} value={draft.bcc} onValueChange={(v) => edit('bcc', v)} aria-describedby={`${p}-bcc-hint`} {...field('bcc')} data-testid="compose-bcc" />
               {errorOf('bcc')}
               {options.bcc && (
-                <p className="field-hint" id="compose-bcc-hint">
+                <p className="field-hint" id={`${p}-bcc-hint`}>
                   委員会の記録用に {options.bcc} にも BCC で届きます（自動）。
                 </p>
               )}
-              <label htmlFor="compose-reply-to">返信先（任意）</label>
+              <label htmlFor={`${p}-reply-to`}>返信先（任意）</label>
               <input
-                id="compose-reply-to"
+                id={`${p}-reply-to`}
                 type="text"
-                list="compose-reply-to-list"
+                list={`${p}-reply-to-list`}
                 autoComplete="off"
                 value={draft.replyTo ?? ''}
                 onChange={(e) => edit('replyTo', e.target.value)}
-                aria-describedby="compose-reply-to-hint"
+                aria-describedby={`${p}-reply-to-hint`}
                 {...field('replyTo')}
                 data-testid="compose-reply-to"
               />
-              <datalist id="compose-reply-to-list">
+              <datalist id={`${p}-reply-to-list`}>
                 {options.from
                   .filter((f) => f.mailboxId !== draft.mailboxId)
                   .map((f) => (
@@ -418,7 +453,7 @@ export function MailCompose({
                   ))}
               </datalist>
               {errorOf('replyTo')}
-              <p className="field-hint" id="compose-reply-to-hint">
+              <p className="field-hint" id={`${p}-reply-to-hint`}>
                 空欄なら、相手の返信は差出人のアドレスに届きます。別のアドレスで返信を受けたいときだけ、1 件入れます。
               </p>
             </>
@@ -444,11 +479,11 @@ export function MailCompose({
               </button>
             </p>
           )}
-          <label htmlFor="compose-subject">件名</label>
-          <input id="compose-subject" type="text" value={draft.subject} maxLength={MAIL_SUBJECT_MAX} onChange={(e) => edit('subject', e.target.value)} {...field('subject')} data-testid="compose-subject" />
+          <label htmlFor={`${p}-subject`}>件名</label>
+          <input id={`${p}-subject`} type="text" value={draft.subject} maxLength={MAIL_SUBJECT_MAX} onChange={(e) => edit('subject', e.target.value)} {...field('subject')} data-testid="compose-subject" />
           {errorOf('subject')}
-          <label htmlFor="compose-body">本文</label>
-          <textarea id="compose-body" ref={bodyInput} rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} {...field('body')} data-testid="compose-body" />
+          <label htmlFor={`${p}-body`}>本文</label>
+          <textarea id={`${p}-body`} className="compose-body" ref={bodyInput} rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} {...field('body')} data-testid="compose-body" />
           {errorOf('body')}
           <div className="compose-files">
             <span className="compose-files-label">添付ファイル</span>
@@ -499,8 +534,8 @@ export function MailCompose({
           </div>
           {dueHere && (
             <div className="compose-due">
-              <label htmlFor="compose-reply-due">回答期限（任意）</label>
-              <input id="compose-reply-due" type="date" min={today} value={replyDue} onChange={(e) => changeDue(e.target.value, dueSentence)} disabled={busy} {...field('replyDue')} data-testid="compose-reply-due" />
+              <label htmlFor={`${p}-reply-due`}>回答期限（任意）</label>
+              <input id={`${p}-reply-due`} type="date" min={today} value={replyDue} onChange={(e) => changeDue(e.target.value, dueSentence)} disabled={busy} {...field('replyDue')} data-testid="compose-reply-due" />
               <p className="hint">期限を入れると、送ったスレッドは「返事待ち」になり、相手の返信が届くまで期限の一覧に出ます。</p>
               {replyDue && isDueDate(replyDue) && (
                 <label className="confirm-check plain">
@@ -519,9 +554,9 @@ export function MailCompose({
           )}
           {needsApproval && (
             <>
-              <label htmlFor="compose-note">校閲者へのひとこと（任意）</label>
+              <label htmlFor={`${p}-note`}>校閲者へのひとこと（任意）</label>
               <textarea
-                id="compose-note"
+                id={`${p}-note`}
                 rows={2}
                 value={note}
                 maxLength={MAIL_APPROVAL_NOTE_MAX}
@@ -530,12 +565,12 @@ export function MailCompose({
                   setPreview(null);
                   setConfirmed(false);
                 }}
-                aria-describedby="compose-note-hint"
+                aria-describedby={`${p}-note-hint`}
                 {...field('note')}
                 data-testid="compose-note"
               />
               {errorOf('note')}
-              <p className="field-hint" id="compose-note-hint">
+              <p className="field-hint" id={`${p}-note-hint`}>
                 見てほしい所や急ぎの事情があれば書きます。相手には送られません。
               </p>
             </>
@@ -544,8 +579,8 @@ export function MailCompose({
             <button type="submit" data-testid="compose-check">
               {needsApproval ? '依頼内容を確認' : '送信内容を確認'}
             </button>
-            <button type="button" className="secondary" onClick={onCancel}>
-              やめる
+            <button type="button" className="secondary" onClick={onCancel} data-testid="compose-cancel">
+              {cancelLabel}
             </button>
           </div>
         </form>
@@ -614,8 +649,8 @@ export function MailCompose({
               校閲者へのひとこと：{note.trim()}
             </p>
           )}
-          <section className="compose-screen" aria-labelledby="compose-screen-title" data-testid="compose-screen">
-            <h5 id="compose-screen-title">送信前のチェック</h5>
+          <section className="compose-screen" aria-labelledby={`${p}-screen-title`} data-testid="compose-screen">
+            <h5 id={`${p}-screen-title`}>送信前のチェック</h5>
             {findings.length === 0 ? (
               <p className="status ok">署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。</p>
             ) : (

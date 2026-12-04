@@ -129,6 +129,28 @@ async function main(): Promise<void> {
     manifest.files['mailbox/contacts.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
   }
 
+  // Mail drafts (2026-12-04): mail-drafts.sqlite3 next to mail.sqlite3 (text only; no files are kept in a draft).
+  const draftsDb = path.join(data, 'mailbox', 'mail-drafts.sqlite3');
+  if (existsSync(draftsDb)) {
+    const dest = path.join(target, 'mailbox', 'mail-drafts.sqlite3');
+    mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const source = new DatabaseSync(draftsDb, { readOnly: true });
+    try {
+      await backup(source, dest);
+    } finally {
+      source.close();
+    }
+    const copy = new DatabaseSync(dest, { readOnly: true });
+    try {
+      const check = copy.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
+      if (check.integrity_check !== 'ok') throw new Error('メールの下書きの複製の整合性を確認できませんでした。');
+      manifest.counts['mailDrafts.drafts'] = Number((copy.prepare('SELECT count(*) AS n FROM drafts').get() as { n: number }).n);
+    } finally {
+      copy.close();
+    }
+    manifest.files['mailbox/mail-drafts.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
+  }
+
   // Decision register (2026-11-03): decisions.sqlite3 next to mail.sqlite3, with its change history.
   const decisionsDb = path.join(data, 'mailbox', 'decisions.sqlite3');
   if (existsSync(decisionsDb)) {

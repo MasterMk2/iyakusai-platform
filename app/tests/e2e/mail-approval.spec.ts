@@ -140,7 +140,11 @@ test('a member whose mail needs an approval asks for it from the compose form an
   await compose.getByLabel('この宛先と内容で、承認を依頼します（校閲者が承認すると送られます）').check();
   await ask.click();
 
-  // Nothing was sent: the request opens, waiting, with what the author may do.
+  // Nothing was sent: the window closes, says so, and opens the request, waiting, with what the author may do.
+  await expect(compose).toBeHidden();
+  const notice = page.getByTestId('dock-notice');
+  await expect(notice).toContainText('承認を依頼しました。');
+  await notice.getByRole('button', { name: '依頼を開く' }).click();
   const detail = page.getByTestId('approval-detail');
   await expect(detail.getByRole('heading', { name: '協賛のお願い' })).toBeVisible();
   await expect(detail.getByText('校閲者の承認を待っています。')).toBeVisible();

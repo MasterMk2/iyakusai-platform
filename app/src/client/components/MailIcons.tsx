@@ -53,6 +53,18 @@ const PATHS = {
       <path d="M20 20l-4.5-4.5" />
     </>
   ),
+  // The compose window's bar (2026-12-04): fold, unfold, larger, smaller, close; and the drafts in the side column.
+  minimize: <path d="M6 17h12" />,
+  restore: <path d="M6 15l6-6 6 6" />,
+  expand: <path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6" />,
+  shrink: <path d="M19 10h-5V5M5 14h5v5M14 10l5-5M10 14l-5 5" />,
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  draft: (
+    <>
+      <path d="M7 3h7l4 4v14H7z" />
+      <path d="M14 3v4h4M10 12h5M10 16h5" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type MailIconName = keyof typeof PATHS;

@@ -35,6 +35,7 @@ export function MailDraftAsk({
   sender,
   startOpen,
   onUse,
+  idPrefix = 'compose-bot',
 }: {
   meta: AssistantMeta | null;
   metaLoading: boolean;
@@ -47,6 +48,8 @@ export function MailDraftAsk({
   /** Opened from 「Bot に返信の草案を頼む」: open, with the focus on 要件. */
   startOpen: boolean;
   onUse: (draft: { subject: string; body: string }) => void;
+  /** The start of the panel's ids (the compose window and a reply in a thread can be open at once). */
+  idPrefix?: string;
 }) {
   const [open, setOpen] = useState(startOpen);
   const [to, setTo] = useState(() => (startOpen ? firstTo(reply, toNames) : ''));
@@ -145,7 +148,7 @@ export function MailDraftAsk({
     e.preventDefault();
     void ask();
   };
-  const errorId = (field: Field) => `compose-bot-${field}-error`;
+  const errorId = (field: Field) => `${idPrefix}-${field}-error`;
   const invalid = (field: Field) => (formMessage?.field === field ? { 'aria-invalid': true as const } : {});
   const describedBy = (field: Field, hint: string) => (formMessage?.field === field ? `${hint} ${errorId(field)}` : hint);
   const message = (field: Field) =>
@@ -172,35 +175,35 @@ export function MailDraftAsk({
           届いたメールが長いので、最初の {MAIL_LIMITS.receivedMax} 字だけを渡します。質問や依頼の部分が入っているか、「詳細」で確かめてください。
         </p>
       )}
-      <label htmlFor="compose-bot-to">相手</label>
-      <p className="field-hint" id="compose-bot-to-hint">
+      <label htmlFor={`${idPrefix}-to`}>相手</label>
+      <p className="field-hint" id={`${idPrefix}-to-hint`}>
         宛名になります。例：〇〇レンタル ご担当者様／学務課 ご担当者様
       </p>
       <input
-        id="compose-bot-to"
+        id={`${idPrefix}-to`}
         ref={toField}
         type="text"
         maxLength={MAIL_LIMITS.toMax}
         value={to}
         onChange={(e) => setTo(e.target.value)}
         onKeyDown={enterAsks}
-        aria-describedby={describedBy('to', 'compose-bot-to-hint')}
+        aria-describedby={describedBy('to', `${idPrefix}-to-hint`)}
         {...invalid('to')}
         data-testid="compose-bot-to"
       />
       {message('to')}
-      <label htmlFor="compose-bot-purpose">要件（伝えたいこと・お願いしたいこと）</label>
+      <label htmlFor={`${idPrefix}-purpose`}>要件（伝えたいこと・お願いしたいこと）</label>
       <textarea
-        id="compose-bot-purpose"
+        id={`${idPrefix}-purpose`}
         ref={purposeField}
         rows={4}
         value={purpose}
         onChange={(e) => setPurpose(e.target.value)}
-        aria-describedby={describedBy('purpose', 'compose-bot-purpose-count')}
+        aria-describedby={describedBy('purpose', `${idPrefix}-purpose-count`)}
         {...invalid('purpose')}
         data-testid="compose-bot-purpose"
       />
-      <p id="compose-bot-purpose-count" className={`counter ${purpose.length > MAIL_LIMITS.purposeMax ? 'over' : ''}`}>
+      <p id={`${idPrefix}-purpose-count`} className={`counter ${purpose.length > MAIL_LIMITS.purposeMax ? 'over' : ''}`}>
         {purpose.length}／{MAIL_LIMITS.purposeMax}字
       </p>
       {message('purpose')}
@@ -211,28 +214,28 @@ export function MailDraftAsk({
         </summary>
         {reply && (
           <>
-            <label htmlFor="compose-bot-received">返信先のメール本文</label>
-            <p className="field-hint" id="compose-bot-received-hint">
+            <label htmlFor={`${idPrefix}-received`}>返信先のメール本文</label>
+            <p className="field-hint" id={`${idPrefix}-received-hint`}>
               Bot に渡す部分です。関係のない部分は消してかまいません（届いたメールは変わりません）。
             </p>
             <textarea
-              id="compose-bot-received"
+              id={`${idPrefix}-received`}
               ref={receivedField}
               rows={5}
               value={received}
               onChange={(e) => setReceived(e.target.value)}
-              aria-describedby={describedBy('received', 'compose-bot-received-hint compose-bot-received-count')}
+              aria-describedby={describedBy('received', `${idPrefix}-received-hint ${idPrefix}-received-count`)}
               {...invalid('received')}
               data-testid="compose-bot-received"
             />
-            <p id="compose-bot-received-count" className={`counter ${received.length > MAIL_LIMITS.receivedMax ? 'over' : ''}`}>
+            <p id={`${idPrefix}-received-count`} className={`counter ${received.length > MAIL_LIMITS.receivedMax ? 'over' : ''}`}>
               {received.length}／{MAIL_LIMITS.receivedMax}字
             </p>
             {message('received')}
           </>
         )}
-        <label htmlFor="compose-bot-relation">相手とのこれまでのやりとり</label>
-        <select id="compose-bot-relation" value={relation} onChange={(e) => setRelation(e.target.value as '' | MailRelation)}>
+        <label htmlFor={`${idPrefix}-relation`}>相手とのこれまでのやりとり</label>
+        <select id={`${idPrefix}-relation`} value={relation} onChange={(e) => setRelation(e.target.value as '' | MailRelation)}>
           <option value="">資料から判断する</option>
           {(Object.keys(MAIL_RELATIONS) as MailRelation[]).map((key) => (
             <option key={key} value={key}>
@@ -244,8 +247,8 @@ export function MailDraftAsk({
           <input type="checkbox" checked={useSources} onChange={(e) => setUseSources(e.target.checked)} />
           委員会の資料を参照する
         </label>
-        <label htmlFor="compose-bot-model">モデル</label>
-        <select id="compose-bot-model" value={model} onChange={(e) => setModel(e.target.value)}>
+        <label htmlFor={`${idPrefix}-model`}>モデル</label>
+        <select id={`${idPrefix}-model`} value={model} onChange={(e) => setModel(e.target.value)}>
           {(docModels.length > 0 ? docModels : [MODEL_FALLBACK]).map((m) => (
             <option key={m.id} value={m.id}>
               {m.label}

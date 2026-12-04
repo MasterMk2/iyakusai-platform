@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import type { ReceiptView } from '../../src/shared/api.js';
 import { contactTitle, normalizeContactSearch, validateContact, type ContactInput, type ContactView } from '../../src/shared/contacts.js';
 import type { MailSendOptions } from '../../src/shared/mailbox.js';
+import { draftsFake } from './drafts-fake.js';
 import { expect, openTab, tabRow, test } from './fixtures.js';
 
 // Committee contacts (2026-10-26) on the production UI with a synthetic contacts API in the browser; the HTTP
@@ -33,11 +34,13 @@ async function app(page: Page, o: { admin?: boolean; canSend?: boolean } = {}) {
   };
   const options: MailSendOptions = { enabled: true, from: [{ mailboxId: box.id, name: box.name, address: box.address }], fromName: '合成 医学薬学祭実行委員会', bcc: 'archive@committee.example', maxAttachmentBytes: 15 * 1024 * 1024, maxRecipients: 30, senderName: '合成 太郎' };
 
+  const drafts = draftsFake({ [box.id]: box.name });
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     const method = route.request().method();
     const respond = (json: unknown, status = 200) => route.fulfill({ status, json });
+    if (path.startsWith('/api/mail/drafts') && (await drafts.handle(route))) return;
     const body = () => JSON.parse(route.request().postData() ?? 'null') as Record<string, unknown>;
     if (path === '/api/session') return respond({
       demoAuthentication: false, authMode: 'discord', user: { id: 'iy-000001', displayName: '合成 太郎', roleLabel: '委員', canManageAccess: !!o.admin },
@@ -143,11 +146,14 @@ test('from home: search, open a contact, call and write mail to it', async ({ pa
   await page.screenshot({ path: '.tmp/contacts-detail-mobile.png', fullPage: true });
 
   await detail.getByTestId('contact-write-mail').first().click();
-  await expect(page).toHaveURL(/compose=1/);
+  // The compose window opens over the contact (2026-12-04): the contact stays where it was.
+  await expect(page).toHaveURL(/#\/contacts\?c=/);
   const compose = page.getByRole('region', { name: '新しいメール' });
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('合成 一郎 <ichiro@partner.example>');
-  // Leaving the form forgets the recipient: the next new mail starts empty.
-  await page.getByRole('button', { name: '← 一覧に戻る' }).click();
+  // Closing keeps it as a draft; the next new mail starts empty.
+  await page.getByTestId('compose-dock-close').click();
+  await expect(page.getByTestId('dock-notice')).toContainText('下書きに保存しました。');
+  await page.goto('/#/all');
   await page.getByTestId('compose-new-list').click();
   await expect(page.getByRole('region', { name: '新しいメール' }).getByLabel('宛先', { exact: true })).toHaveValue('');
 });
