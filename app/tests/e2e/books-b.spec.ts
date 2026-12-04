@@ -68,6 +68,9 @@ test('現金: switched on from 科目と設定, a movement out, one of 100,000 y
   await page.getByTestId('books-section-settings').click();
   page.once('dialog', (d) => void d.accept());
   await page.getByTestId('books-feature-cash').click();
+  await expect(page.getByTestId('books-features').getByRole('status').filter({ hasText: '現金出納帳・金庫' })).toContainText('使うにしました');
+  // 会計 reads the switches once when it opens (BooksView's /api/books/me): the section shows from the next opening.
+  await page.reload();
   await expect(page.getByTestId('books-section-cash')).toBeVisible();
   await page.getByTestId('books-section-cash').click();
   await expect(page.getByTestId('cash-view')).toBeVisible();
@@ -192,10 +195,13 @@ test.describe('on a phone (375px, touch)', () => {
     const voidable = page.getByTestId('cash-entry-row').filter({ has: page.getByTestId('cash-void') }).first();
     if (await voidable.count()) {
       await voidable.getByTestId('cash-void').click();
-      await expect(voidable.getByTestId('cash-void-reason')).toBeVisible();
+      // The button gives way to the reason's form (one open at a time), so the row is found by the form now.
+      const reasonForm = page.getByTestId('cash-void-form');
+      await expect(reasonForm.getByTestId('cash-void-reason')).toBeVisible();
       await noSideScroll(page, '取り消しの理由');
       expect(await smallControls(page)).toEqual([]);
-      await voidable.getByRole('button', { name: 'やめる' }).click();
+      await reasonForm.getByRole('button', { name: 'やめる' }).click();
+      await expect(reasonForm).toHaveCount(0);
     }
 
     await page.getByTestId('cash-tab-count').click();

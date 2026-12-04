@@ -22,6 +22,16 @@ export function signedCash(direction: 1 | -1 | 0, amountYen: number): string {
   return direction > 0 ? `＋${yen(amountYen)}` : `−${yen(amountYen)}`;
 }
 
+/** A field's name with 必須 or 任意 on the same line (a label of .pay-form is a grid: one line a child). */
+export function FieldName({ name, required, note = '任意' }: { name: string; required: boolean; note?: string }) {
+  return (
+    <span className="cash-field-name">
+      {name}
+      {required ? <span className="cash-required">（必須）</span> : <span className="cash-optional">{`（${note}）`}</span>}
+    </span>
+  );
+}
+
 export function WitnessSelect({
   people,
   meId,
@@ -44,8 +54,7 @@ export function WitnessSelect({
   const others = people.filter((p) => p.id !== meId);
   return (
     <label>
-      {label}
-      {required ? <span className="cash-required">（必須）</span> : <span className="hint cash-optional">（任意）</span>}
+      <FieldName name={label} required={required} />
       <select value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={invalid} aria-required={required} data-testid={testId}>
         <option value="">{required ? '選んでください' : 'いない・あとで書く'}</option>
         {others.map((p) => (

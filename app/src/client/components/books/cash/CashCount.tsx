@@ -5,7 +5,7 @@ import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf, newClientToken, type Failure } from '../common';
-import { WitnessSelect } from './cashParts';
+import { FieldName, WitnessSelect } from './cashParts';
 
 // 実査: counting the safe. The pieces of each note and coin add up here; the book's balance of the account at the end
 // of the day comes from the server (ledger/read.ts moneyBalance, the same figure as the 出納帳), and the difference is
@@ -197,7 +197,7 @@ function CountForm({
       {!book && <LoadStatus loader={balance} what="帳簿の残高" compact />}
       {book && book.pendingCount > 0 && <p className="hint">{`この日までの出し入れのうち ${book.pendingCount} 件は確認待ちです（帳簿の残高には入っています）。`}</p>}
       <label>
-        差の理由{diff !== null && diff !== 0 ? <span className="cash-required">（必須）</span> : <span className="hint cash-optional">（差があるとき）</span>}
+        <FieldName name="差の理由" required={diff !== null && diff !== 0} note="差があるとき" />
         <input type="text" value={reason} maxLength={CASH_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} data-testid="cash-count-reason" />
         <span className="hint">記帳し忘れた出し入れが無いか、まず「出し入れ」と「出納帳」を確かめてください。分からなければ「原因不明」と書き、あとで直します。</span>
       </label>

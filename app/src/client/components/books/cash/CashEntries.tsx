@@ -3,12 +3,14 @@ import { BOOKS_LIMITS, yen } from '../../../../shared/books';
 import { CASH_KIND_LABELS, type CashEntryKind, type CashEntryView, type CashScreen } from '../../../../shared/books-cash';
 import { api } from '../../../api';
 import { failureOf, newClientToken, parseYen, type Failure } from '../common';
-import { CashStateBadge, ReasonAction, signedCash, WitnessSelect } from './cashParts';
+import { CashStateBadge, FieldName, ReasonAction, signedCash, WitnessSelect } from './cashParts';
 
 // 出し入れ: what waits for a check (the person named checks it here), the form to put a movement in on the spot (a
 // phone at the safe: one column, the kind first, the amount, the 科目, who watched), and the year's movements.
 
 const KINDS: CashEntryKind[] = ['expense', 'income', 'move'];
+/** The kind's word on the safe's side, and the book's word under it (two lines on purpose: a phone's third of the width). */
+const KIND_WORDS: Record<CashEntryKind, [string, string]> = { expense: ['出金', '支出'], income: ['入金', '収入'], move: ['移動', '口座の間'] };
 
 /** Which way a movement moves the cash: + into a cash account, − out of one, 0 between two cash accounts. */
 export function cashDirection(e: Pick<CashEntryView, 'kind' | 'accountId' | 'toAccountId'>, cashIds: string[]): 1 | -1 | 0 {
@@ -115,7 +117,7 @@ function EntryRow({ entry: e, cashIds, onChanged }: { entry: CashEntryView; cash
         <div className="cash-row-actions">
           {e.canConfirm && (
             <>
-              <button type="button" onClick={() => void confirm()} disabled={busy} data-testid="cash-confirm">
+              <button type="button" className="cash-confirm-button" onClick={() => void confirm()} disabled={busy} data-testid="cash-confirm">
                 {busy ? '確認しています…' : `${yen(e.amountYen)}を確認する`}
               </button>
               <ReasonAction label="差し戻す" doing="差し戻しています…" placeholderHint="例：金額が違う。差し戻すと帳簿から取り消され、入れた人が入れ直します。" run={withReason('return')} testId="cash-return" />
@@ -214,7 +216,10 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
         {KINDS.map((k) => (
           <label key={k} className={`cash-kind ${kind === k ? 'cash-kind-on' : ''}`}>
             <input type="radio" name="cash-kind" value={k} checked={kind === k} onChange={() => chooseKind(k)} data-testid={`cash-kind-${k}`} />
-            <span>{k === 'expense' ? '出金（支出）' : k === 'income' ? '入金（収入）' : '移動'}</span>
+            <span className="cash-kind-name">
+              {KIND_WORDS[k][0]}
+              <span className="cash-kind-sub">{KIND_WORDS[k][1]}</span>
+            </span>
           </label>
         ))}
       </fieldset>
@@ -293,17 +298,17 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
         </>
       )}
       <label>
-        相手先<span className="hint cash-optional">（任意）</span>
+        <FieldName name="相手先" required={false} />
         <input type="text" value={counterparty} maxLength={BOOKS_LIMITS.counterparty} onChange={(e) => setCounterparty(e.target.value)} aria-invalid={error?.field === 'counterparty'} data-testid="cash-counterparty" />
       </label>
       {fieldError('counterparty')}
       <label>
-        摘要<span className="hint cash-optional">（任意）</span>
+        <FieldName name="摘要" required={false} />
         <input type="text" value={memo} maxLength={BOOKS_LIMITS.memo} onChange={(e) => setMemo(e.target.value)} aria-invalid={error?.field === 'memo'} data-testid="cash-memo" />
       </label>
       {fieldError('memo')}
       <label>
-        部局<span className="hint cash-optional">（任意）</span>
+        <FieldName name="部局" required={false} />
         <input type="text" value={department} maxLength={BOOKS_LIMITS.department} onChange={(e) => setDepartment(e.target.value)} aria-invalid={error?.field === 'department'} data-testid="cash-department" />
       </label>
       {fieldError('department')}
