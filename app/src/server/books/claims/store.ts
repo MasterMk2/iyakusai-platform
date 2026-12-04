@@ -1,5 +1,5 @@
 import { BOOKS_LIMITS, type ClaimInput, type ClaimState } from '../../../shared/books.js';
-import type { Item, Tx } from '../../../shared/books-ledger.js';
+import type { Item, ItemInput, Tx } from '../../../shared/books-ledger.js';
 import { LedgerStore, openItem, settleItems, voidItem, voidTx } from '../ledger/index.js';
 import { BooksRefused, newId, type BooksStore, type NewJournal } from '../store.js';
 
@@ -10,7 +10,8 @@ import { BooksRefused, newId, type BooksStore, type NewJournal } from '../store.
 //   'claim' whose record is the claim's id; no transaction), a payment back makes one 支出 from it (its 発生日 the day
 //   spent, its day the day paid back), and taking either back withdraws that item or transaction with its reason. The
 //   claim's own row changes as in version '1', in the same SQLite transaction. A claim approved or paid back before the
-//   switch has no item: it waits for its move (A-3) and refuses to change meanwhile (ClaimNotMoved).
+//   switch is moved by the switch itself (A-3, switch-step.ts: the same item, and its payment back as the same 支出),
+//   so it goes on in version '2' like any other; one without an item still refuses to change (ClaimNotMoved).
 
 export interface ClaimRow {
   id: string;
@@ -55,7 +56,27 @@ export const claimMemo = (c: Pick<ClaimRow, 'fiscal_year' | 'seq' | 'purpose' | 
 /** The record a claim's payment back is made from in the single-entry book (one live transaction per claim). */
 export const claimPaymentRef = (claimId: string) => `${claimId}:payment`;
 
-/** A claim approved or paid back before the switch to the single-entry book, not moved there yet (A-3). */
+/**
+ * A claim on the list of 未払 (its item): what an approval in the single-entry book writes (A-2), and what the switch
+ * writes for a claim approved before it (A-3, switch-step.ts). 発生日 is the day spent, the 科目 the one approved.
+ */
+export const claimItemInput = (c: ClaimRow, accountId: string): ItemInput => ({
+  kind: 'payable',
+  owner: 'claim',
+  ownerRef: c.id,
+  accrualDate: c.spent_on,
+  dueDate: null,
+  amountYen: c.amount_yen,
+  categoryId: accountId,
+  counterparty: c.claimant_name.slice(0, BOOKS_LIMITS.counterparty),
+  memo: claimMemo(c),
+  department: c.department.slice(0, BOOKS_LIMITS.department),
+});
+
+/**
+ * A claim approved or paid back in version '1' with no item in the single-entry book. The switch moves every such
+ * claim (A-3), so this is left only for a book set to '2' without the switch (a test, a hand-made file).
+ */
 export class ClaimNotMoved extends Error {
   constructor() {
     super('claim_not_moved');
@@ -233,22 +254,7 @@ export class ClaimsStore {
       if (!this.claim(id)) return null;
       const before = this.checkedClaim(id, expectedVersion);
       if (before.state !== 'submitted') throw new BooksRefused('claim_state');
-      openItem(
-        this.ledger,
-        {
-          kind: 'payable',
-          owner: 'claim',
-          ownerRef: id,
-          accrualDate: before.spent_on,
-          dueDate: null,
-          amountYen: before.amount_yen,
-          categoryId: accountId,
-          counterparty: before.claimant_name.slice(0, BOOKS_LIMITS.counterparty),
-          memo: claimMemo(before),
-          department: before.department.slice(0, BOOKS_LIMITS.department),
-        },
-        { actor, now },
-      );
+      openItem(this.ledger, claimItemInput(before, accountId), { actor, now });
       this.db
         .prepare("UPDATE claims SET state='approved', account_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
         .run(accountId, now, actor, now, actor, id);
