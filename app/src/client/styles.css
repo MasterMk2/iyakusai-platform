@@ -1021,6 +1021,9 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .task-row.has-buttons:has(.task-reopen) > .row-open > :not(.row-line) { padding-right: 0; min-height: 0; }
   .task-row.has-buttons:has(> .task-row-error) > .status-buttons { position: static; flex-wrap: wrap; padding: 0 12px 10px; }
   .task-row.has-buttons:has(> .task-row-error) > .row-open > :not(.row-line) { padding-right: 0; min-height: 0; }
+  /* While a status saves, the pressed button shows it at once and the buttons are disabled; 保存中… is read
+     out but takes no room on the line (squeezed in, it wrapped the buttons over the title). */
+  .task-row.has-buttons:not(:has(> .task-row-error)) > .status-buttons:not(:has(.task-done-confirm, .status, .task-reopen)) > .hint { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .row.task-child.has-buttons > .status-buttons { padding-left: 0; }
   .row.task-child.has-buttons > .status-buttons:has(.task-done-confirm, .status, .task-reopen) { padding-left: 36px; }
   .row.task-child.has-buttons:has(> .task-row-error) > .status-buttons { padding-left: 36px; }

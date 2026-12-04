@@ -235,31 +235,56 @@ for (const width of WIDTHS) {
 
 // 2026-12-05: with 未確認 (2026-12-04) a row has five status buttons. On a wide list they wrapped to two lines,
 // grew upwards and covered the deadline and the row above. They stay on one line, inside their own row and
-// clear of the row's text.
-for (const width of WIDTHS) {
+// clear of the row's text: on a child row, on a row whose details take two lines, and while a status saves.
+async function measureTaskRows(page: Page) {
+  return page.getByRole('region', { name: 'タスク一覧', exact: true }).locator('.task-row.has-buttons').evaluateAll(items => items.map(li => {
+    const box = (el: Element | null) => el?.getBoundingClientRect() ?? null;
+    const hit = (a: DOMRect | null, b: DOMRect | null) => !!a && !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const row = li.getBoundingClientRect();
+    const group = box(li.querySelector(':scope > .status-buttons'));
+    const buttons = [...li.querySelectorAll(':scope > .status-buttons > .status-button')];
+    const texts = [li.querySelector('.subject'), li.querySelector('.due'), ...li.querySelectorAll('.row-meta > span')];
+    return {
+      id: (li.querySelector('[data-task-id]') as HTMLElement).dataset.taskId,
+      // Beside the details (wider lists) the buttons keep to one line; under them (phones) they may wrap.
+      beside: !!li.querySelector(':scope > .status-buttons') && getComputedStyle(li.querySelector(':scope > .status-buttons')!).position === 'absolute',
+      lines: new Set(buttons.map(b => Math.round(b.getBoundingClientRect().top))).size,
+      wrapped: buttons.filter(b => { const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(b => b.textContent),
+      inside: !!group && group.top >= row.top - 0.5 && group.bottom <= row.bottom + 0.5 && group.left >= row.left - 0.5 && group.right <= row.right + 0.5,
+      covers: texts.filter(t => hit(group, box(t))).map(t => t!.textContent),
+    };
+  }));
+}
+const tidyRows = (rows: { id?: string; beside: boolean; lines: number }[]) => rows.map(r => ({ id: r.id, beside: r.beside, lines: r.beside ? 1 : r.lines, wrapped: [], inside: true, covers: [] }));
+
+for (const width of [320, ...WIDTHS]) {
   test(`task row status buttons keep to their own row at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
-    const state = await syntheticWorkspace(page);
+    const state = await syntheticWorkspace(page, { writeDelayMs: 1500 });
+    // A child row (indented) and a row whose details take two lines on a narrow list.
+    const helpers = [{ id: 'iy-000001', displayName: '合成 太郎', active: true }, { id: 'iy-000003', displayName: '合成 次郎', active: true }];
+    state.tasks.push(
+      { ...state.tasks[1]!, id: 'UX-005', title: '受付の机と椅子の数を確かめる', parentId: FIRST_TASK, status: 'unconfirmed' },
+      { ...state.tasks[0]!, id: 'UX-006', title: '協賛企業へ開催報告書と活動報告書を持ってお礼に回る（12/5・12/12）', deadline: '2026-10-19', status: 'todo', helperIds: helpers.map(h => h.id), helpers, missingRequirements: ['purpose', 'deliverable', 'completionCriteria', 'openQuestions'], tags: ['soumu', 'koho', 'kaikei', 'shogai'], tagLabels: ['総務部', '広報課', '会計課', '渉外課'] },
+    );
     await page.goto(`/#/tasks?ws=${WORKSPACE}`);
     const rows = page.getByRole('region', { name: 'タスク一覧', exact: true }).locator('.task-row.has-buttons');
-    await expect(rows).toHaveCount(3);
+    await expect(rows).toHaveCount(5);
+    await expect(rows.filter({ has: page.locator('[data-task-id="UX-005"]') })).toHaveClass(/task-child/);
     await settleAndCheck(page);
-    const measured = await rows.evaluateAll(items => items.map(li => {
-      const box = (el: Element | null) => el?.getBoundingClientRect() ?? null;
-      const hit = (a: DOMRect | null, b: DOMRect | null) => !!a && !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-      const row = li.getBoundingClientRect();
-      const group = box(li.querySelector(':scope > .status-buttons'));
-      const lines = new Set([...li.querySelectorAll(':scope > .status-buttons > .status-button')].map(b => Math.round(b.getBoundingClientRect().top)));
-      const texts = [li.querySelector('.subject'), li.querySelector('.due'), ...li.querySelectorAll('.row-meta > span')];
-      return {
-        id: (li.querySelector('[data-task-id]') as HTMLElement).dataset.taskId,
-        lines: lines.size,
-        inside: !!group && group.top >= row.top - 0.5 && group.bottom <= row.bottom + 0.5 && group.left >= row.left - 0.5 && group.right <= row.right + 0.5,
-        covers: texts.filter(t => hit(group, box(t))).map(t => t!.textContent),
-      };
-    }));
-    expect(measured).toEqual(measured.map(r => ({ id: r.id, lines: 1, inside: true, covers: [] })));
+    const measured = await measureTaskRows(page);
+    expect(measured).toEqual(tidyRows(measured));
+    // The list is wide enough for the buttons beside the details at 768 and 1440px (a detail pane shares 940px).
+    if (width === 768 || width === 1440) expect(measured.map(r => r.beside)).toEqual(measured.map(() => true));
     await shot(page, `task-row-buttons-${width}`);
+    // While a status saves, its row says so; the buttons still keep to the row.
+    const saving = rows.filter({ has: page.locator('[data-task-id="UX-002"]') }).getByRole('group', { name: /」の状態$/ });
+    await saving.getByRole('button', { name: '進行中', exact: true }).click();
+    await expect(saving).toHaveAttribute('aria-busy', 'true');
+    const busy = await measureTaskRows(page);
+    expect(busy).toEqual(tidyRows(busy));
+    await shot(page, `task-row-buttons-saving-${width}`);
+    await expect(saving).toHaveAttribute('aria-busy', 'false');
     // The detail: the five buttons on one line, each label on one line.
     await page.locator(`[data-task-id="${FIRST_TASK}"]`).click();
     const buttons = page.getByRole('region', { name: 'タスク詳細', exact: true }).getByRole('group', { name: /」の状態$/ }).locator('.status-button');
