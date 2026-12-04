@@ -4,7 +4,7 @@ import { api, ApiFailure, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import { TermsHelp } from './Help';
-import { RENTAL_ROLE_TEXT, termsOf } from './settingsHelp';
+import { RENTAL_COMMON_NOTE, RENTAL_ROLE_TEXT, termsOf } from './settingsHelp';
 
 const ROLES = [
   ['none', '利用なし'], ['loan', '貸出・返却'], ['issue', '発行・台帳変更'], ['operator', '貸出・返却・発行'], ['admin', '物品管理者'],
@@ -102,7 +102,7 @@ export function RentalAccessPanel({ onChanged, onAvailable }: { onChanged: () =>
           <p className="hint">登録済み {data.people.length} 人・現在の物品管理者 {data.people.filter((p) => p.effectiveAdmin).length} 人</p>
         </div>
         {data.allMembersAdmin && <p className="hint">全員設定がオンの間は、個別設定に関わらず全員が物品管理者です。個別設定は、全員設定をオフにしたときに使います。</p>}
-        <TermsHelp title="個別設定の意味" terms={termsOf(ROLES, RENTAL_ROLE_TEXT)} />
+        <TermsHelp title="個別設定の意味" terms={termsOf(ROLES, RENTAL_ROLE_TEXT)} note={RENTAL_COMMON_NOTE} />
         <label className="rental-access-search">名前・所属で絞り込み<input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
         {people.length ? <ul className="rows rental-access-people">{people.map((person) =>
           <PersonRow key={person.id} person={person} disabled={locked} saving={!!saving[person.id]} error={failed[person.id]} onSave={(role) => save(person.id, { kind: 'account', userId: person.id, permissions: permissionsFor(role) }, `${person.displayName} さんの個別設定を「${roleLabel(role)}」にしました。`)} />,

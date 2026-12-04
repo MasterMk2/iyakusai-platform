@@ -61,18 +61,25 @@ export const VIA_DEPARTMENT_NOTE = '「部局」の印は、部局に付けた�
  */
 export const ACCOUNTING_TERM_TEXT: Partial<Record<AccountingPermission, string>> = {
   'accounting.view': '請求・入金の一覧を見て、CSV で書き出せます。',
-  'accounting.confirm': '請求を作る・銀行の明細を取り込む・入金を確定することができます。確定できる人は、見ることもできます。',
+  'accounting.confirm': '請求を作る・明細を取り込む・入金を確定することができます。確定できる人は、見ることもできます。',
   'accounting.filebox': '会計の「証憑」に、領収書・請求書の写真や PDF を入れられます。ほかの 2 つとは別に付けます。「会計を見る」が無い人は、自分が入れた証憑だけを見られます。',
 };
 
-/** rental.loan, rental.issue and rental.admin on the server, as the panel combines them into one choice. */
+/**
+ * rental.loan, rental.issue and rental.admin on the server, as the panel combines them into one choice (rental/routes.ts:
+ * loans and returns and the supplies need rental.loan; the issuer, the planned borrowers and the card history need
+ * rental.issue; the ledger reset and taking over an unfinished issue need an administrator).
+ */
 export const RENTAL_ROLE_TEXT: Partial<Record<'none' | 'loan' | 'issue' | 'operator' | 'admin', string>> = {
   none: '物品の画面を使いません（タブも出ません）。',
-  loan: '団体への物品の貸出と返却を記録します。',
-  issue: '借りる団体の事前登録や、物品のラベル（QR・カード）の発行など、台帳を変える作業をします。',
+  loan: '団体への物品の貸出と返却、消耗品の貸出と回収をします。',
+  issue: '発行の画面で物品を台帳に登録してラベル（QR・カード）を作ることと、貸出予定（どの物品をどの団体に貸すか）の登録をします。',
   operator: '上の 2 つの両方です。',
-  admin: '貸出・返却・発行のすべてに加えて、台帳のリセット（いまの台帳と貸出予定を保管して、はじめからにする）ができます。',
+  admin: '上の 2 つに加えて、物品台帳のリセットと、途中で止まった発行の引継ぎができます。',
 };
+
+/** What either of rental.loan and rental.issue allows (the READ routes of rental/routes.ts). */
+export const RENTAL_COMMON_NOTE = '貸出・返却と発行・台帳変更のどちらか一方があれば、物品と団体を見ること、団体の登録、物品の情報の修正はできます。';
 
 export const MANAGER_ROLE_TEXT: Partial<Record<AccessManagerRole, string>> = {
   none: '権限を付けることはできません（ふつうの委員）。',

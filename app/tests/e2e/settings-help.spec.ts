@@ -55,6 +55,15 @@ async function open(page: Page, hash: string) {
         return respond({ revision: 0, allMembersAdmin: false, people: people.map((p) => ({ ...p, storedPermissions: [], effectivePermissions: [], effectiveAdmin: false })), history: [] });
       case '/api/rental/admin/switch':
         return respond({ enabled: true, loaned: 0, review: 0, history: [] });
+      case '/api/auth/admin/managers':
+        return respond({
+          canEdit: true,
+          version: 1,
+          people: people.map((p, i) => ({ account: p.id, name: p.displayName, studentId: null, departments: [p.roleLabel], status: 'active', role: i === 0 ? 'master' : 'none', byConfig: false, self: i === 0 })),
+          history: [],
+        });
+      case '/api/payments/admin/access':
+        return respond({ revision: 1, people: people.map((p) => ({ ...p, stored: [], effective: [] })), departments: ['総務部'], departmentGrants: [], history: [] });
       default:
         return respond({ error: 'not_found' }, 404);
     }
@@ -130,10 +139,21 @@ test('mail grants: 欄の意味 explains each tick shown, and the 部局 mark', 
   expect(new Set(ids).size).toBe(ids.length);
 });
 
-test('rental grants: the choices of the select are explained', async ({ page }) => {
+test('rental, accounting and access managers: the choices of each list are explained', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page, '/#/settings/rental');
   const rental = part(page, 'rental');
   await rental.getByRole('button', { name: '個別設定の意味' }).click();
   await expect(rental.locator('.terms-help-body dl dt')).toHaveText(['利用なし', '貸出・返却', '発行・台帳変更', '貸出・返却・発行', '物品管理者']);
+  await expect(rental.getByText('どちらか一方があれば')).toBeVisible();
+
+  await nav(page).getByRole('link', { name: '会計の権限', exact: true }).click();
+  const accounting = part(page, 'accounting');
+  await accounting.getByRole('button', { name: '欄の意味' }).click();
+  await expect(accounting.locator('.terms-help-body dl dt')).toHaveText(['会計を見る', '請求と入金の確定', '証憑を入れる']);
+
+  await nav(page).getByRole('link', { name: '権限設定者', exact: true }).click();
+  const managers = part(page, 'managers');
+  await managers.getByRole('button', { name: '役割の意味' }).click();
+  await expect(managers.locator('.terms-help-body dl dt')).toHaveText(['なし', '権限設定者', 'マスター管理者']);
 });

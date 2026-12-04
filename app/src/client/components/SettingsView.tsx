@@ -243,8 +243,14 @@ export function SettingsView({
  */
 function NavItem({ part, current, help, onSelect }: { part: Part; current: boolean; help: string | undefined; onSelect: (event: MouseEvent<HTMLAnchorElement>) => void }) {
   const { open, id, button } = useHelp(part.label);
+  const item = useRef<HTMLLIElement>(null);
+  // An item low in a long list opens its text below the screen (on a PC the list stays on the screen and scrolls by
+  // itself): the text is brought just into view, the list moving as little as it can.
+  useEffect(() => {
+    if (open) item.current?.querySelector('.help-text')?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
   return (
-    <li className={help ? 'has-help' : undefined}>
+    <li ref={item} className={help ? 'has-help' : undefined}>
       <a href={`#/settings/${part.key}`} aria-current={current ? 'page' : undefined} onClick={onSelect} data-part={part.key} data-testid={`settings-section-${part.key}`}>
         {part.label}
       </a>
