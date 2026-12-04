@@ -10,6 +10,9 @@
 //   under /assets/ carry their hash in the name, so a kept one is never stale. The API is never kept: what the page
 //   shows still comes from the server.
 // - Every other page (sign-in, the bank's return, the card, the tools) is left to the network.
+// - Push notifications: shows what the server sent (the kind and the subject, src/server/push/messages.ts) and opens
+//   its page of this app when pressed. Every push shows a notification: a silent one makes the browser cancel the
+//   subscription.
 //
 // A release that changes the rental screen's files gives CACHE a new name (tests/unit/nav-consistency.test.ts).
 const CACHE = 'iyakusai-rental-shell-20261204-v32-one-worker';
@@ -92,4 +95,52 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.pathname.startsWith('/assets/')) event.respondWith(appAsset(event.request));
+});
+
+// ---- push notifications (2026-12-04)
+
+/** A path of this app only: the notification never opens another site. */
+const appPath = (value) => (typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/');
+
+function shown(data) {
+  let message = null;
+  try {
+    message = data ? data.json() : null;
+  } catch {
+    message = null;
+  }
+  const text = (value, fallback) => (message && typeof message[value] === 'string' && message[value] ? message[value].slice(0, 200) : fallback);
+  const tag = message && typeof message.tag === 'string' && message.tag ? message.tag.slice(0, 100) : '';
+  return {
+    title: text('title', '医薬祭 委員会アプリ'),
+    options: { body: text('body', '新しいお知らせがあります。'), lang: 'ja', icon: '/icons/app-192.png', badge: '/icons/badge-96.png', data: { url: appPath(message && message.url) }, ...(tag ? { tag, renotify: true } : {}) },
+  };
+}
+
+self.addEventListener('push', (event) => {
+  const { title, options } = shown(event.data);
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL(appPath(event.notification.data && event.notification.data.url), self.location.origin).href;
+  event.waitUntil(
+    (async () => {
+      // The app already open in a window: bring it forward on that page. Else a new window (the installed app's own,
+      // when it is installed).
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const open = windows.find((client) => new URL(client.url).pathname === '/');
+      if (open) {
+        try {
+          await open.focus();
+          await open.navigate(target);
+          return;
+        } catch {
+          // Not this worker's page (it opened before the worker took over): open a new window instead.
+        }
+      }
+      await self.clients.openWindow(target);
+    })(),
+  );
 });

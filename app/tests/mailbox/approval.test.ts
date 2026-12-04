@@ -14,6 +14,8 @@ import { SmtpError, type MailTransport, type SmtpEnvelope } from '../../src/serv
 import { approvalNoticeText } from '../../src/server/mailbox/approval-notice.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { committeeMailSource } from '../../src/server/rollover/grants.js';
+import { PushStore } from '../../src/server/push/store.js';
+import { fakeDevice, fakePushService, type FakeDevice } from '../push-helpers.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
 import { COLLECTOR, DOMAIN, ingest, OUTSIDE, rawMail, SPONSOR, testMailboxConfig } from './helpers.js';
@@ -30,6 +32,9 @@ let ctx: ReturnType<typeof setup>;
 let mail: MailboxStore;
 let app: FastifyInstance;
 let key: Buffer;
+let pushStore: PushStore;
+let push: ReturnType<typeof fakePushService>;
+const pushDevices = new Map<string, FakeDevice>();
 const sent: { envelope: SmtpEnvelope; raw: Buffer }[] = [];
 let failNext: SmtpError | null = null;
 
@@ -72,6 +77,9 @@ beforeEach(async () => {
   key = randomBytes(32);
   const config = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: ARCHIVE, send: SEND }, key, 'abcdabcdabcdabcd');
   mail = new MailboxStore(config.dataDir);
+  pushStore = new PushStore(path.join(dir, 'push'));
+  pushDevices.clear();
+  push = fakePushService(pushStore, pushDevices);
   const seed = await seedState();
   app = await buildApp({
     store: new StateStore({ ...seed, users: [], grants: [] }, null),
@@ -82,11 +90,13 @@ beforeEach(async () => {
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), publicOrigin: null, publicHost: null, trustedProxies: new Set() },
     mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording },
     assistant: { client: botHost, bridge: { taskUserFor: (id) => actors.get(id) ?? null, taskUsers: () => [...actors.values()] } },
+    push: push.service,
   });
 });
 afterEach(async () => {
   await app?.close();
   mail?.close();
+  pushStore?.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -496,8 +506,39 @@ describe('telling people on Discord', () => {
 
   it('writes the notice without a link when the public address of the app is not known', () => {
     const user = { id: 'iy-000001', displayName: '合成 委員長', roleLabel: '委員', email: '', canManageAccess: true };
-    const text = approvalNoticeText({ kind: 'approved', requestId: 'ar_0000000000000001', version: 3, actor: user, targets: [user], mailboxName: '協賛', authorName: '合成 太郎' }, null);
+    const text = approvalNoticeText({ kind: 'approved', requestId: 'ar_0000000000000001', version: 3, actor: user, targets: [user], mailboxName: '協賛', authorName: '合成 太郎', subject: '合成の件名' }, null);
     expect(text).toBe('✅ 依頼したメール（受信箱：協賛）が 合成 委員長 さんに承認され、送信されました。\n統合アプリの「メール › 承認待ち」');
+  });
+});
+
+describe('push notifications (2026-12-04)', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  it('tells the reviewers’ devices of a request with the kind and the subject, and the author’s of the result', async () => {
+    const { chair, member } = await people();
+    const device = (name: string) => {
+      const d = fakeDevice(name);
+      pushDevices.set(name, d);
+      return d;
+    };
+    const chairs = device('chair');
+    const members = device('member');
+    const subscribe = (cookie: string, d: FakeDevice) => call('POST', '/api/push/subscriptions', { cookie, body: { endpoint: d.endpoint, keys: d.keys, label: '合成の端末' } });
+    const added = await subscribe(chair.cookie, chairs);
+    expect(added.status).toBe(200);
+    expect(added.json.kinds).toContain('mail_approval');
+    expect((await subscribe(member.cookie, members)).status).toBe(200);
+
+    const asked = (await submit(member.cookie)).json;
+    await settle();
+    expect(push.delivered).toEqual([{ endpoint: chairs.endpoint, message: { title: 'メールの承認依頼', body: '協賛のお願い', url: `/#/all?approval=${asked.id}`, tag: `approval-${asked.id}` } }]);
+
+    push.delivered.length = 0;
+    await act(chair.cookie, asked.id, 'approve', { expectedVersion: 1 });
+    await settle();
+    expect(push.delivered.map((d) => [d.endpoint, d.message.title, d.message.body])).toEqual([[members.endpoint, '依頼したメールが承認・送信されました', '協賛のお願い']]);
+    // Never the mail's text, an address or the note.
+    expect(JSON.stringify(push.delivered)).not.toMatch(/合成の本文|@|初めての依頼/);
   });
 });
 

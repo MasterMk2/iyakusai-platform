@@ -80,11 +80,27 @@ function worker(routes: Record<string, () => Response>) {
     },
   };
   const listeners = new Map<string, (event: unknown) => void>();
+  const shown: { title: string; options: Record<string, unknown> }[] = [];
+  const windows: { url: string; focused: boolean; navigatedTo: string | null; controlled: boolean }[] = [];
+  const opened: string[] = [];
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
     skipWaiting: async () => {},
-    clients: { claim: async () => {} },
+    registration: { showNotification: async (title: string, options: Record<string, unknown>) => void shown.push({ title, options }) },
+    clients: {
+      claim: async () => {},
+      matchAll: async () =>
+        windows.map((w) => ({
+          url: w.url,
+          focus: async () => void (w.focused = true),
+          navigate: async (to: string) => {
+            if (!w.controlled) throw new TypeError('not controlled');
+            w.navigatedTo = to;
+          },
+        })),
+      openWindow: async (url: string) => void opened.push(url),
+    },
   };
   runInNewContext(WORKER, { self, caches, fetch: network, URL, Set, Array, Promise, TypeError });
 
@@ -106,11 +122,23 @@ function worker(routes: Record<string, () => Response>) {
     await Promise.all(waits);
     return response;
   }
+  /** A push message (its data as the browser hands it), or a press on a shown notification. */
+  async function event(type: 'push' | 'notificationclick', payload: unknown) {
+    const waits: Promise<unknown>[] = [];
+    const base = { waitUntil: (p: Promise<unknown>) => waits.push(p) };
+    if (type === 'push') listeners.get('push')!({ ...base, data: payload === undefined ? null : { json: () => (typeof payload === 'string' ? JSON.parse(payload) : payload) } });
+    else listeners.get('notificationclick')!({ ...base, notification: { data: payload, close: () => {} } });
+    await Promise.all(waits);
+  }
   return {
     stores,
     fetched,
     lifecycle,
     request,
+    event,
+    shown,
+    windows,
+    opened,
     offline: () => (online = false),
     online: () => (online = true),
     kept: (name: string, path: string) => stores.get(name)?.entries.has(new URL(path, ORIGIN).href) ?? false,
@@ -209,6 +237,48 @@ describe('the app service worker', () => {
   });
 });
 
+describe('push notifications in the worker', () => {
+  it('shows what the server sent, with the app icon and the tag that replaces an earlier one', async () => {
+    const sw = worker({});
+    await sw.event('push', { title: '公式LINE の新着', body: '合成 太郎さん（2 件）', url: '/#/line/oa?conv=lc_0123456789abcdef', tag: 'line-lc_0123456789abcdef' });
+    expect(sw.shown).toEqual([
+      {
+        title: '公式LINE の新着',
+        options: { body: '合成 太郎さん（2 件）', lang: 'ja', icon: '/icons/app-192.png', badge: '/icons/badge-96.png', data: { url: '/#/line/oa?conv=lc_0123456789abcdef' }, tag: 'line-lc_0123456789abcdef', renotify: true },
+      },
+    ]);
+  });
+
+  it('always shows something, and only ever a path of this app', async () => {
+    const sw = worker({});
+    await sw.event('push', undefined);
+    await sw.event('push', '{not json');
+    await sw.event('push', { title: '合成', body: '合成', url: 'https://elsewhere.example.test/', tag: '' });
+    await sw.event('push', { title: '合成', body: '合成', url: '//elsewhere.example.test/x' });
+    expect(sw.shown.map((s) => s.title)).toEqual(['医薬祭 委員会アプリ', '医薬祭 委員会アプリ', '合成', '合成']);
+    expect(sw.shown.map((s) => (s.options.data as { url: string }).url)).toEqual(['/', '/', '/', '/']);
+    expect(sw.shown[2]!.options).not.toHaveProperty('tag');
+  });
+
+  it('a press brings the open app forward on that page, or opens it', async () => {
+    const sw = worker({});
+    sw.windows.push({ url: `${ORIGIN}/rental`, focused: false, navigatedTo: null, controlled: true }, { url: `${ORIGIN}/#/home`, focused: false, navigatedTo: null, controlled: true });
+    await sw.event('notificationclick', { url: '/#/board?p=bb_0123456789abcdef' });
+    expect(sw.windows[1]).toMatchObject({ focused: true, navigatedTo: `${ORIGIN}/#/board?p=bb_0123456789abcdef` });
+    expect(sw.windows[0]!.focused).toBe(false);
+    expect(sw.opened).toEqual([]);
+
+    const fresh = worker({});
+    await fresh.event('notificationclick', { url: 'https://elsewhere.example.test/' });
+    expect(fresh.opened).toEqual([`${ORIGIN}/`]);
+    // A window the worker does not control yet cannot be navigated: a new one opens.
+    const uncontrolled = worker({});
+    uncontrolled.windows.push({ url: `${ORIGIN}/`, focused: false, navigatedTo: null, controlled: false });
+    await uncontrolled.event('notificationclick', { url: '/#/all?approval=ar_0000000000000001' });
+    expect(uncontrolled.opened).toEqual([`${ORIGIN}/#/all?approval=ar_0000000000000001`]);
+  });
+});
+
 describe('the installable web app', () => {
   const pngSize = (path: string) => {
     const png = readFileSync(resolve(ROOT, path));
@@ -227,6 +297,7 @@ describe('the installable web app', () => {
       expect(`${width}x${height}`).toBe(icon.sizes);
     }
     expect(pngSize('src/pwa/icons/apple-touch-icon.png')).toEqual([180, 180]);
+    expect(pngSize('src/pwa/icons/badge-96.png')).toEqual([96, 96]);
   });
 
   it('is linked from the page, and the page registers the same worker as the rental screen', () => {
