@@ -22,6 +22,9 @@ export type FileboxFilter = FileboxState | 'all';
 export const FILEBOX_LIMITS = {
   partner: 60,
   memo: 200,
+  /** The small picture sent with a photo, for the list (the screen makes it at about 480px). */
+  thumbBytes: 256 * 1024,
+  thumbPx: 480,
   /** The list's page (a grid of 4 × 6 on a wide screen). */
   pageSize: 24,
   /** The candidates offered to attach to. */
@@ -61,6 +64,8 @@ export interface FileboxItemView extends FileboxFields {
   /** 対象外 because the receipt was taken off the books by an earlier version of the app (not set aside here). */
   removedFromBooks: boolean;
   file: { id: string; name: string; type: ReceiptType; bytes: number };
+  /** The small picture for the list, when the screen sent one (a photo); otherwise the list shows the file itself. */
+  thumbUrl: string | null;
   uploadedAt: string;
   uploadedByName: string;
   attached: FileboxAttachedView | null;

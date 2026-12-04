@@ -29,6 +29,7 @@ export interface FileboxRow {
   amount_yen: number | null;
   partner: string;
   memo: string;
+  thumb_type: string | null;
   ignored_at: string | null;
   ignored_by: string | null;
   version: number;
@@ -47,7 +48,8 @@ export interface FileboxRow {
 }
 
 const STATE_SQL = `CASE WHEN r.removed_at IS NOT NULL THEN 'ignored' WHEN r.owner_kind='box' AND f.ignored_at IS NOT NULL THEN 'ignored' WHEN r.owner_kind='box' THEN 'open' ELSE 'attached' END`;
-const ROWS = `SELECT f.*, r.owner_kind AS owner_kind, r.owner_id AS owner_id, r.name AS file_name, r.type AS file_type, r.bytes AS file_bytes, r.removed_at AS file_removed_at, ${STATE_SQL} AS state FROM filebox_items f JOIN receipts r ON r.id=f.receipt_id`;
+// thumb itself is read on its own (thumbOf), not with every row.
+const ROWS = `SELECT f.id, f.no, f.receipt_id, f.kind, f.doc_date, f.amount_yen, f.partner, f.memo, f.thumb_type, f.ignored_at, f.ignored_by, f.version, f.created_at, f.created_by, f.updated_at, f.updated_by, r.owner_kind AS owner_kind, r.owner_id AS owner_id, r.name AS file_name, r.type AS file_type, r.bytes AS file_bytes, r.removed_at AS file_removed_at, ${STATE_SQL} AS state FROM filebox_items f JOIN receipts r ON r.id=f.receipt_id`;
 
 const rowOf = (raw: unknown): FileboxRow => {
   const r = raw as Record<string, unknown>;
@@ -58,8 +60,17 @@ const rowOf = (raw: unknown): FileboxRow => {
 
 const where = (filter: FileboxFilter) => (filter === 'all' ? { sql: '', params: [] as string[] } : { sql: 'WHERE state=?', params: [filter] });
 
+/** The columns added after the table was first made (a file an earlier build of this part wrote). */
+const ADDED_COLUMNS: [string, string][] = [
+  ['thumb', 'BLOB'],
+  ['thumb_type', 'TEXT'],
+];
+
 export class FileboxStore {
-  constructor(readonly books: BooksStore) {}
+  constructor(readonly books: BooksStore) {
+    const have = new Set((books.db.prepare('PRAGMA table_info(filebox_items)').all() as { name: string }[]).map((c) => c.name));
+    for (const [name, type] of ADDED_COLUMNS) if (have.size > 0 && !have.has(name)) books.db.exec(`ALTER TABLE filebox_items ADD COLUMN ${name} ${type}`);
+  }
 
   private get db() {
     return this.books.db;
@@ -101,14 +112,19 @@ export class FileboxStore {
     return { previous: previous?.id ?? null, next: next?.id ?? null };
   }
 
-  /** Puts a file in the box: its receipt and its row together. */
-  add(file: { name: string; type: ReceiptType; data: Buffer }, fields: FileboxFields | null, actor: string, now: string): FileboxRow {
+  thumbOf(id: string): { data: Buffer; type: string } | null {
+    const raw = this.db.prepare('SELECT thumb, thumb_type FROM filebox_items WHERE id=? AND thumb IS NOT NULL').get(id) as { thumb: Uint8Array; thumb_type: string } | undefined;
+    return raw ? { data: Buffer.from(raw.thumb), type: raw.thumb_type } : null;
+  }
+
+  /** Puts a file in the box: its receipt and its row together (with the list's small picture, if one came). */
+  add(file: { name: string; type: ReceiptType; data: Buffer }, fields: FileboxFields | null, actor: string, now: string, thumb: { data: Buffer; type: string } | null = null): FileboxRow {
     const id = newId('fb');
     this.books.addReceipt('box', id, file, 1, actor, now, (receipt: ReceiptRow) => {
       const no = Number((this.db.prepare('SELECT COALESCE(MAX(no),0)+1 AS n FROM filebox_items').get() as { n: number }).n);
       this.db
-        .prepare('INSERT INTO filebox_items(id,no,receipt_id,kind,doc_date,amount_yen,partner,memo,version,created_at,created_by,updated_at,updated_by) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)')
-        .run(id, no, receipt.id, fields?.kind ?? null, fields?.docDate ?? null, fields?.amountYen ?? null, fields?.partner ?? '', fields?.memo ?? '', now, actor, now, actor);
+        .prepare('INSERT INTO filebox_items(id,no,receipt_id,kind,doc_date,amount_yen,partner,memo,thumb,thumb_type,version,created_at,created_by,updated_at,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')
+        .run(id, no, receipt.id, fields?.kind ?? null, fields?.docDate ?? null, fields?.amountYen ?? null, fields?.partner ?? '', fields?.memo ?? '', thumb?.data ?? null, thumb?.type ?? null, now, actor, now, actor);
     });
     return this.item(id)!;
   }

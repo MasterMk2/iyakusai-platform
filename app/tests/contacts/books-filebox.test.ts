@@ -53,13 +53,10 @@ const call = async (persona: string, method: 'GET' | 'POST' | 'PUT', url: string
   return { status: res.statusCode, json };
 };
 
-const upload = async (persona: string, filename: string, data: Buffer): Promise<Res> => {
+const upload = async (persona: string, filename: string, data: Buffer, thumb?: Buffer): Promise<Res> => {
   const boundary = `----synthetic${randomBytes(8).toString('hex')}`;
-  const payload = Buffer.concat([
-    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`),
-    data,
-    Buffer.from(`\r\n--${boundary}--\r\n`),
-  ]);
+  const part = (name: string, fname: string, body: Buffer) => [Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${fname}"\r\nContent-Type: application/octet-stream\r\n\r\n`), body, Buffer.from('\r\n')];
+  const payload = Buffer.concat([...part('file', filename, data), ...(thumb ? part('thumb', 'thumb.jpg', thumb) : []), Buffer.from(`--${boundary}--\r\n`)]);
   const res = await app.inject({ method: 'POST', url: '/api/books/filebox', headers: { host: TEST_HOST, origin: ORIGIN, 'x-smm-csrf': '1', cookie: `${SESSION_COOKIE}=${persona}`, 'content-type': `multipart/form-data; boundary=${boundary}` }, payload });
   return { status: res.statusCode, json: res.json() };
 };
@@ -106,6 +103,23 @@ describe('証憑: putting files in and describing them', () => {
     expect((await call(VIEWER_B, 'GET', `/api/books/receipts/${item.file.id}`)).status).toBe(200);
     expect((await call(NOACCESS_D, 'GET', `/api/books/receipts/${item.file.id}`)).status).toBe(404);
     expect((await list('open')).counts.open).toBe(5);
+  });
+
+  it('keeps the small picture a screen sends with a photo, for the list', async () => {
+    on();
+    const withThumb = (await upload(VIEWER_B, 'big.png', demoReceiptPng(11), demoReceiptPng(12))).json.item as FileboxItemView;
+    expect(withThumb.thumbUrl).toBe(`/api/books/filebox/${withThumb.id}/thumb`);
+    const res = await app.inject({ method: 'GET', url: withThumb.thumbUrl!, headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=${VIEWER_B}` } });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('image/png');
+    expect(res.rawPayload.equals(demoReceiptPng(12))).toBe(true);
+    expect((await call(NOACCESS_D, 'GET', withThumb.thumbUrl!)).status).toBe(403);
+    const without = (await upload(VIEWER_B, 'plain.png', demoReceiptPng(13))).json.item as FileboxItemView;
+    expect(without.thumbUrl).toBeNull();
+    expect((await call(VIEWER_B, 'GET', `/api/books/filebox/${without.id}/thumb`)).status).toBe(404);
+    // A thumb that is not a picture, or too big, is refused with the file.
+    expect((await upload(VIEWER_B, 'c.png', demoReceiptPng(14), demoInvoicePdf(['X']))).status).toBe(422);
+    expect((await upload(VIEWER_B, 'd.png', demoReceiptPng(15), Buffer.concat([demoReceiptPng(16), Buffer.alloc(300 * 1024)]))).status).toBe(422);
   });
 
   it('lets whoever put a file in describe it; another file needs 会計の確定; an old screen gets 409', async () => {
@@ -244,5 +258,16 @@ describe('証憑: attaching to the single-entry book (版 2: transactions)', () 
     // Taken off on the transaction: back to the box.
     expect((await call(EDITOR_C, 'POST', `/api/books/receipts/${tape.file.id}/remove`)).json).toEqual({ removed: true, returnedToFilebox: true });
     expect(fileboxStore(books).item(tape.id)!.state).toBe('open');
+  });
+});
+
+describe('証憑: a file an earlier build wrote', () => {
+  it('adds the columns of the small picture when they are missing', async () => {
+    books.db.exec('ALTER TABLE filebox_items DROP COLUMN thumb_type');
+    books.db.exec('ALTER TABLE filebox_items DROP COLUMN thumb');
+    const files = fileboxStore(books);
+    const cols = (books.db.prepare('PRAGMA table_info(filebox_items)').all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toEqual(expect.arrayContaining(['thumb', 'thumb_type']));
+    expect(files.counts().all).toBe(5);
   });
 });

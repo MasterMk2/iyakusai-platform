@@ -1,5 +1,5 @@
 import multipart from '@fastify/multipart';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { BOOKS_LIMITS, JOURNAL_ID, receiptName, sniffReceiptType } from '../../../shared/books.js';
 import {
@@ -126,6 +126,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     partner: row.partner,
     memo: row.memo,
     file: { id: row.receipt_id, name: row.file_name, type: row.file_type, bytes: row.file_bytes },
+    thumbUrl: row.thumb_type ? `/api/books/filebox/${row.id}/thumb` : null,
     uploadedAt: row.created_at,
     uploadedByName: ctx.nameOf(row.created_by),
     attached: attachedOf(row),
@@ -172,15 +173,19 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
   });
 
   void app.register(async (scope) => {
-    await scope.register(multipart, { limits: { fileSize: BOOKS_LIMITS.receiptBytes, files: 1, fields: 0, parts: 1 } });
-    scope.post('/api/books/filebox', { bodyLimit: BOOKS_LIMITS.receiptBytes + 64 * 1024 }, async (request, reply) => {
+    // The file, and the small picture the screen made of a photo (thumb, optional).
+    await scope.register(multipart, { limits: { fileSize: BOOKS_LIMITS.receiptBytes, files: 2, fields: 0, parts: 2 } });
+    scope.post('/api/books/filebox', { bodyLimit: BOOKS_LIMITS.receiptBytes + FILEBOX_LIMITS.thumbBytes + 64 * 1024 }, async (request, reply) => {
       const user = viewer(request);
       if (!request.isMultipart()) throw new DomainError('validation', 'multipart/form-data の形式で送ってください。');
       let file: { name: string; data: Buffer } | null = null;
+      let thumbData: Buffer | null = null;
       try {
         for await (const part of request.parts()) {
-          if (part.type === 'file' && !file) file = { name: part.filename ?? '', data: await part.toBuffer() };
-          else if (part.type === 'file') await part.toBuffer();
+          if (part.type !== 'file') continue;
+          if (part.fieldname === 'thumb' && !thumbData) thumbData = await part.toBuffer();
+          else if (part.fieldname !== 'thumb' && !file) file = { name: part.filename ?? '', data: await part.toBuffer() };
+          else await part.toBuffer();
         }
       } catch (err) {
         const code = (err as { code?: unknown } | null)?.code;
@@ -190,10 +195,28 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
       if (!file || file.data.length === 0) throw new DomainError('validation', 'ファイルを選んでください。', { field: 'file' });
       const type = sniffReceiptType(file.data);
       if (!type) throw new DomainError('validation', '証憑は写真（JPEG・PNG・WebP）か PDF にしてください。', { field: 'file' });
-      const row = refusing(() => files.add({ name: receiptName(file.name, type), type, data: file.data }, null, user.id, deps.clock()));
+      let thumb: { data: Buffer; type: string } | null = null;
+      if (thumbData && thumbData.length > 0) {
+        const thumbType = sniffReceiptType(thumbData);
+        if (!thumbType || thumbType === 'application/pdf' || thumbData.length > FILEBOX_LIMITS.thumbBytes) throw new DomainError('validation', '一覧用の小さい画像が読み取れませんでした。もう一度入れてください。', { field: 'file' });
+        thumb = { data: thumbData, type: thumbType };
+      }
+      const row = refusing(() => files.add({ name: receiptName(file.name, type), type, data: file.data }, null, user.id, deps.clock(), thumb));
       ctx.changed();
       return reply.code(201).send({ item: view(row, user) });
     });
+  });
+
+  /** The list's small picture (about 30 KB). Every API answer is no-store (http/app.ts); that stays as it is. */
+  app.get('/api/books/filebox/:fileboxId/thumb', async (request, reply: FastifyReply) => {
+    viewer(request);
+    const { fileboxId } = deps.parse(fileboxParams, request.params);
+    const thumb = files.thumbOf(fileboxId);
+    if (!thumb) throw notFound();
+    reply.header('Content-Type', thumb.type);
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Content-Security-Policy', "default-src 'none'; sandbox");
+    return reply.send(thumb.data);
   });
 
   app.put('/api/books/filebox/:fileboxId', async (request) => {

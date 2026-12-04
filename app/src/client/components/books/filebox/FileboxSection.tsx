@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type DragEvent } from 'react';
 import { BOOKS_LIMITS, yen, type AccountView, type BooksMe, type BooksSettings, type BooksHistoryView, type JournalView } from '../../../../shared/books';
 import {
   FILEBOX_KIND_LABELS,
+  FILEBOX_LIMITS,
   FILEBOX_KINDS,
   FILEBOX_STATE_LABELS,
   FILEBOX_STATES,
@@ -52,7 +53,33 @@ function Thumb({ item, large = false }: { item: FileboxItemView; large?: boolean
       </span>
     );
   }
-  return <img src={fileUrl(item)} alt={large ? `${item.file.name}（証憑の写真）` : ''} loading="lazy" />;
+  return <img src={large ? fileUrl(item) : (item.thumbUrl ?? fileUrl(item))} alt={large ? `${item.file.name}（証憑の写真）` : ''} loading="lazy" />;
+}
+
+/**
+ * A small JPEG of a photo for the list (about 480px), made on this device: a phone's photo is a few MB, and the list
+ * of them was slow on a phone's line. Null when it cannot be made (a PDF, a picture the browser cannot read): the list
+ * then shows the file itself.
+ */
+async function thumbnailOf(file: File): Promise<Blob | null> {
+  if (!file.type.startsWith('image/') || typeof createImageBitmap !== 'function') return null;
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, FILEBOX_LIMITS.thumbPx / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const g = canvas.getContext('2d');
+    if (!g) return null;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.8));
+    return blob && blob.size <= FILEBOX_LIMITS.thumbBytes ? blob : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Puts the chosen or dropped files in, one request each, and says how it went per file. */
@@ -79,6 +106,8 @@ function useUpload(onDone: (first: FileboxItemView | null) => void) {
       try {
         const form = new FormData();
         form.append('file', f, f.name);
+        const thumb = await thumbnailOf(f);
+        if (thumb) form.append('thumb', thumb, 'thumb.jpg');
         const res = await apiForm<{ item: FileboxItemView }>('/api/books/filebox', form);
         first ??= res.item;
         added += 1;
