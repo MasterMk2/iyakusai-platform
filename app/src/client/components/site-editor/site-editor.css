@@ -182,7 +182,8 @@
 .site-edition-meta a { overflow-wrap: anywhere; }
 .site-edition-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .site-edition-actions button, .site-edition-actions .button { min-height: 36px; }
-button.site-manage-remove { color: var(--red); }
+/* 外す・消す: red text, over the secondary button's colour (the same weight of selector, loaded in either order). */
+.site-manage button.site-manage-remove { color: var(--red); }
 .site-edition-panel { margin: 8px 0 4px; padding: 4px 0 8px 12px; border-left: 3px solid var(--line); min-width: 0; }
 .site-last-switch { margin-top: 10px; }
 .site-last-switch p { margin: 0 0 6px; overflow-wrap: anywhere; }
