@@ -1,0 +1,115 @@
+/* 残高と予算・出納帳・未収未払・貸借対照表・期首と締め after the switch to the single-entry book (版 '2', P1-5,
+   2026-12-04). Built on books.css (.books-table, .books-report) and payments.css (.pay-head, .pay-form). Every tapped
+   control is 44px high on every pointer (the section is used on a phone in the office as much as on a PC). On a phone
+   the tables become lists (the label in front of each figure) instead of scrolling sideways; the cash book prints as a
+   paper 出納帳 (only the sheet, nothing of the app around it). */
+
+.ledger-rep { display: grid; gap: 4px; min-width: 0; }
+.ledger-rep button, .ledger-rep select, .ledger-rep input:not([type='checkbox']):not([type='radio']) { min-height: 44px; }
+.ledger-rep .books-report { overflow-x: visible; }
+.ledger-rep .books-report-head { max-width: 880px; }
+.ledger-rep .books-report-head h3 { margin: 0; }
+.ledger-rep-closed { margin: 0 0 4px; }
+
+/* The views of the section: tabs under the switch of 会計, a line under the one shown (not the switch's filled chips). */
+.ledger-rep-tabs { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 0 8px; border-bottom: 1px solid var(--line); }
+.ledger-rep-tabs button { min-height: 44px; padding: 6px 12px; background: transparent; color: var(--ink); border: 0; border-bottom: 3px solid transparent; border-radius: 0; font-weight: 400; }
+.ledger-rep-tabs button:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); border-color: transparent; border-bottom-color: var(--line); }
+.ledger-rep-tabs button[aria-pressed='true'], .ledger-rep-tabs button[aria-pressed='true']:hover:not(:disabled) { border-bottom-color: var(--blue-fill); font-weight: 700; color: var(--ink); }
+
+.ledger-rep-day { display: inline-grid; gap: 4px; font-size: 14px; font-weight: 700; }
+.ledger-rep-day input { font-weight: 400; }
+.ledger-rep-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
+.ledger-rep-tools select { max-width: 100%; }
+.ledger-rep-tools .books-inline-field { min-width: 0; }
+.ledger-rep-note { margin: 0; font-size: 14px; color: var(--muted); }
+.ledger-rep-warn { color: var(--amber); font-weight: 700; }
+.ledger-rep-ok { color: var(--green); font-weight: 700; }
+.ledger-rep-bad { color: var(--red); font-weight: 700; }
+.ledger-rep-sub { display: block; color: var(--muted); font-size: 14px; }
+.ledger-rep .books-table td .ledger-rep-sub { font-size: 14px; }
+.ledger-rep .ledger-rep-indent { padding-left: 20px; }
+.ledger-rep .ledger-rep-indent-2 { padding-left: 36px; color: var(--muted); }
+.ledger-rep .books-table tr.ledger-rep-group th { padding-top: 12px; font-weight: 700; }
+.ledger-rep-words { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 14px; }
+.ledger-rep-words dt { font-weight: 700; }
+.ledger-rep-words dd { margin: 0; color: var(--muted); }
+.ledger-rep-figures { margin: 0; display: grid; grid-template-columns: max-content max-content; gap: 4px 16px; font-size: 15px; }
+.ledger-rep-figures dt { color: var(--muted); }
+.ledger-rep-figures dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.ledger-rep details > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; }
+
+/* 期首と締め: one block an account, its form opened under it. */
+.ledger-rep-openings { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-width: 760px; }
+.ledger-rep-openings > li { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.ledger-rep-opening-head { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; justify-content: space-between; }
+.ledger-rep-opening-head > div { display: grid; gap: 0; min-width: 0; }
+.ledger-rep-opening-head strong { overflow-wrap: anywhere; }
+.ledger-rep .pay-form { max-width: 520px; }
+.ledger-rep .pay-form .hint { font-weight: 400; }
+.ledger-rep .pay-form .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ledger-rep-closing { display: grid; gap: 8px; max-width: 760px; padding: 12px 0; }
+.ledger-rep-closing p { margin: 0; }
+
+/* The cash book's sheet for paper: never on screen; printed alone while the 出納帳 is open. */
+.ledger-rep-print { display: none; }
+@media print {
+  html:has(> body > .ledger-rep-print), body:has(> .ledger-rep-print) { background: #fff !important; }
+  body:has(> .ledger-rep-print) > *:not(.ledger-rep-print) { display: none !important; }
+  .ledger-rep-print { display: block; color: #000; background: #fff; font-size: 10pt; }
+  .ledger-rep-print h1 { font-size: 14pt; margin: 0 0 2pt; }
+  .ledger-rep-print p { margin: 0 0 6pt; }
+  .ledger-rep-print table { width: 100%; border-collapse: collapse; }
+  .ledger-rep-print th, .ledger-rep-print td { border: 0.5pt solid #000; padding: 2pt 4pt; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .ledger-rep-print .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ledger-rep-print thead { display: table-header-group; }
+  .ledger-rep-print tr { break-inside: avoid; }
+}
+
+@media (max-width: 680px) {
+  .ledger-rep-tabs button { padding: 6px 10px; }
+  .ledger-rep-tools > * { flex: 1 1 100%; }
+  .ledger-rep-tools select, .ledger-rep-tools input { width: 100%; }
+  .ledger-rep-day { display: grid; }
+  .ledger-rep-figures { grid-template-columns: minmax(0, 1fr) max-content; }
+
+  /* A table as a list: each row a block, its name first, then each cell with its label in front. The selectors start
+     with .ledger-rep so they win over books.css (loaded after this file). */
+  .ledger-rep .ledger-rep-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ledger-rep .ledger-rep-stack, .ledger-rep .ledger-rep-stack tbody, .ledger-rep .ledger-rep-stack tfoot, .ledger-rep .ledger-rep-stack caption { display: block; }
+  .ledger-rep .ledger-rep-stack tr { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+  .ledger-rep .ledger-rep-stack tfoot tr { border-top: 1px solid var(--line); border-bottom: 0; }
+  .ledger-rep .ledger-rep-stack th, .ledger-rep .ledger-rep-stack td { display: block; padding: 0; border: 0; }
+  .ledger-rep .ledger-rep-stack td.num { display: flex; justify-content: space-between; gap: 12px; }
+  .ledger-rep .ledger-rep-stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; text-align: left; white-space: normal; }
+  .ledger-rep .ledger-rep-stack td[data-label]:not(.num)::before { margin-right: 8px; }
+  .ledger-rep .ledger-rep-stack td:empty { display: none; }
+
+  /* Several figures a row (予算・実績・残り, 年度の出入り): the name on its line, the figures side by side under it,
+     each with its label above it. */
+  .ledger-rep .ledger-rep-cols tr { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 8px; }
+  .ledger-rep .ledger-rep-cols.ledger-rep-cols-4 tr { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ledger-rep .ledger-rep-cols th { grid-column: 1 / -1; }
+  .ledger-rep .ledger-rep-cols td.num { display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 0; text-align: right; white-space: normal; }
+  .ledger-rep .ledger-rep-cols td.num::before { text-align: right; }
+
+  /* 未収・未払: the name and the amount on the first line, when, which 科目 and where it is kept under it. */
+  .ledger-rep .ledger-rep-open-table tr { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+  .ledger-rep .ledger-rep-open-table th { grid-column: 1; grid-row: 1; }
+  .ledger-rep .ledger-rep-open-table td.num { grid-column: 2; grid-row: 1; display: block; font-weight: 700; }
+  .ledger-rep .ledger-rep-open-table td.num::before { content: none; }
+  .ledger-rep .ledger-rep-open-table td:not(.num) { grid-column: 1 / -1; font-size: 14px; }
+
+  /* The cash book on a phone: day and number with the balance after it, then what it was with the money in or out. */
+  .ledger-rep .ledger-rep-cashbook tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'date balance' 'what change'; column-gap: 12px; }
+  .ledger-rep .ledger-rep-cashbook td.cb-date { grid-area: date; }
+  .ledger-rep .ledger-rep-cashbook td.cb-what { grid-area: what; }
+  .ledger-rep .ledger-rep-cashbook td.cb-change { grid-area: change; align-self: end; display: block; text-align: right; }
+  .ledger-rep .ledger-rep-cashbook td.cb-balance { grid-area: balance; display: block; text-align: right; font-weight: 700; }
+  .ledger-rep .ledger-rep-cashbook td.cb-change::before, .ledger-rep .ledger-rep-cashbook td.cb-balance::before { content: attr(data-label) ' '; font-weight: 400; }
+  .ledger-rep .ledger-rep-cashbook td.cb-change:empty { display: none; }
+  /* The totals: one line each (both money in and out are there). */
+  .ledger-rep .ledger-rep-cashbook tfoot tr { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
+  .ledger-rep .ledger-rep-cashbook tfoot td.cb-change, .ledger-rep .ledger-rep-cashbook tfoot td.cb-balance { grid-area: auto; display: flex; justify-content: space-between; gap: 12px; }
+  .ledger-rep .ledger-rep-cashbook tfoot td.cb-change::before, .ledger-rep .ledger-rep-cashbook tfoot td.cb-balance::before { content: attr(data-label); }
+}

@@ -4,7 +4,9 @@
 
 import type { MessageDueView, ThreadDueView } from './mailDue.js';
 
-export const HANDLING_STATUSES = ['unhandled', 'in_progress', 'on_hold', 'done'] as const;
+export const HANDLING_STATUSES = ['unhandled', 'in_progress', 'on_hold', 'done', 'not_needed'] as const;
+/** 完了 and 対応不要 (2026-12-04: nothing to decide or answer) both close a mail: no deadline is overdue on them. */
+export const CLOSED_STATUSES: readonly HandlingStatus[] = ['done', 'not_needed'];
 export type HandlingStatus = (typeof HANDLING_STATUSES)[number];
 
 export const STATUS_LABELS: Record<HandlingStatus, string> = {
@@ -12,6 +14,7 @@ export const STATUS_LABELS: Record<HandlingStatus, string> = {
   in_progress: '対応中',
   on_hold: '保留',
   done: '完了',
+  not_needed: '対応不要',
 };
 
 export type AccessLevel = 'none' | 'read' | 'edit';
