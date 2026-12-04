@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FileboxIngestConfig } from './filebox/ingest-config.js';
 import type { AccountView, BooksHistoryView } from '../../shared/books.js';
 import type { AccountingPermission } from '../../shared/payments.js';
 import type { ContactRouteDeps } from '../contacts/routes.js';
@@ -25,6 +26,10 @@ export interface BooksRouteDeps extends ContactRouteDeps {
   permissionsOf: (user: User) => AccountingPermission[];
   /** The key of the members' refund accounts (books-refund.json, 立替精算 A); absent or null: they cannot be saved or read. */
   refundKey?: Buffer | null;
+  /** The keys of the 証憑 intake (books-filebox-ingest.json, 2026-12-04); absent or null: its routes do not exist. */
+  fileboxIngest?: FileboxIngestConfig | null;
+  /** The request came through the trusted reverse proxy (from the internet): the internal routes answer 404. */
+  fromTrustedProxy?: (request: FastifyRequest) => boolean;
 }
 
 export interface BooksRouteContext {
