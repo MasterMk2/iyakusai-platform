@@ -234,6 +234,8 @@ export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[
     ...plan.mismatches.flatMap((m) => m.candidates ?? []),
     ...plan.pairs.flatMap((p) => [p.settlementRef, ...p.itemRefs]),
     ...plan.items.map((it) => it.ref),
+    // A settlement decided as a plain 収入・支出 is no longer a mismatch: the screen still shows its journal (P1-PV).
+    ...decisions.decisions.flatMap((d) => (d.kind === 'openingItem' ? [] : [d.settlementRef])),
   ]);
   const journals: Record<string, OldJournal> = {};
   for (const j of source.input.journals) if (shown.has(j.ref)) journals[j.ref] = j;
