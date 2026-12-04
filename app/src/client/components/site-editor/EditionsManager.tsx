@@ -21,7 +21,7 @@ import {
   type SiteSettingKey,
   type SiteSettings,
 } from '../../../shared/site-editions-manage';
-import { dayOf, readEditionsState, rewroteOf, sendToEditor, settle, timeOf, useAlive } from './editionsApi';
+import { dayOf, readEditionsState, rewroteOf, sendToEditor, settle, timeOf, unservedNotice, useAlive, type Notice } from './editionsApi';
 import { SwitchPanel } from './SwitchPanel';
 import { ThemePanel } from './ThemePanel';
 import { TypesPanel } from './TypesPanel';
@@ -34,15 +34,6 @@ import { TypesPanel } from './TypesPanel';
 
 export type PanelKind = 'settings' | 'theme' | 'types' | 'switch' | 'remove';
 type Open = { kind: PanelKind; id: string } | { kind: 'create' } | { kind: 'undo' } | null;
-
-/** A line under the heading after a change: what happened, and what to do next. */
-export interface Notice {
-  text: string;
-  tone: 'ok' | 'error' | 'warning';
-  /** The edition just made, to work on it at once. */
-  pick?: string;
-  details?: string[];
-}
 
 export function EditionsManager({ answer, onChanged, onPick }: { answer: unknown; onChanged: () => void; onPick: (id: string) => void }) {
   // null: the editor's server keeps no editions yet (its list is 404): the first one is made with a name for today's.
@@ -388,7 +379,7 @@ const LANG_CHOICES: [string, string][] = [
 ];
 
 function SettingsPanel({ edition, onDirty, onDone }: { edition: SiteEditionRow; onDirty: (d: boolean) => void; onDone: (n: Notice | null, changed: boolean) => void }) {
-  const [loaded, setLoaded] = useState<{ settings: SiteSettings; fromEnvironment: boolean } | null>(null);
+  const [loaded, setLoaded] = useState<{ settings: SiteSettings; fromEnvironment: boolean; problem: string | null } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState<SiteSettings | null>(null);
   const [asking, setAsking] = useState(false);
@@ -404,7 +395,7 @@ function SettingsPanel({ edition, onDirty, onDone }: { edition: SiteEditionRow; 
       if (stop) return;
       if (r.status === 200 && r.answer) {
         const settings = siteSettingsOf(r.answer.settings);
-        setLoaded({ settings, fromEnvironment: r.answer.fromEnvironment === true });
+        setLoaded({ settings, fromEnvironment: r.answer.fromEnvironment === true, problem: typeof r.answer.problem === 'string' ? r.answer.problem : null });
         setDraft(settings);
         setLoadError(null);
       } else setLoadError(siteManageRefusal(r.answer, '設定を読み込めませんでした。'));
@@ -427,7 +418,7 @@ function SettingsPanel({ edition, onDirty, onDone }: { edition: SiteEditionRow; 
     );
   if (!loaded || !draft) return <p className="status loading">設定を読み込んでいます…</p>;
   const readOnly = loaded.fromEnvironment || edition.state === 'past';
-  const problems = siteSettingsProblems(draft);
+  const problems = siteSettingsProblems(draft, loaded.settings);
   const set = (k: SiteSettingKey, v: string) => setDraft({ ...draft, [k]: v });
   const err = (k: SiteSettingKey) => (problems[k] ? <span className="site-field-error">{problems[k]}</span> : null);
 
@@ -441,7 +432,7 @@ function SettingsPanel({ edition, onDirty, onDone }: { edition: SiteEditionRow; 
     const rewrote = (n: number | null) => (n === null ? '' : `公開したページ ${n} 件を書き直しました。`);
     if (r.status === 200 && r.answer?.ok) {
       setBusy(false);
-      onDone({ text: `「${edition.label}」の設定を保存しました。${rewrote(rewroteOf(r.answer))}`, tone: 'ok' }, true);
+      onDone(unservedNotice(r.answer, edition.label) ?? { text: `「${edition.label}」の設定を保存しました。${rewrote(rewroteOf(r.answer))}`, tone: 'ok' }, true);
       return;
     }
     if (!r.lost) {
@@ -479,6 +470,11 @@ function SettingsPanel({ edition, onDirty, onDone }: { edition: SiteEditionRow; 
         </p>
       )}
       {!loaded.fromEnvironment && edition.state === 'past' && <p className="status info">過去のサイトは直せません。</p>}
+      {loaded.problem && (
+        <p className="status warning" data-testid="site-settings-problem">
+          この年のサイトの設定ファイルに誤りがあり、今はこのサイトを開けません（{loaded.problem}）。直して保存すると置き換えます。
+        </p>
+      )}
       <fieldset className="site-form-group" disabled={readOnly || busy}>
         <legend className="sr-only">サイトの設定</legend>
         <label className="site-field">
@@ -515,6 +511,9 @@ function SettingsPanel({ edition, onDirty, onDone }: { edition: SiteEditionRow; 
         <label className="site-field">
           ブログの名前（空ならブログなし）
           <input value={draft.blogTitle} onChange={(ev) => set('blogTitle', ev.target.value)} data-testid="site-settings-blog" />
+          {loaded.settings.blogTitle === '' && draft.blogTitle !== '' && !problems.blogTitle && (
+            <span className="hint">ブログを付けられるのは、記事になるページ（書き出し先の無いページ）が無いときだけです。あれば保存のときに断られます。</span>
+          )}
           {err('blogTitle')}
         </label>
         <label className="site-field">
@@ -650,6 +649,9 @@ interface UndoLook {
   problems: ReturnType<typeof siteSwitchProblemsOf>;
   back: number;
   stay: number;
+  /** The pages that send on to the past folder that taking back takes away, and the files taken off the root it puts back. */
+  stubs: number;
+  retired: string[];
 }
 
 function UndoPanel({ last, labelOf, onDone, onCancel }: { last: SiteLastSwitch; labelOf: (id: string) => string; onDone: (n: Notice | null, changed: boolean) => void; onCancel: () => void }) {
@@ -667,6 +669,8 @@ function UndoPanel({ last, labelOf, onDone, onCancel }: { last: SiteLastSwitch; 
     problems: siteSwitchProblemsOf(a.problems),
     back: Array.isArray(a.postsBack) ? a.postsBack.length : 0,
     stay: Array.isArray(a.postsStay) ? a.postsStay.length : 0,
+    stubs: a.stubs && typeof a.stubs === 'object' && typeof (a.stubs as { count?: unknown }).count === 'number' ? (a.stubs as { count: number }).count : 0,
+    retired: Array.isArray(a.retired) ? a.retired.filter((x): x is string => typeof x === 'string') : [],
   });
 
   useEffect(() => {
@@ -688,8 +692,15 @@ function UndoPanel({ last, labelOf, onDone, onCancel }: { last: SiteLastSwitch; 
     const r = await sendToEditor('POST', '/api/editions/undo-switch', {});
     if (r.status === 200 && r.answer?.ok) {
       setBusy(false);
-      const left = Array.isArray(r.answer.leftInArchive) ? r.answer.leftInArchive.filter((x): x is string => typeof x === 'string') : [];
-      onDone(left.length > 0 ? { ...undone, text: `${undone.text} 過去のフォルダ ${last.archivePath}/ には、入れ替えで書いたもの以外のファイルが残っています（下の一覧）。`, details: left } : undone, true);
+      const a = r.answer;
+      const list = (k: string) => (Array.isArray(a[k]) ? (a[k] as unknown[]).filter((x): x is string => typeof x === 'string') : []);
+      const left = list('leftInArchive');
+      const details = [
+        typeof a.stubsRemoved === 'number' && a.stubsRemoved > 0 ? `案内ページ ${a.stubsRemoved} 件を消しました。` : null,
+        list('retiredBack').length > 0 ? `根から外したファイル ${list('retiredBack').length} 件を根に戻しました。` : null,
+        ...(left.length > 0 ? [`過去のフォルダ ${last.archivePath}/ に、入れ替えで書いたもの以外のファイルが残っています：${left.join('、')}`] : []),
+      ].filter((x): x is string => x !== null);
+      onDone({ ...undone, details }, true);
       return;
     }
     if (!r.lost) {
@@ -748,6 +759,8 @@ function UndoPanel({ last, labelOf, onDone, onCancel }: { last: SiteLastSwitch; 
           <ul className="site-manage-details">
             <li>ブログの記事 {look.back} 件を「{from}」へ戻します（入れ替えのあとに書いた記事も戻ります）。</li>
             {look.stay > 0 && <li>準備中から残した記事 {look.stay} 件は「{to}」に残ります。</li>}
+            {look.stubs > 0 && <li>入れ替えで置いた案内ページ {look.stubs} 件を消し、前にあった案内ページは戻します。</li>}
+            {look.retired.length > 0 && <li>入れ替えで根から外したファイル {look.retired.length} 件（{look.retired.slice(0, 3).join('、')}{look.retired.length > 3 ? ' ほか' : ''}）を根に戻します。</li>}
           </ul>
           {look.problems.length > 0 && (
             <div className="status error" role="alert">

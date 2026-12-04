@@ -12,7 +12,7 @@ import {
   type SiteTheme,
   type SiteThemeField,
 } from '../../../shared/site-editions-manage';
-import { readEditionsState, rewroteOf, sendToEditor, settle, useAlive } from './editionsApi';
+import { readEditionsState, rewroteOf, sendToEditor, settle, unservedNotice, useAlive } from './editionsApi';
 
 // テーマ (v1 §3.4, §4.2): the edition's colours, sizes, looks chosen by name and the sizes of square logos, as a form.
 // The theme file is replaced whole, so the form changes only the fields it shows and keeps everything else as read:
@@ -22,6 +22,8 @@ interface Loaded {
   theme: SiteTheme | null;
   hash: string | null;
   defaults: SiteTheme;
+  /** The theme file cannot be read (it is not JSON): the default is shown, and saving replaces it. */
+  problem: string | null;
 }
 
 export function ThemePanel({ edition, onDirty, onClose }: { edition: SiteEditionRow; onDirty: (d: boolean) => void; onClose: () => void }) {
@@ -43,7 +45,7 @@ export function ThemePanel({ edition, onDirty, onClose }: { edition: SiteEdition
       const a = r.answer;
       if (r.status === 200 && a && a.default && typeof a.default === 'object') {
         const theme = a.theme && typeof a.theme === 'object' ? (a.theme as SiteTheme) : null;
-        setLoaded({ theme, hash: typeof a.hash === 'string' ? a.hash : null, defaults: a.default as SiteTheme });
+        setLoaded({ theme, hash: typeof a.hash === 'string' ? a.hash : null, defaults: a.default as SiteTheme, problem: typeof a.problem === 'string' ? a.problem : null });
         setDraft(structuredClone(theme ?? (a.default as SiteTheme)));
         setLoadError(null);
       } else setLoadError(siteManageRefusal(a, 'テーマを読み込めませんでした。'));
@@ -80,14 +82,15 @@ export function ThemePanel({ edition, onDirty, onClose }: { edition: SiteEdition
     const r = await sendToEditor('POST', `/api/editions/${edition.id}/theme`, { theme, expectedHash: loaded.hash });
     const savedWords = (n: number | null) => `${theme === null ? '既定のテーマに戻しました。' : 'テーマを保存しました。'}${n === null ? '' : `公開したページ ${n} 件を書き直しました。`}`;
     const reloadWith = (t: SiteTheme | null, hash: string | null) => {
-      setLoaded({ ...loaded, theme: t, hash });
+      setLoaded({ ...loaded, theme: t, hash, problem: null });
       setDraft(structuredClone(t ?? loaded.defaults));
     };
     if (r.status === 200 && r.answer?.ok) {
       setBusy(false);
       const t = r.answer.theme && typeof r.answer.theme === 'object' ? (r.answer.theme as SiteTheme) : null;
       reloadWith(t, typeof r.answer.hash === 'string' ? r.answer.hash : null);
-      setResult({ text: savedWords(rewroteOf(r.answer)), ok: true });
+      const unserved = unservedNotice(r.answer, edition.label);
+      setResult(unserved ? { text: unserved.text, ok: false } : { text: savedWords(rewroteOf(r.answer)), ok: true });
       return;
     }
     if (!r.lost) {
@@ -177,6 +180,11 @@ export function ThemePanel({ edition, onDirty, onClose }: { edition: SiteEdition
         書体（本文と見出しの文字の形）は、この画面ではなく「書体」で選びます。
       </p>
       {readOnly && <p className="status info">過去のサイトは直せません。</p>}
+      {loaded.problem && (
+        <p className="status warning" data-testid="site-theme-problem">
+          このサイトのテーマのファイルが読めません（{loaded.problem}）。既定のテーマを出しています。保存すると置き換えます。
+        </p>
+      )}
       <fieldset className="site-form-group" disabled={readOnly || busy}>
         <legend className="sr-only">テーマ</legend>
         {SITE_THEME_GROUPS.map((g) => (

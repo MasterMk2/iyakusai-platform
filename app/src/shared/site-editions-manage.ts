@@ -146,10 +146,12 @@ export function siteManageRefusal(answer: SiteManageAnswer | null | undefined, f
   const reason = answer?.reason;
   const message = typeof answer?.message === 'string' && answer.message !== '' ? answer.message : null;
   if (reason === 'forbidden' || reason === 'unauthenticated') return message ?? fallback;
+  // A path that cannot be taken off the root is refused before the look (422 retire-path, WebGenEngine #67), with it.
+  if (reason === 'retire-path') return siteSwitchProblemWords({ reason, ...(message ? { message } : {}), ...(typeof answer?.path === 'string' ? { path: answer.path } : {}) });
   const words = reason ? REASONS[reason] : undefined;
   if (!words) return message ?? fallback;
   // The server's detail where the words say only what kind of problem it is.
-  if ((reason === 'site-settings' || reason === 'theme-invalid' || reason === 'types-invalid') && message) return `${words}（${answer?.key ? `${answer.key}：` : ''}${message}）`;
+  if ((reason === 'site-settings' || reason === 'theme-invalid' || reason === 'types-invalid' || reason === 'storage') && message) return `${words}（${answer?.key ? `${answer.key}：` : ''}${message}）`;
   return words;
 }
 
@@ -189,6 +191,8 @@ export function siteSwitchProblemWords(p: SiteSwitchProblem): string {
       return p.id ? `記事${id}が「残す」と「消す」の両方になっています。` : '準備中のサイトの記事を、1 件ずつ「残す」か「消す」か選んでください。';
     case 'post-conflict':
       return `記事${id}と同じ id のページが、もう一方のサイトにあります。システム課に知らせてください。`;
+    case 'retired-missing':
+      return `入れ替えで根から外したファイル${path}の控えがサーバーに無いため、根に戻せません。システム課に知らせてください。`;
     case 'edition-unserved':
       return 'サーバーの設定に誤りがあり、年のサイトを開けません。システム課に知らせてください。';
     case 'not-a-site':
@@ -393,13 +397,22 @@ export function siteSettingsOf(value: unknown): SiteSettings {
 
 const SHARED = /^(?:\/[^\s"<>]*|https?:\/\/[^\s"<>]+)$/;
 
-/** The first problem of the settings, by the rules WebGenEngine reads them with (Editions::checkSettings), or none. */
-export function siteSettingsProblems(s: SiteSettings): Partial<Record<SiteSettingKey, string>> {
+/**
+ * The problems of the settings, by the rules WebGenEngine reads them with (Editions::checkSettings), or none. Against the
+ * settings as read ($before), also what WebGenEngine refuses because the kind of site would change (#67): a name given
+ * or taken away, a blog's name taken away. A blog's name given to a site is let through (the editor's server allows it
+ * only while no page would become a post, which it alone can tell).
+ */
+export function siteSettingsProblems(s: SiteSettings, before?: SiteSettings): Partial<Record<SiteSettingKey, string>> {
   const out: Partial<Record<SiteSettingKey, string>> = {};
   const oneLine = (v: string, max: number) => [...v].length <= max && !CONTROL.test(v);
-  if (s.name === '') out.name = 'サイトの名前を入れてください。';
+  if (before && before.name === '') {
+    // A blog alone (no name) stays one.
+    if (s.name !== '') out.name = 'このサイトはブログだけの形なので、サイトの名前は付けられません（サイトの種類が変わるため）。';
+  } else if (s.name === '') out.name = before ? 'サイトの名前は空にできません（サイトの種類が変わるため）。' : 'サイトの名前を入れてください。';
   else if (!oneLine(s.name, 120)) out.name = '1 行で 120 文字までにしてください。';
-  if (s.blogTitle !== '' && !oneLine(s.blogTitle, 120)) out.blogTitle = '1 行で 120 文字までにしてください。';
+  if (before && before.blogTitle !== '' && s.blogTitle === '') out.blogTitle = 'ブログの名前は空にできません（サイトの種類が変わるため）。';
+  else if (s.blogTitle !== '' && !oneLine(s.blogTitle, 120)) out.blogTitle = '1 行で 120 文字までにしてください。';
   if (s.langs !== '' && s.langs !== 'ja,en' && s.langs !== 'en,ja') out.langs = '言語は「日本語だけ」「日本語と英語」「英語と日本語」から選んでください。';
   if (s.nameEn !== '' && !oneLine(s.nameEn, 120)) out.nameEn = '1 行で 120 文字までにしてください。';
   if (s.nameJa !== '' && !oneLine(s.nameJa, 120)) out.nameJa = '1 行で 120 文字までにしてください。';
@@ -794,8 +807,15 @@ export function siteTypesAffectedOf(value: unknown): SiteTypesAffected[] {
   });
 }
 
+/**
+ * What saving does to the things (WebGenEngine #67): a type taken away takes its things off every page and the editor's
+ * lists (kept, back with the type); a thing that no longer fits stays on the pages as published, but cannot be saved or
+ * published again until it is mended.
+ */
 export function siteTypesAffectedWords(a: SiteTypesAffected): string {
-  return a.reason === 'removed' ? `「${a.label}」の型を消すので、その ${a.items} 件がページに出なくなります。` : `「${a.label}」の ${a.items} 件が新しい項目に合わなくなり、ページに出なくなります。`;
+  return a.reason === 'removed'
+    ? `「${a.label}」の型を消すので、その ${a.items} 件はページにもエディタの一覧にも出なくなります（件は消えず、型を戻せば戻ります）。`
+    : `「${a.label}」の ${a.items} 件が新しい項目に合わなくなります。公開中のものはページに出たままですが、直すまで保存も公開もし直せません。`;
 }
 
 /** A line of text the editor's server takes (one line, $max characters at most), or what is wrong with it. */

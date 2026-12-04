@@ -163,7 +163,7 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
       e.switchedAt = live.switchedAt;
       w.lastSwitch = { n: (w.lastSwitch?.n ?? 0) + 1, from: live.id, to: e.id, archivePath: String(body.archivePath), at: live.switchedAt, undone: false, undoneAt: null };
       if (w.loseSwitch) return respond({ wge: 1, ok: false, reason: 'unavailable', message: 'Webサイトの編集サーバーにつながりません。' }, 502);
-      return respond({ ok: true, editions: w.editions, from: live.id, to: e.id, archive: report.archive, moved: ['20261101-a1b2'], kept: keep, dropped: drop, removed: [], copied: body.copy ?? [], backups: {} });
+      return respond({ wge: 1, ok: true, editions: w.editions, n: w.lastSwitch.n, from: live.id, to: e.id, archive: report.archive, moved: ['20261101-a1b2'], kept: keep, dropped: drop, removed: [], copied: body.copy ?? [], retired: body.retire ?? [], stubs: report.stubs, backups: {} });
     }
     switch (key) {
       case 'GET /api/session':
@@ -201,7 +201,7 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
       case 'POST /site-editor/api/editions/undo-switch': {
         const last = w.lastSwitch;
         if (!last || last.undone) return respond({ wge: 1, ok: false, reason: 'nothing-to-undo' }, 409);
-        const report = { wge: 1, ok: true, ready: true, switch: { at: last.at, from: last.from, to: last.to, archivePath: last.archivePath }, problems: [], postsBack: ['20261101-a1b2', '20261201-c3d4'], postsStay: [] };
+        const report = { wge: 1, ok: true, ready: true, switch: { n: last.n, at: last.at, from: last.from, to: last.to, archivePath: last.archivePath }, problems: [], postsBack: ['20261101-a1b2', '20261201-c3d4'], postsStay: [], stubs: { count: 2, sample: ['old.html', 'en/old.html'] }, retired: ['logo-check.html'] };
         if (body.dryRun === true) return respond(report);
         const from = w.editions.find((x) => x.id === last.from)!;
         const to = w.editions.find((x) => x.id === last.to)!;
@@ -209,7 +209,7 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
         delete from.archivePath;
         to.state = 'preparing';
         w.lastSwitch = { ...last, undone: true, undoneAt: Date.parse('2026-12-05T02:00:00Z') };
-        return respond({ wge: 1, ok: true, editions: w.editions, live: from.id, prepared: to.id, postsBack: report.postsBack, backups: {} });
+        return respond({ wge: 1, ok: true, editions: w.editions, live: from.id, prepared: to.id, postsBack: report.postsBack, stubsRemoved: 2, retiredBack: ['logo-check.html'], backups: {} });
       }
       default: {
         // The lists of the tab (each edition's pages and deleted posts).
@@ -311,13 +311,17 @@ test('the settings: the first site\'s are the server\'s and read only; next year
   await expect(page.getByTestId('site-manage-panel-settings')).toHaveCount(1);
   await expect(page.getByTestId('site-settings-name')).toHaveValue('合成の祭 2027');
   await page.getByTestId('site-settings-name').fill('');
-  await expect(page.getByTestId('site-manage-panel-settings')).toContainText('サイトの名前を入れてください。');
+  await expect(page.getByTestId('site-manage-panel-settings')).toContainText('サイトの名前は空にできません（サイトの種類が変わるため）。');
   await expect(page.getByTestId('site-settings-save')).toBeDisabled();
   await page.getByTestId('site-settings-name').fill('合成の祭 2027 改');
+  // The kind of site stays (WebGenEngine #67): a blog's name is not taken away.
   await page.getByTestId('site-settings-blog').fill('');
+  await expect(page.getByTestId('site-manage-panel-settings')).toContainText('ブログの名前は空にできません');
+  await expect(page.getByTestId('site-settings-save')).toBeDisabled();
+  await page.getByTestId('site-settings-blog').fill('合成のブログ 2027');
   await page.getByTestId('site-settings-save').click();
   await expect(page.getByTestId('site-manage-notice')).toContainText('「合成 2027 年のサイト」の設定を保存しました。公開したページ 3 件を書き直しました。');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/settings').map((s) => s.body)).toEqual([{ settings: { ...SETTINGS_2026, name: '合成の祭 2027 改', blogTitle: '' } }]);
+  expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/settings').map((s) => s.body)).toEqual([{ settings: { ...SETTINGS_2026, name: '合成の祭 2027 改', blogTitle: '合成のブログ 2027' } }]);
 });
 
 test('the theme of the live site: a colour changed, asked first, saved with the fonts as they were', async ({ page }) => {
@@ -360,7 +364,7 @@ test('the data types: a field added, what would leave the pages shown first, the
   await expect(page.getByTestId('site-types-save')).toBeDisabled();
   await added.getByTestId('site-field-values').fill('野外\n体育館\n');
   await page.getByTestId('site-types-save').click();
-  await expect(page.getByTestId('site-types-confirm')).toContainText('「合成の出展」の 2 件が新しい項目に合わなくなり、ページに出なくなります。');
+  await expect(page.getByTestId('site-types-confirm')).toContainText('「合成の出展」の 2 件が新しい項目に合わなくなります。公開中のものはページに出たままですが、直すまで保存も公開もし直せません。');
   const dry = sentTo(w, 'POST', '/site-editor/api/editions/2027/types');
   expect(dry).toHaveLength(1);
   expect((dry[0]!.body as { dryRun: boolean }).dryRun).toBe(true);
@@ -410,14 +414,40 @@ test('the switch: looked at, each post chosen, looked at again, the name tag typ
   await expect(page.getByTestId('site-last-switch')).toContainText('「合成 2026 年のサイト」から「合成 2027 年のサイト」へ入れ替えました');
 });
 
+test('the switch answered: what was moved, taken off the root and sent on is said', async ({ page }) => {
+  const w = world();
+  await open(page, w);
+  await row(page, '2027').getByTestId('site-manage-switch').click();
+  await page.getByTestId('site-switch-preview').click();
+  await page.locator('[data-testid="site-switch-post"][data-post="20270101-a1b2"]').getByLabel('消す（削除した記事へ）').check();
+  await page.getByTestId('site-switch-path').fill('logo-check.html');
+  await page.getByTestId('site-switch-path-add').click();
+  await page.locator('[data-testid="site-switch-file"][data-path="logo-check.html"]').getByLabel('根から外す（写してから消す）').check();
+  await page.getByTestId('site-switch-preview').click();
+  await page.getByTestId('site-switch-confirm').fill('合成 2027 年のサイト');
+  await page.getByTestId('site-switch-submit').click();
+  const notice = page.getByTestId('site-manage-notice');
+  await expect(notice).toContainText('入れ替えました。');
+  await expect(notice).not.toContainText('一覧を読み直して');
+  await expect(notice).toContainText('ブログの記事 1 件を新しい公開中へ移しました。');
+  await expect(notice).toContainText('準備中の記事 1 件を消しました');
+  await expect(notice).toContainText('根から外したファイル：logo-check.html');
+  await expect(notice).toContainText('案内ページを 3 件置きました');
+  expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/switch').map((x) => x.body)).toEqual([{ archivePath: '2026', copy: [], retire: ['logo-check.html'], keepPosts: [], dropPosts: ['20270101-a1b2'] }]);
+});
+
 test('taking the last switch back: looked at first, then done', async ({ page }) => {
   const w = world({ lastSwitch: true });
   await open(page, w);
   await page.getByTestId('site-manage-undo').click();
   await expect(page.getByTestId('site-undo-look')).toContainText('ブログの記事 2 件を「合成 2025 年のサイト」へ戻します');
+  await expect(page.getByTestId('site-undo-look')).toContainText('案内ページ 2 件を消し');
+  await expect(page.getByTestId('site-undo-look')).toContainText('根から外したファイル 1 件（logo-check.html）を根に戻します');
   expect(sentTo(w, 'POST', '/site-editor/api/editions/undo-switch').map((s) => s.body)).toEqual([{ dryRun: true }]);
   await page.getByTestId('site-undo-submit').click();
   await expect(page.getByTestId('site-manage-notice')).toContainText('入れ替えを取り消しました。公開中は「合成 2025 年のサイト」に戻り');
+  await expect(page.getByTestId('site-manage-notice')).toContainText('案内ページ 2 件を消しました。');
+  await expect(page.getByTestId('site-manage-notice')).toContainText('根から外したファイル 1 件を根に戻しました。');
   expect(sentTo(w, 'POST', '/site-editor/api/editions/undo-switch').map((s) => s.body)).toEqual([{ dryRun: true }, {}]);
   await expect(row(page, '2025')).toContainText('公開中');
   await expect(page.getByTestId('site-last-switch')).toHaveCount(0);

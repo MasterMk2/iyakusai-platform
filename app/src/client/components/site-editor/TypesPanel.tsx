@@ -21,7 +21,7 @@ import {
   type SiteTypes,
   type SiteTypesAffected,
 } from '../../../shared/site-editions-manage';
-import { readEditionsState, rewroteOf, sendToEditor, settle, useAlive } from './editionsApi';
+import { readEditionsState, rewroteOf, sendToEditor, settle, unservedNotice, useAlive } from './editionsApi';
 
 // データの型 (v1 §3.5, §4.2; WebGenEngine's data.md §2): the kinds of things the site lists (出展, 協賛, …), each with its
 // fields, the field its list is titled by, the order and the card. The declaration is replaced whole, so the form keeps
@@ -32,6 +32,8 @@ interface Loaded {
   types: unknown;
   hash: string | null;
   pluginTypes: { id: string; label: string; plugin: string }[];
+  /** types.json cannot be read, or is not of the form: said, and saving replaces it. */
+  problem: string | null;
 }
 
 export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEditionRow; onDirty: (d: boolean) => void; onClose: () => void }) {
@@ -57,7 +59,7 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
         const pluginTypes = Array.isArray(a.pluginTypes)
           ? a.pluginTypes.flatMap((p) => (p && typeof p === 'object' && typeof (p as { id?: unknown }).id === 'string' ? [{ id: (p as { id: string }).id, label: String((p as { label?: unknown }).label ?? (p as { id: string }).id), plugin: String((p as { plugin?: unknown }).plugin ?? '') }] : []))
           : [];
-        setLoaded({ types: a.types ?? null, hash: typeof a.hash === 'string' ? a.hash : null, pluginTypes });
+        setLoaded({ types: a.types ?? null, hash: typeof a.hash === 'string' ? a.hash : null, pluginTypes, problem: typeof a.problem === 'string' ? a.problem : null });
         setDraft(siteTypesDraftOf(a.types));
         setValueText({});
         setSel(0);
@@ -112,7 +114,7 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
     const sent = siteTypesToSend(draft);
     const r = await sendToEditor('POST', `/api/editions/${edition.id}/types`, { types: sent, expectedHash: loaded.hash });
     const reloadWith = (types: unknown, hash: string | null) => {
-      setLoaded({ ...loaded, types, hash });
+      setLoaded({ ...loaded, types, hash, problem: null });
       setDraft(siteTypesDraftOf(types));
       setValueText({});
     };
@@ -120,7 +122,8 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
       setBusy(false);
       reloadWith(r.answer.types ?? null, typeof r.answer.hash === 'string' ? r.answer.hash : null);
       const n = rewroteOf(r.answer);
-      setResult({ text: `データの型を保存しました。${n === null ? '' : `公開したページ ${n} 件を書き直しました。`}`, ok: true });
+      const unserved = unservedNotice(r.answer, edition.label);
+      setResult(unserved ? { text: unserved.text, ok: false } : { text: `データの型を保存しました。${n === null ? '' : `公開したページ ${n} 件を書き直しました。`}`, ok: true });
       return;
     }
     if (!r.lost) {
@@ -427,6 +430,11 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
       <h4>データの型（一覧の項目）</h4>
       <p className="hint">協賛・出展など、サイトで一覧にするものの型です。項目の id と型の id は、作ったあとは変えられません（中身がその名前で保存されているため）。保存する前に、ページに出なくなる件が無いかを確かめます。</p>
       {readOnly && <p className="status info">過去のサイトは直せません。</p>}
+      {loaded.problem && (
+        <p className="status warning" data-testid="site-types-problem">
+          このサイトのデータの型のファイルに誤りがあり、今はこのサイトを開けません（{loaded.problem}）。直して保存すると置き換えます。
+        </p>
+      )}
       {loaded.pluginTypes.length > 0 && (
         <p className="hint" data-testid="site-types-plugins">
           プラグインの型（ここでは直せません）：{loaded.pluginTypes.map((p) => `${p.label}（${p.id}）`).join('、')}
@@ -472,7 +480,7 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
         <div className="status warning site-confirm" role="alert" data-testid="site-types-confirm">
           {confirm.length > 0 && (
             <>
-              <span>保存すると、ページに出なくなる件があります。</span>
+              <span>保存すると、次の件に影響があります。</span>
               <ul className="site-manage-details">
                 {confirm.map((a) => (
                   <li key={`${a.type}:${a.reason}`}>
@@ -484,6 +492,7 @@ export function TypesPanel({ edition, onDirty, onClose }: { edition: SiteEdition
             </>
           )}
           {live && <p>「{edition.label}」は公開中です。保存すると、公開中のすべてのページが書き直されます。</p>}
+          {!live && <p>保存すると、このサイトの公開したページが書き直されます。</p>}
           <button type="button" onClick={() => void save()} data-testid="site-types-confirm-yes">
             {confirm.length > 0 ? 'それでも保存する' : '保存する'}
           </button>

@@ -82,3 +82,22 @@ export function useAlive(): () => boolean {
   }, []);
   return useCallback(() => alive.current, []);
 }
+
+/** A line under the heading of 年のサイトの管理 after a change: what happened, and what to do next. */
+export interface Notice {
+  text: string;
+  tone: 'ok' | 'error' | 'warning';
+  /** The edition just made, to work on it at once. */
+  pick?: string;
+  details?: string[];
+}
+
+/**
+ * A change saved whose edition cannot be opened now (WebGenEngine's `unserved`: another of its files is wrong): said as
+ * a warning, with why.
+ */
+export function unservedNotice(answer: SiteManageAnswer | null, label: string): Notice | null {
+  return typeof answer?.unserved === 'string'
+    ? { text: `「${label}」に保存しましたが、このサイトのほかのファイルに誤りがあり、今は開けません（${answer.unserved}）。システム課に知らせてください。`, tone: 'warning' }
+    : null;
+}

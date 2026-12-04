@@ -120,6 +120,12 @@ describe("the editor's server's refusals in the tab's words", () => {
     expect(siteSwitchProblemWords({ reason: 'retire-path', path: 'x.html', message: '台帳のファイルです' })).toBe('「x.html」は根から外せません。台帳のファイルです');
     expect(siteSwitchProblemWords({ reason: 'blog-needed' })).toContain('ブログの名前');
     expect(siteSwitchProblemWords({ reason: 'unheard-of', message: '何か' })).toBe('何か');
+    expect(siteSwitchProblemWords({ reason: 'retired-missing', path: 'logo-check.html' })).toContain('「logo-check.html」の控え');
+  });
+
+  it('says a path refused before the look (422 retire-path) with the path', () => {
+    expect(siteManageRefusal({ ok: false, ready: false, reason: 'retire-path', path: 'index.html', message: '台帳のファイルです' })).toBe('「index.html」は根から外せません。台帳のファイルです');
+    expect(siteManageRefusal({ reason: 'storage', message: '書いたあと開き直せなかったので、前のファイルに戻しました' })).toContain('前のファイルに戻しました');
   });
 });
 
@@ -217,6 +223,19 @@ describe('the site\'s settings', () => {
     expect(siteSettingsProblems(s)).toEqual({});
     expect(Object.keys(siteSettingsProblems({ ...s, name: '', langs: 'ja', icon: 'img/x.png', image: 'ftp://x', pageType: 'blog', blogTitle: 'a\nb' })).sort()).toEqual(['blogTitle', 'icon', 'image', 'langs', 'name', 'pageType']);
     expect(siteSettingsProblems({ ...s, icon: '/img/icon.png', image: 'https://example.invalid/x.png', pageType: 'article' })).toEqual({});
+  });
+
+  it('keeps the kind of site as read: a name and a blog\'s name are not taken away, a blog alone gets no name', () => {
+    const site = siteSettingsOf({ name: '合成のサイト', blogTitle: '合成のブログ' });
+    expect(siteSettingsProblems({ ...site, name: '' }, site).name).toContain('空にできません');
+    expect(siteSettingsProblems({ ...site, blogTitle: '' }, site).blogTitle).toContain('空にできません');
+    expect(siteSettingsProblems({ ...site, name: '合成のサイト 改', blogTitle: '合成のブログ 改' }, site)).toEqual({});
+    // A blog given to a site is the editor's server's to allow (it knows whether a page would become a post).
+    const noBlog = { ...site, blogTitle: '' };
+    expect(siteSettingsProblems(site, noBlog)).toEqual({});
+    const blogAlone = siteSettingsOf({ blogTitle: '合成のブログ' });
+    expect(siteSettingsProblems(blogAlone, blogAlone)).toEqual({});
+    expect(siteSettingsProblems({ ...blogAlone, name: '名前' }, blogAlone).name).toContain('付けられません');
   });
 });
 
@@ -391,6 +410,10 @@ describe('the data types', () => {
       { type: 'none', reason: 'removed', items: 0 },
       'x',
     ]);
-    expect(affected.map((a) => siteTypesAffectedWords(a))).toEqual(['「出展」の 3 件が新しい項目に合わなくなり、ページに出なくなります。', '「協賛」の型を消すので、その 12 件がページに出なくなります。']);
+    // A thing that no longer fits stays on the pages as published (WebGenEngine #67); a type taken away takes its things off.
+    expect(affected.map((a) => siteTypesAffectedWords(a))).toEqual([
+      '「出展」の 3 件が新しい項目に合わなくなります。公開中のものはページに出たままですが、直すまで保存も公開もし直せません。',
+      '「協賛」の型を消すので、その 12 件はページにもエディタの一覧にも出なくなります（件は消えず、型を戻せば戻ります）。',
+    ]);
   });
 });

@@ -14,8 +14,7 @@ import {
   type SiteSwitchPending,
   type SiteSwitchPreview,
 } from '../../../shared/site-editions-manage';
-import { readEditionsState, sendToEditor, settle, useAlive } from './editionsApi';
-import type { Notice } from './EditionsManager';
+import { readEditionsState, sendToEditor, settle, useAlive, type Notice } from './editionsApi';
 
 // 入れ替える (v1 §4.2, WebGenEngine's editions.md §9 and v1 §3.6): the edition being prepared becomes the live site; the
 // live one is kept in a folder of the site. First the look (it changes nothing), then the choices it asks for (the
@@ -97,6 +96,8 @@ export function SwitchPanel({ edition, live, lastSwitch, onDone, onCancel }: { e
         list('kept').length > 0 && `準備中の記事 ${list('kept').length} 件を残しました。`,
         list('dropped').length > 0 && `準備中の記事 ${list('dropped').length} 件を消しました（削除した記事の一覧から戻せます）。`,
         list('copied').length > 0 && `過去のフォルダへ ${list('copied').length} 件を写しました。`,
+        list('retired').length > 0 && `根から外したファイル：${list('retired').join('、')}（過去のフォルダに写してあります）`,
+        a.stubs && typeof a.stubs === 'object' && typeof (a.stubs as { count?: unknown }).count === 'number' && (a.stubs as { count: number }).count > 0 && `無くなったページの場所に、過去のフォルダへ移る案内ページを ${(a.stubs as { count: number }).count} 件置きました。`,
         list('leftInPreview').length > 0 && `試しの場所に残ったファイル：${list('leftInPreview').join('、')}`,
       ].filter((x): x is string => typeof x === 'string');
       onDone(doneNotice(archive, details), true);
