@@ -155,12 +155,12 @@ describe('the preview', () => {
     put(nj('2026-04-01', [['debit', a.supp, 4_000], ['credit', a.adv, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:accrual' }));
     put(nj('2026-04-10', [['debit', a.adv, 4_000], ['credit', a.bank, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:payment' }));
     books.linkDeposit('dp_00000000000000b2', null, '弥生で記帳済み', ACTOR, NOW);
-    const p = conversionPreview(books);
+    const p = conversionPreview(books, []);
     expect(p.claimJournals).toEqual(['J-000011', 'J-000012']);
     expect(p.summary.journals).toBe(10);
     expect(p.depositLinks).toEqual({ booked: 0, marked: 1 });
     expect(p.blockers.map((b) => b.key)).toEqual(['claims', 'payments_links']);
-    expect(() => switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW })).toThrow(LedgerRefused);
+    expect(() => switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW }, [])).toThrow(LedgerRefused);
     expect(bookVersion(books)).toBe('1');
     expect(ledgerRows()).toBe(0);
   });
@@ -171,7 +171,7 @@ describe('the switch', () => {
     const { a } = setup();
     decide(a);
     const p = conversionPreview(books);
-    const r = switchToLedger(books, { planHash: p.planHash, reason: '年末の締めの前に切り替え', actor: ACTOR, now: NOW });
+    const r = switchToLedger(books, { planHash: p.planHash, reason: '年末の締めの前に切り替え', actor: ACTOR, now: NOW }, []);
     expect(r).toMatchObject({ txs: 8, items: 5, openings: 2, steps: [] });
     expect(bookVersion(books)).toBe('2');
     const ledger = LedgerStore.of(books);
