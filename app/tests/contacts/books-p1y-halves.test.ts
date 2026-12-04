@@ -252,7 +252,7 @@ const byRef = (states: ReturnType<typeof yayoiStates>, ref: string) => states.fi
 describe('the old books’ marks through the switch', () => {
   it('reads from the old journals which halves 弥生 has, without copying anything at the switch', () => {
     const { a } = oldBook();
-    expect(YAYOI_LEDGER_TABLES.map((t) => Number((books.db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n))).toEqual([0, 0, 0]);
+    expect(YAYOI_LEDGER_TABLES.map((t) => Number((books.db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n))).toEqual(YAYOI_LEDGER_TABLES.map(() => 0));
     const legacy = LegacyJournals.read(books);
     expect(legacy.switchedAt).toBe(NOW);
     const states = yayoiStates(books, legacy);

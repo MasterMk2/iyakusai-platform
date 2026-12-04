@@ -13,8 +13,9 @@ export interface KeptHalf {
   txId: string;
   half: YayoiHalf;
   piece: YayoiPiece;
-  how: 'exported';
-  /** The export's id. */
+  /** exported: written to a file here; matched: an import found it in 弥生 already (基盤で記録済み, P1y-3). */
+  how: 'exported' | 'matched';
+  /** The export's id (exported), or the 弥生 journal's key (matched). */
   ref: string;
   digest: string;
   at: string;

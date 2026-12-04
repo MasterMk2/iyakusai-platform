@@ -19,12 +19,14 @@ import { bookMode, LedgerRefused } from '../ledger/index.js';
 import type { AccountRow, BooksStore } from '../store.js';
 import { resolveBridges, storedBridges } from './bridges.js';
 import { fixList, ledgerExportCsv, ledgerExports, markFixed, planLedgerExport, readForYayoi, recordLedgerExport, saveBridges, yayoiLedgerCount, type FixRow } from './export.js';
+import { registerYayoiLedgerImportRoutes } from './import-routes.js';
 
 // 弥生 after the switch (版 '2', P1y-2, 2026-12-04): /api/books/ledger/yayoi/…. The preview of the export (the
 // journals of a year not in 弥生 yet, the bridge accounts, what 弥生 has that changed here), the export and its file,
 // "fixed in 弥生", and the bridge accounts' settings. All for 会計の確定 (as the old books' 弥生 is); the permission
 // first, then the book's version: until the switch every route answers 409 ledger_inactive (the old books' 弥生 goes
 // on at /api/books/yayoi/… as it is). The screen comes with P1y-4. The design: P1y_弥生との往復の形_v1.md §4.
+// The import from 弥生 (P1y-3) is in import-routes.ts, registered from here.
 
 const fiscalYear = z.number().int().min(BOOKS_LIMITS.fiscalYearMin).max(BOOKS_LIMITS.fiscalYearMax);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -164,4 +166,6 @@ export function registerYayoiLedgerRoutes(app: FastifyInstance, ctx: BooksRouteC
     ctx.changed();
     return bridgeSettings(store);
   });
+
+  registerYayoiLedgerImportRoutes(app, ctx);
 }
