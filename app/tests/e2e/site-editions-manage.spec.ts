@@ -76,6 +76,8 @@ function world(o: { none?: boolean; lastSwitch?: boolean } = {}) {
     loseSwitch: false,
     // The root has more than the look lists (rootOtherTruncated).
     truncated: false,
+    // An editor's server before the ways of managing (WebGenEngine 8043c0d): its list says no `switching`.
+    old: false,
     sent: [] as Sent[],
   };
   return w;
@@ -194,7 +196,7 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
         });
       case 'GET /site-editor/api/editions':
         if (w.none) return respond({ wge: 1, ok: false, reason: 'not-found' }, 404);
-        return respond({ ok: true, editions: w.editions, switching: w.switching, lastSwitch: w.lastSwitch });
+        return respond(w.old ? { ok: true, editions: w.editions } : { ok: true, editions: w.editions, switching: w.switching, lastSwitch: w.lastSwitch });
       case 'POST /site-editor/api/editions': {
         const id = String(body.id);
         if (w.editions.some((x) => x.id === id)) return respond({ wge: 1, ok: false, reason: 'edition-exists' }, 409);
@@ -260,6 +262,19 @@ test('an access administrator sees the years\' sites, each with what it may have
   await expect(row(page, '2025').getByTestId('site-manage-remove')).toHaveCount(0);
   await expect(page.getByTestId('site-last-switch')).toContainText('「合成 2025 年のサイト」から「合成 2026 年のサイト」へ入れ替えました');
   await manage.screenshot({ path: '.tmp/site-editions-list.png' });
+});
+
+test('an editor’s server before the ways of managing: nothing to make, set up or switch, only why; the years’ sites are chosen and written as before', async ({ page }) => {
+  const w = world({ lastSwitch: true });
+  w.old = true;
+  await open(page, w);
+  await expect(page.getByTestId('site-manage-old')).toContainText('編集サーバーの版が古いため、ここからは年のサイトを操作できません');
+  for (const id of ['site-manage-edition', 'site-manage-create', 'site-manage-undo', 'site-manage-switch', 'site-manage-remove', 'site-manage-settings']) await expect(page.getByTestId(id)).toHaveCount(0);
+  await expect(page.getByTestId('site-editions')).toBeVisible();
+  await page.getByTestId('site-edition-2027').click();
+  await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-open')).toHaveAttribute('href', '/site-editor/e/2027/editor/posts.html');
+  expect(w.sent.filter((x) => x.path !== '/site-editor/api/editions')).toEqual([]);
 });
 
 test('a writer who is not an access administrator does not see the years’ sites, nor is anything about them asked', async ({ page }) => {

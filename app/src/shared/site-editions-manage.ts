@@ -29,6 +29,12 @@ export interface SiteLastSwitch {
 export interface SiteEditionsState {
   /** The live one first, then those being prepared, then the past ones (siteEditionsOf); none without one live. */
   editions: SiteEditionRow[];
+  /**
+   * The editor's server has the ways of managing editions (v1 §3, WebGenEngine #67): its list says `switching`. One
+   * before them (8043c0d) can make, switch and take a switch back, but knows no settings, theme, types, taking off,
+   * retire or the pages that send on; the tab offers nothing there (it would switch without what was chosen).
+   */
+  manageable: boolean;
   /** A switch (or another write that holds the server's lock) is running now. */
   switching: boolean;
   lastSwitch: SiteLastSwitch | null;
@@ -53,7 +59,7 @@ export function siteEditionsStateOf(answer: unknown): SiteEditionsState {
     l && n !== null && str(l.from) && str(l.to)
       ? { n, from: l.from as string, to: l.to as string, archivePath: str(l.archivePath) ?? '', at: num(l.at) ?? 0, undone: l.undone === true, undoneAt: num(l.undoneAt) }
       : null;
-  return { editions, switching: o.switching === true, lastSwitch };
+  return { editions, manageable: typeof o.switching === 'boolean', switching: o.switching === true, lastSwitch };
 }
 
 // ---------------------------------------------------------------- what may be typed

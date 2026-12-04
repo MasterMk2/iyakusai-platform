@@ -65,6 +65,18 @@ export function EditionsManager({ answer, onChanged, onPick }: { answer: unknown
   const last = state?.lastSwitch ?? null;
   const labelOf = (id: string) => editions.find((e) => e.id === id)?.label ?? id;
 
+  // An editor's server older than the ways of managing (its list says no `switching`): nothing is offered, so a switch
+  // is never made there without what is chosen here (taking files off the root, the pages that send on).
+  if (state && !state.manageable)
+    return (
+      <section className="site-manage" aria-labelledby="site-manage-title" data-testid="site-manage">
+        <h3 id="site-manage-title">年のサイトの管理</h3>
+        <p className="status warning" data-testid="site-manage-old">
+          Webサイトの編集サーバーの版が古いため、ここからは年のサイトを操作できません（作る・設定・入れ替えなど）。システム課に知らせてください。年のサイトを選んで書くことは、今までどおりできます。
+        </p>
+      </section>
+    );
+
   return (
     <section className="site-manage" aria-labelledby="site-manage-title" data-testid="site-manage">
       <h3 id="site-manage-title">年のサイトの管理</h3>
