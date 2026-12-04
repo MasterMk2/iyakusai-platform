@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BooksValidationError } from '../../src/shared/books.js';
-import { createTx, LedgerStore, moneyBalance, openItem, settleItems } from '../../src/server/books/ledger/index.js';
+import { createTx, LedgerStore, moneyBalance, openItem, settleItems, yearCheck } from '../../src/server/books/ledger/index.js';
 import { LedgerRefused } from '../../src/server/books/ledger/refusals.js';
 import { bookVersion } from '../../src/server/books/ledger/store.js';
 import {
@@ -379,6 +379,32 @@ describe('over HTTP (the demo)', () => {
       expect((await app.inject({ method: 'POST', url: '/api/books/conversion/switch', headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=u-editor-c`, origin: ORIGIN, 'x-smm-csrf': '1' } })).statusCode).toBe(404);
     } finally {
       await app.close();
+    }
+  });
+});
+
+describe('the demo after the switch (SMM_DEMO_BOOKS_VERSION=2)', () => {
+  it('opens the demo books at version 2 with synthetic single-entry rows, once, and says so to the screens', async () => {
+    const seed = await seedState();
+    const demo = openDemoBooks(path.join(dir, 'demo2'), seed.users, T0, { bookVersion: '2' });
+    expect(demo).not.toBeNull();
+    expect(bookVersion(demo!.ledger)).toBe('2');
+    const ledger = LedgerStore.of(demo!.ledger);
+    const kinds = ledger.liveTxs().map((t) => t.kind).sort();
+    expect(kinds).toEqual(['expense', 'expense', 'income', 'income', 'move', 'reclass']);
+    expect(ledger.items().map((it) => [it.kind, it.state])).toEqual(expect.arrayContaining([['receivable', 'open'], ['payable', 'open']]));
+    expect(yearCheck(ledger, ledger.yearOf(T0.slice(0, 10))).unexplainedYen).toBe(0);
+    // Opening the same folder again adds nothing.
+    for (const s of Object.values(demo!)) s.close();
+    const again = openDemoBooks(path.join(dir, 'demo2'), seed.users, T0, { bookVersion: '2' });
+    expect(LedgerStore.of(again!.ledger).liveTxs()).toHaveLength(6);
+    let tick = 0;
+    const app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: again });
+    try {
+      const me = await app.inject({ method: 'GET', url: '/api/books/me', headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=u-editor-c` } });
+      expect(me.json().bookMode).toBe('ledger');
+    } finally {
+      await app.close(); // closes the demo's stores too
     }
   });
 });

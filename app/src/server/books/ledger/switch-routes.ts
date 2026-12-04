@@ -33,7 +33,7 @@ export function registerConversionRoutes(app: FastifyInstance, ctx: BooksRouteCo
   app.get('/api/books/conversion', async (request): Promise<ConversionPreview> => {
     ctx.editor(request);
     ctx.requireFeature(LEDGER_SWITCH_FEATURE);
-    return conversionPreview(ctx.store);
+    return conversionPreview(ctx.store, undefined, deps.payments);
   });
 
   app.put('/api/books/conversion/decisions', async (request): Promise<StoredDecisions> => {
