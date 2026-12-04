@@ -1420,7 +1420,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .compose-form input:not([type="checkbox"]), .compose-form select, .compose-form textarea { width: 100%; font-size: 16px; }
 .compose-form .confirm-check input { width: 24px; height: 24px; min-height: 0; margin: 0; flex: none; }
 .compose-form textarea[rows="1"] { resize: vertical; min-height: 44px; }
-.compose-form #compose-body { line-height: 1.7; }
+.compose-form .compose-body { line-height: 1.7; }
 .field-hint { margin: 0; font-size: 14px; color: var(--muted); }
 .field-error { margin: 2px 0 0; font-size: 14px; color: var(--red); font-weight: 700; }
 .compose-form [aria-invalid="true"] { border: 2px solid var(--red); }
@@ -1946,3 +1946,52 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 @media (min-width: 1200px) {
   .mail-ui { grid-template-columns: 256px minmax(360px, 480px) minmax(0, 1fr); }
 }
+
+/* The compose window (2026-12-04, docs/ui-guidelines.md §12): new mail at the bottom right, over every screen, so the
+   mail being answered stays readable beside it (Gmail's window). Folded to its bar, or larger; on a phone it fills
+   the screen and folds into a bar at the bottom. The form scrolls inside; its 確認 and 破棄 stay at the bottom. */
+.compose-dock { position: fixed; z-index: 40; right: 16px; bottom: 0; display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: min(720px, calc(100dvh - var(--tabs-h, 56px) - 16px)); background: var(--surface); border-radius: 12px 12px 0 0; box-shadow: 0 8px 10px 1px var(--shadow), 0 3px 14px 2px var(--shadow-soft); }
+.compose-dock.is-max { width: min(980px, calc(100vw - 64px)); height: calc(100dvh - var(--tabs-h, 56px) - 24px); max-height: none; }
+.compose-dock.is-min { width: min(320px, calc(100vw - 32px)); }
+.compose-dock-bar { display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--progress-bg); border-radius: 12px 12px 0 0; }
+.compose-dock-title { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-start; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--navy); font-size: 15px; font-weight: 700; text-align: left; }
+.compose-dock-title:hover:not(:disabled) { background: transparent; color: var(--navy); border: 0; }
+.compose-dock-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compose-dock-state { flex: none; font-size: 13px; font-weight: 400; color: var(--ink); white-space: nowrap; }
+.compose-dock-icon { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--navy); }
+.compose-dock-icon:hover:not(:disabled) { background: var(--hover-strong); color: var(--navy); border: 0; }
+.compose-dock-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 16px; }
+.compose-dock-body[hidden] { display: none; }
+.compose-dock-body > .status { margin: 10px 0 0; }
+.compose-dock .dock-save-problem { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.compose-dock .mail-compose { margin: 0; padding: 8px 0 0; border: 0; border-radius: 0; }
+.compose-dock .compose-head .compose-sub { margin: 0; }
+.compose-dock .compose-form .actions, .compose-dock .compose-preview .actions { position: sticky; bottom: 0; z-index: 1; margin: 8px 0 0; padding: 10px 0 12px; background: var(--surface); border-top: 1px solid var(--line-soft); }
+.compose-dock .compose-form .compose-body { min-height: 12rem; }
+.draft-count { margin-left: auto; color: var(--muted); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.draft-foot { display: flex; justify-content: flex-end; padding: 0 12px 6px; }
+.dock-notice { position: fixed; z-index: 45; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 8px; max-width: min(560px, calc(100vw - 32px)); padding: 6px 6px 6px 16px; border-radius: 8px; background: var(--ink); color: var(--surface); box-shadow: 0 3px 5px -1px var(--shadow), 0 6px 10px var(--shadow-soft); font-size: 15px; }
+.dock-notice > span { flex: 1 1 auto; }
+.dock-notice .dock-notice-action { flex: none; min-height: 40px; padding: 0 12px; border: 0; background: transparent; color: var(--progress-bg); font-weight: 700; }
+.dock-notice .dock-notice-action:hover:not(:disabled) { background: transparent; color: var(--surface); text-decoration: underline; border: 0; }
+.dock-notice .dock-notice-close { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--surface); }
+.dock-notice .dock-notice-close:hover:not(:disabled) { background: transparent; color: var(--surface); border: 0; }
+/* In the mail tab the open mail is in the right column. From 1860px it is wide enough for Gmail's bottom right with
+   about 410px or more of the mail still beside the window (470px at 1920px); narrower, the window sits over the list
+   column instead (at the bottom right it would hide the mail being answered). The list comes back by folding it. */
+@media (min-width: 1200px) and (max-width: 1859px) {
+  /* The layout is at most 1680px wide and centred: the list column starts 264px into it. */
+  .app:has(> .mail-ui) ~ .compose-dock:not(.is-max) { right: auto; left: max(264px, calc((100% - 1680px) / 2 + 264px)); width: 480px; }
+}
+@media (min-width: 901px) and (max-width: 1199px) {
+  .app:has(> .mail-ui) ~ .compose-dock:not(.is-max) { right: auto; left: 12px; width: 420px; }
+}
+@media (max-width: 900px) {
+  .compose-dock { inset: 0; width: auto; max-height: none; border-radius: 0; }
+  .compose-dock.is-min { inset: auto 0 0 0; width: auto; border-radius: 12px 12px 0 0; }
+  .compose-dock:not(.is-min) .compose-dock-bar { border-radius: 0; }
+  .compose-dock .only-wide { display: none; }
+  .compose-dock-icon, .dock-notice .dock-notice-close { width: 44px; height: 44px; }
+  .dock-notice { left: 8px; right: 8px; bottom: 72px; max-width: none; }
+}
+.draft-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }

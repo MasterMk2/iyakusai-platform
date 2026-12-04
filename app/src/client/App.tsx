@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { MailboxSummary, SessionResponse } from '../shared/api';
 import type { LineAccountSummary } from '../shared/line';
-import type { MailApprovalDetail, MailSendOptions, MailStatusResponse } from '../shared/mailbox';
+import type { MailSendOptions, MailStatusResponse } from '../shared/mailbox';
+import type { MailDraftsResponse } from '../shared/mailDrafts';
 import type { TaskContextResponse } from '../shared/tasks';
 import { calendarDateParam } from '../shared/calendar';
 import { api, ApiFailure } from './api';
@@ -19,7 +20,8 @@ import { LineBroadcast } from './components/LineBroadcast';
 import { LineConversation } from './components/LineConversation';
 import { MailApprovalDetailView, MailApprovalList } from './components/MailApprovals';
 import { MailSentList } from './components/MailSentList';
-import { MailCompose, newDraft, resubmitDraft, sentNoteText } from './components/MailCompose';
+import { ComposeDockRoot, useComposeDock } from './components/ComposeDock';
+import { MailDraftList } from './components/MailDraftList';
 import { MailReauth } from './components/MailReauth';
 import { Login } from './components/Login';
 import { ProxyBar } from './components/ProxyBar';
@@ -40,7 +42,6 @@ import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefi
 import { ThreadDetail } from './components/ThreadDetail';
 import { ThreadList, type InboxFilter } from './components/ThreadList';
 import { MailIcon } from './components/MailIcons';
-import type { DraftToSend } from '../shared/mailHandoff';
 import { useLoader } from './useLoader';
 import { checkThisDevice } from './push';
 import { BooksView, parseBooksSection, type BooksSection } from './components/books/BooksView';
@@ -66,8 +67,10 @@ export interface Route {
   taskCalendarDate: string | null;
   /** Inbox opened from a home count (`filter=`): unhandled items or the viewer's own. */
   inboxFilter: InboxFilter | null;
-  /** Committee mailbox: writing new mail (`compose=1`) instead of a thread. */
+  /** Committee mailbox: a link that opens the compose window (`compose=1`, read once; the window is not in the route). */
   mailCompose: boolean;
+  /** Committee mailbox: the person's drafts (`drafts=1`, 2026-12-04) as the list; a thread can stay open beside it. */
+  mailDrafts: boolean;
   /** Committee mailbox: the mail that waits for an approval (`approval=list`) or one request (`approval=ar_…`), 2026-11-11. */
   approval: string | null;
   /** Committee mailbox: the 送信箱 (`sent=1`, 2026-11-23) as the list, its From mailbox the route's mailbox; a thread opens beside it. */
@@ -108,6 +111,7 @@ const EMPTY_ROUTE: Route = {
   taskCalendarDate: null,
   inboxFilter: null,
   mailCompose: false,
+  mailDrafts: false,
   approval: null,
   mailSent: false,
   lineBroadcast: false,
@@ -166,14 +170,15 @@ export function parseHash(hash: string): Route {
   const approval = !threadId && !conversationId && approvalParam && (approvalParam === 'list' || /^ar_[0-9a-f]{16}$/.test(approvalParam)) ? approvalParam : null;
   const mailCompose = !threadId && !conversationId && !approval && params.get('compose') === '1';
   const mailSent = !conversationId && !approval && params.get('sent') === '1';
-  if (parts[0] === 'mailbox' && parts[1]) return { ...EMPTY_ROUTE, mailboxId: decodeURIComponent(parts[1]), threadId, inboxFilter, mailCompose, approval, mailSent };
+  const mailDrafts = !conversationId && !approval && !mailSent && params.get('drafts') === '1';
+  if (parts[0] === 'mailbox' && parts[1]) return { ...EMPTY_ROUTE, mailboxId: decodeURIComponent(parts[1]), threadId, inboxFilter, mailCompose, approval, mailSent, mailDrafts };
   if (parts[0] === 'line') {
     const lineBroadcast = !threadId && !conversationId && params.get('broadcast') === '1';
     return { ...EMPTY_ROUTE, view: 'line', lineAccountId: parts[1] ? decodeURIComponent(parts[1]) : null, conversationId, inboxFilter, lineBroadcast };
   }
   // An older link to a LINE conversation from the shared inbox (`#/all?conv=`) opens the LINE tab.
   if (conversationId) return { ...EMPTY_ROUTE, view: 'line', conversationId, inboxFilter };
-  return { ...EMPTY_ROUTE, threadId, inboxFilter, mailCompose, approval, mailSent };
+  return { ...EMPTY_ROUTE, threadId, inboxFilter, mailCompose, approval, mailSent, mailDrafts };
 }
 
 /** The official LINE tab: also a route that names a LINE account or conversation (callers spread EMPTY_ROUTE). */
@@ -224,6 +229,7 @@ export function toHash(route: Route): string {
   }
   const base = route.mailboxId ? `#/mailbox/${encodeURIComponent(route.mailboxId)}` : '#/all';
   if (route.mailSent && !route.approval) q.set('sent', '1');
+  else if (route.mailDrafts && !route.approval) q.set('drafts', '1');
   if (route.threadId) q.set('thread', route.threadId);
   else if (route.approval) q.set('approval', route.approval);
   else if (route.mailCompose) q.set('compose', '1');
@@ -287,8 +293,19 @@ function rememberRentalPaused(paused: boolean): void {
 const RENTAL_RETURN_KEY = 'iyakusai-return';
 const RENTAL_RETURN_PATH = /^\/(rental\/?|i\/IY-[A-Z0-9-]+)$/;
 
+/** The app's screens with the compose window above them (2026-12-04): the window stays open across every screen. */
 export function App() {
+  return (
+    <ComposeDockRoot>
+      <AppScreens />
+    </ComposeDockRoot>
+  );
+}
+
+function AppScreens() {
   const [route, navigate] = useHashRoute();
+  const dock = useComposeDock();
+  const { setHost: setDockHost, openNew: openNewMail, openResubmit, openDraft, forgetDraft } = dock;
   const [refresh, setRefresh] = useState(0);
   const bump = useCallback(() => setRefresh((n) => n + 1), []);
   // The LINE list alone is read again once a conversation was marked read (2026-11-13): its unread count goes, while
@@ -458,26 +475,56 @@ export function App() {
   const sendLoader = useLoader(loadSendOptions);
   const sendOptions = sendLoader.data;
   const canSendMail = !!sendOptions?.enabled && sendOptions.from.length > 0;
-  // A draft from the Bot tab's record, written as new mail (memory only). Drafts are asked for in the compose form.
-  const [draftToSend, setDraftToSend] = useState<DraftToSend | null>(null);
-  const clearDraftToSend = useCallback(() => setDraftToSend(null), []);
-  // Contacts <-> mail (memory only): a sender to add as a contact, and a recipient to write new mail to.
-  // The search typed on home is handed over the same way (never in the address bar, so not in the history).
-  // Each is forgotten as soon as its screen is left, so it never fills a later form.
+  // The person's drafts, for the count beside 下書き (read again when a draft is made, sent or discarded).
+  const draftsTick = dock.draftsTick;
+  const loadDraftList = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      void draftsTick;
+      if (!canSendMail) return Promise.resolve(null);
+      return api<MailDraftsResponse>('GET', '/api/mail/drafts', undefined, signal).catch((err: unknown) => {
+        if (err instanceof ApiFailure && err.status === 404) return null;
+        throw err;
+      });
+    },
+    [refresh, draftsTick, canSendMail],
+  );
+  const draftList = useLoader(loadDraftList);
+  // Contacts <-> mail (memory only): a sender to add as a contact. New mail (to a contact, from a Bot draft, or a
+  // returned request) opens in the compose window (2026-12-04). The search typed on home is handed over the same way
+  // (never in the address bar, so not in the history). Each is forgotten as soon as its screen is left.
   const [contactPrefill, setContactPrefill] = useState<ContactPrefill | null>(null);
-  const [composeTo, setComposeTo] = useState<string | null>(null);
-  // A returned request opened in the compose form to be changed and asked again (memory only, like the others).
-  const [resubmitOf, setResubmitOf] = useState<MailApprovalDetail | null>(null);
   const [contactQuery, setContactQuery] = useState('');
   const clearContactPrefill = useCallback(() => setContactPrefill(null), []);
   // The line after a new mail was sent (2026-11-03): shown once on its thread, and forgotten when another thread opens.
   const [newMailNote, setNewMailNote] = useState<{ threadId: string; text: string } | null>(null);
   if (newMailNote && route.threadId !== newMailNote.threadId) setNewMailNote(null);
-  const [handoffScreen, setHandoffScreen] = useState({ compose: route.mailCompose, contactNew: route.contactNew, contacts: route.view === 'contacts' });
-  if (handoffScreen.compose !== route.mailCompose || handoffScreen.contactNew !== route.contactNew || handoffScreen.contacts !== (route.view === 'contacts')) {
-    setHandoffScreen({ compose: route.mailCompose, contactNew: route.contactNew, contacts: route.view === 'contacts' });
-    if (!route.mailCompose) setComposeTo(null);
-    if (!route.mailCompose) setResubmitOf(null);
+  // The compose window (2026-12-04) lives above the screens: it is told who writes, and where a sent mail opens.
+  useEffect(() => {
+    setDockHost(
+      user
+        ? {
+            options: canSendMail && sendOptions ? sendOptions : null,
+            openThread: (threadId, note) => {
+              navigate({ ...EMPTY_ROUTE, threadId });
+              setNewMailNote({ threadId, text: note });
+            },
+            openApproval: (id) => navigate({ ...EMPTY_ROUTE, approval: id }),
+            onChanged: bump,
+          }
+        : null,
+    );
+  }, [setDockHost, user, canSendMail, sendOptions, navigate, bump]);
+  // An older link (`compose=1`, e.g. from the home screen) opens the window once and leaves the address (after the
+  // window was told who writes, just above: effects run in order).
+  useEffect(() => {
+    if (!route.mailCompose || !canSendMail) return;
+    openNewMail({ mailboxId: route.mailboxId });
+    navigate({ ...route, mailCompose: false });
+  }, [route, canSendMail, openNewMail, navigate]);
+  const [handoffScreen, setHandoffScreen] = useState({ contactNew: route.contactNew, contacts: route.view === 'contacts' });
+  if (handoffScreen.contactNew !== route.contactNew || handoffScreen.contacts !== (route.view === 'contacts')) {
+    setHandoffScreen({ contactNew: route.contactNew, contacts: route.view === 'contacts' });
     if (!route.contactNew) setContactPrefill(null);
     if (route.view !== 'contacts') setContactQuery('');
   }
@@ -651,14 +698,8 @@ export function App() {
             onNavigate={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId ?? null })}
             mail={{
               canSend: !mailStatusSettled || sendLoader.loading ? null : canSendMail,
-              onUseDraft: (draft) => {
-                setDraftToSend(draft);
-                navigate({ ...EMPTY_ROUTE, mailCompose: true });
-              },
-              onCompose: () => {
-                clearDraftToSend();
-                navigate({ ...EMPTY_ROUTE, mailCompose: true });
-              },
+              onUseDraft: (draft) => openNewMail({ botDraft: draft }),
+              onCompose: () => openNewMail(),
             }}
           />
         </div>
@@ -699,10 +740,7 @@ export function App() {
             prefill={route.contactNew ? contactPrefill : null}
             onPrefillUsed={clearContactPrefill}
             canWriteMail={canSendMail}
-            onWriteMail={(recipient) => {
-              setComposeTo(recipient);
-              navigate({ ...EMPTY_ROUTE, mailCompose: true });
-            }}
+            onWriteMail={(recipient) => openNewMail({ to: recipient })}
             onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'contacts', contactId: r.contactId, contactNew: r.creating, contactImport: r.importing })}
             refresh={refresh}
           />
@@ -821,11 +859,10 @@ export function App() {
   const broadcastAccount = lineTab && route.lineBroadcast ? (lineList.find((a) => a.id === (lineAccountId ?? sendableLine?.id) && canSendFrom(a)) ?? null) : null;
   // The synthetic inbox sends administrators to the access screen; the committee mailbox is read by everyone.
   const isAdminView = !committeeMail && (route.view === 'admin' || user.canManageAccess);
-  const composing = !lineTab && !isAdminView && canSendMail && route.mailCompose;
   // Approval before sending (2026-11-11): the waiting mail has its own list in the mail tab, when the server has it.
   const approvalCounts = committeeMail?.approvals ?? null;
   const approvalTotal = (approvalCounts?.toReview ?? 0) + (approvalCounts?.returned ?? 0);
-  const approvalView = !lineTab && !isAdminView && !!approvalCounts && !!route.approval && !composing;
+  const approvalView = !lineTab && !isAdminView && !!approvalCounts && !!route.approval;
   const approvalId = approvalView && route.approval !== 'list' ? route.approval : null;
   const approvalEntry = !!approvalCounts && (canSendMail || approvalTotal > 0 || approvalView);
   const approvalBadge = approvalTotal > 0 && (
@@ -836,7 +873,11 @@ export function App() {
   // 送信箱 (2026-11-23): mail sent from the committee mailboxes, for everyone who reads the mail (sending or not).
   const sentEntry = !lineTab && !isAdminView && committeeMail?.sentBox === true && committeeMail.canOpen && !committeeMail.reauthRequired;
   const sentView = sentEntry && route.mailSent && !approvalView;
-  const inboxDetail = !isAdminView && (lineTab ? !!route.conversationId || !!broadcastAccount : !!route.threadId || composing || !!approvalId);
+  // 下書き (2026-12-04): the person's own; the entry is there once the server answers the list (an older one has none).
+  const draftsEntry = !lineTab && !isAdminView && canSendMail && !!draftList.data;
+  const draftsView = !lineTab && !isAdminView && canSendMail && route.mailDrafts && !approvalView;
+  const listView = approvalView || sentView || draftsView;
+  const inboxDetail = !isAdminView && (lineTab ? !!route.conversationId || !!broadcastAccount : !!route.threadId || !!approvalId);
   // One message in two mailboxes counts once in the committee total; the per-mailbox counts would count it twice.
   const mailUnhandled = committeeMail?.unhandledTotal ?? mailboxList.reduce((n, m) => n + m.unhandledCount, 0);
   const lineUnhandled = lineList.reduce((n, a) => n + a.unhandledCount, 0);
@@ -1079,13 +1120,12 @@ export function App() {
     );
   }
 
-  const openCompose = () => {
-    setComposeTo(null);
-    navigate({ ...route, threadId: null, approval: null, mailCompose: true });
-  };
+  const openCompose = () => openNewMail({ mailboxId: route.mailboxId });
   const openApprovals = () => navigate({ ...EMPTY_ROUTE, approval: 'list' });
   const openSent = () => navigate({ ...EMPTY_ROUTE, mailSent: true });
-  const resubmitting = composing && resubmitOf ? resubmitDraft(resubmitOf) : null;
+  // The drafts keep the thread being read open beside them.
+  const openDrafts = () => navigate({ ...EMPTY_ROUTE, mailDrafts: true, threadId: route.threadId });
+  const draftCount = draftList.data?.drafts.length ?? 0;
   return (
     <div className="app">
       {bar}
@@ -1100,7 +1140,7 @@ export function App() {
               <h2 className="sr-only" id="sidebar-send-title">
                 送信
               </h2>
-              <button type="button" className={`send-entry compose-button ${composing ? 'active' : ''}`} aria-current={composing ? 'page' : undefined} onClick={openCompose} data-testid="compose-new">
+              <button type="button" className={`send-entry compose-button ${dock.active ? 'active' : ''}`} onClick={openCompose} data-testid="compose-new">
                 <MailIcon name="compose" size={22} />
                 メールを送信
               </button>
@@ -1115,8 +1155,8 @@ export function App() {
               <>
                 <button
                   type="button"
-                  className={`nav-item ${route.view === 'mail' && route.mailboxId === null && !composing && !approvalView && !sentView ? 'active' : ''}`}
-                  aria-current={route.mailboxId === null && !composing && !approvalView && !sentView ? 'page' : undefined}
+                  className={`nav-item ${route.view === 'mail' && route.mailboxId === null && !listView ? 'active' : ''}`}
+                  aria-current={route.mailboxId === null && !listView ? 'page' : undefined}
                   onClick={() => navigate({ ...EMPTY_ROUTE })}
                 >
                   <MailIcon name="inboxes" />
@@ -1130,8 +1170,8 @@ export function App() {
                     <li key={m.id}>
                       <button
                         type="button"
-                        className={`nav-item ${route.mailboxId === m.id && !composing && !approvalView && !sentView ? 'active' : ''}`}
-                        aria-current={route.mailboxId === m.id && !composing && !approvalView && !sentView ? 'page' : undefined}
+                        className={`nav-item ${route.mailboxId === m.id && !listView ? 'active' : ''}`}
+                        aria-current={route.mailboxId === m.id && !listView ? 'page' : undefined}
                         title={`${m.name}（${m.address}）`}
                         onClick={() => navigate({ ...EMPTY_ROUTE, mailboxId: m.id })}
                         data-mailbox-id={m.id}
@@ -1148,12 +1188,23 @@ export function App() {
               </>
             )}
           </nav>
-          {(approvalEntry || sentEntry) && !isAdminView && (
-            <nav className="sidebar-sent" aria-label="送ったメール">
+          {(approvalEntry || sentEntry || draftsEntry) && !isAdminView && (
+            <nav className="sidebar-sent" aria-label="送ったメール・下書き">
               {sentEntry && (
                 <button type="button" className={`nav-item ${sentView ? 'active' : ''}`} aria-current={sentView ? 'page' : undefined} onClick={openSent} data-testid="sent-open">
                   <MailIcon name="sent" />
                   <span className="mailbox-name">送信箱</span>
+                </button>
+              )}
+              {draftsEntry && (
+                <button type="button" className={`nav-item ${draftsView ? 'active' : ''}`} aria-current={draftsView ? 'page' : undefined} onClick={openDrafts} data-testid="drafts-open">
+                  <MailIcon name="draft" />
+                  <span className="mailbox-name">下書き</span>
+                  {draftCount > 0 && (
+                    <span className="draft-count" aria-label={`${draftCount} 件`}>
+                      {draftCount}
+                    </span>
+                  )}
                 </button>
               )}
               {approvalEntry && (
@@ -1174,7 +1225,7 @@ export function App() {
           <>
             <section className="list-pane" aria-label="スレッド一覧">
               {/* Below 1200px the side column is folded: sending shows here, marked apart from the mailbox list below. */}
-              {(canSendMail || approvalEntry || sentEntry) && (
+              {(canSendMail || approvalEntry || sentEntry || draftsEntry) && (
                 <section className="list-compose" aria-labelledby="list-send-title">
                   <h2 className="list-compose-label" id="list-send-title">
                     送信
@@ -1187,6 +1238,11 @@ export function App() {
                   {sentEntry && !sentView && (
                     <button type="button" className="secondary" onClick={openSent} data-testid="sent-open-list">
                       送信箱
+                    </button>
+                  )}
+                  {draftsEntry && !draftsView && (
+                    <button type="button" className="secondary" onClick={openDrafts} data-testid="drafts-open-list">
+                      下書き{draftCount > 0 ? `（${draftCount}）` : ''}
                     </button>
                   )}
                   {approvalEntry && !approvalView && (
@@ -1208,6 +1264,18 @@ export function App() {
                   onOpenThread={(threadId) => navigate({ ...EMPTY_ROUTE, mailboxId: route.mailboxId, mailSent: true, threadId })}
                   onChooseMailbox={(mailboxId) => navigate({ ...EMPTY_ROUTE, mailboxId, mailSent: true })}
                   onBack={() => navigate({ ...EMPTY_ROUTE })}
+                  onReauthRequired={bump}
+                />
+              ) : draftsView ? (
+                <MailDraftList
+                  refresh={refresh + dock.draftsTick}
+                  currentId={dock.draftId}
+                  onOpen={openDraft}
+                  onDiscarded={(id) => {
+                    forgetDraft(id);
+                    bump();
+                  }}
+                  onBack={() => navigate({ ...EMPTY_ROUTE, threadId: route.threadId })}
                   onReauthRequired={bump}
                 />
               ) : (
@@ -1245,59 +1313,14 @@ export function App() {
                   ← 一覧に戻る
                 </button>
               )}
-              {composing && sendOptions && resubmitting && resubmitOf ? (
-                <MailCompose
-                  key={`resubmit:${resubmitOf.id}`}
-                  options={sendOptions}
-                  initial={resubmitting.initial}
-                  mode={resubmitting.mode}
-                  resubmit={resubmitting.resubmit}
-                  initialReplyDue={resubmitting.replyDue}
-                  initialMarkDone={resubmitting.markDone}
-                  onCancel={() => navigate({ ...EMPTY_ROUTE, approval: resubmitOf.id })}
-                  onSent={() => undefined}
-                  onSubmitted={(detail) => {
-                    navigate({ ...EMPTY_ROUTE, approval: detail.id });
-                    bump();
-                  }}
-                />
-              ) : composing && sendOptions ? (
-                <MailCompose
-                  key={draftToSend ? 'bot-draft' : composeTo ? `to:${composeTo}` : 'new'}
-                  options={sendOptions}
-                  initial={newDraft(sendOptions, route.mailboxId ?? undefined, draftToSend ?? undefined, draftToSend ? '' : (composeTo ?? ''))}
-                  mode="new"
-                  botDraft={{ reply: null }}
-                  onSubmitted={(detail) => {
-                    clearDraftToSend();
-                    setComposeTo(null);
-                    navigate({ ...EMPTY_ROUTE, approval: detail.id });
-                    bump();
-                  }}
-                  onCancel={() => {
-                    clearDraftToSend();
-                    setComposeTo(null);
-                    navigate({ ...route, mailCompose: false });
-                  }}
-                  onSent={(result) => {
-                    clearDraftToSend();
-                    setComposeTo(null);
-                    navigate({ ...route, mailCompose: false, threadId: result.threadId });
-                    if (result.threadId) setNewMailNote({ threadId: result.threadId, text: sentNoteText(result) });
-                    bump();
-                  }}
-                />
-              ) : approvalId ? (
+              {approvalId ? (
                 <MailApprovalDetailView
                   key={approvalId}
                   id={approvalId}
                   refresh={refresh}
                   options={sendOptions}
                   onChanged={bump}
-                  onResubmit={(detail) => {
-                    setResubmitOf(detail);
-                    navigate({ ...EMPTY_ROUTE, mailCompose: true });
-                  }}
+                  onResubmit={openResubmit}
                   onOpenThread={(threadId) => navigate({ ...EMPTY_ROUTE, threadId })}
                 />
               ) : route.threadId ? (
@@ -1324,8 +1347,8 @@ export function App() {
                 />
               ) : (
                 <div className="detail-placeholder">
-                  <h2>{approvalView ? '依頼を選択' : sentView ? '送ったメールを選択' : '受信内容を選択'}</h2>
-                  <p>{approvalView ? '一覧から選ぶと、送る内容と、承認・差し戻しなどの操作がここに出ます。' : sentView ? '一覧から選ぶと、そのメールのスレッド（相手からの返信も）がここに出ます。' : '一覧から選ぶと、本文と対応状況・担当・ラベル・内部メモがここに出ます。'}</p>
+                  <h2>{approvalView ? '依頼を選択' : sentView ? '送ったメールを選択' : draftsView ? '下書きを選択' : '受信内容を選択'}</h2>
+                  <p>{approvalView ? '一覧から選ぶと、送る内容と、承認・差し戻しなどの操作がここに出ます。' : sentView ? '一覧から選ぶと、そのメールのスレッド（相手からの返信も）がここに出ます。' : draftsView ? '一覧から選ぶと、右下の窓で続きを書けます。' : '一覧から選ぶと、本文と対応状況・担当・ラベル・内部メモがここに出ます。'}</p>
                 </div>
               )}
             </section>

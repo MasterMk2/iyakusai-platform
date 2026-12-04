@@ -4,6 +4,7 @@ import type { ReceiptView } from '../../src/shared/api.js';
 import type { MailSendOptions, MailSendRequest } from '../../src/shared/mailbox.js';
 import { MAIL_SIGNATURE_RULE, type SignatureView } from '../../src/shared/signature.js';
 import { installBotFake, MAIL_SUBJECT } from './assistant-fake.js';
+import { draftsFake } from './drafts-fake.js';
 import { expect, test } from './fixtures.js';
 
 // Sending from the committee mailbox (2026-10-26) on the production UI with synthetic responses; the HTTP
@@ -40,6 +41,8 @@ async function mailbox(page: Page, o: { from?: MailSendOptions['from']; sendAnsw
     ...(o.signature ? { signature: { organization: o.signature.organization, name: o.signature.name, title: o.signature.title, address: o.signature.address, contactEmail: o.signature.contactEmail, personalEmail: o.signature.personalEmail } } : {}),
   };
   const sent: Sent[] = [];
+  // The compose window keeps drafts (2026-12-04): answered in memory.
+  const drafts = draftsFake({ [box.id]: box.name, [sponsor.id]: sponsor.name });
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const respond = (json: unknown, status = 200) => route.fulfill({ status, json });
@@ -74,9 +77,10 @@ async function mailbox(page: Page, o: { from?: MailSendOptions['from']; sendAnsw
       receipt.triage = { ...receipt.triage, status: 'done' };
       return respond({ status: 'sent', receiptId: 'rc_0000000000000002', threadId: receipt.threadId, threadDone: sent[sent.length - 1]!.message.markThreadDone });
     }
+    if (path.startsWith('/api/mail/drafts') && (await drafts.handle(route))) return;
     return respond({ error: 'not_found' }, 404);
   });
-  return { receipt, sent };
+  return { receipt, sent, drafts };
 }
 
 test('a member with a send grant replies from the thread after checking what will be sent', async ({ page }) => {
@@ -133,7 +137,8 @@ test('reply to all keeps the other recipients; new mail checks addresses and car
   await expect(all).toBeHidden();
 
   await page.getByRole('button', { name: 'メールを送信' }).click();
-  await expect(page).toHaveURL(/compose=1/);
+  // New mail opens in the compose window (2026-12-04): the address stays the thread's.
+  await expect(page).toHaveURL(/thread=th_0000000000000001$/);
   const compose = page.getByRole('region', { name: '新しいメール' });
   await compose.getByLabel('差出人').selectOption('sponsorship');
   await compose.getByLabel('宛先', { exact: true }).fill('株式会社 合成 ご担当者様 <contact@partner.example>, 山田 様');
@@ -152,7 +157,11 @@ test('reply to all keeps the other recipients; new mail checks addresses and car
   await page.screenshot({ path: '.tmp/mail-send-new-desktop.png', fullPage: true });
   await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
   await compose.getByRole('button', { name: '送信する' }).click();
-  // The sent message's thread opens.
+  // The window closes and a line says it went, with the way to the sent message's thread.
+  await expect(compose).toBeHidden();
+  const notice = page.getByTestId('dock-notice');
+  await expect(notice).toContainText('送信しました。');
+  await notice.getByRole('button', { name: '送ったメールを開く' }).click();
   await expect(page).toHaveURL(/thread=th_0000000000000001/);
   await expect(page.getByRole('heading', { name: '合成メールの問い合わせ' })).toBeVisible();
   expect(sent).toHaveLength(1);
@@ -185,7 +194,7 @@ test('new mail can name a reply-to address other than From; it shows when checki
   await expect(compose.getByTestId('compose-screen')).toContainText('返信先（someone@partner.example）が委員会の外のアドレスです。');
   await compose.getByRole('button', { name: '編集に戻る' }).click();
   // The committee's other address, as offered for the field.
-  await expect(compose.locator('#compose-reply-to-list option')).toHaveAttribute('value', 'contact@committee.example');
+  await expect(compose.locator('#dock-reply-to-list option')).toHaveAttribute('value', 'contact@committee.example');
   await replyTo.fill('contact@committee.example');
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(compose.getByTestId('preview-reply-to')).toContainText('contact@committee.example');
@@ -193,7 +202,7 @@ test('new mail can name a reply-to address other than From; it shows when checki
   await page.screenshot({ path: '.tmp/mail-send-reply-to.png', fullPage: true });
   await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
   await compose.getByRole('button', { name: '送信する' }).click();
-  await expect(page).toHaveURL(/thread=th_0000000000000001/);
+  await expect(page.getByTestId('dock-notice')).toContainText('送信しました。');
   expect(sent).toHaveLength(1);
   expect(sent[0]!.message).toMatchObject({ mailboxId: 'sponsorship', replyTo: 'contact@committee.example' });
 });
@@ -228,12 +237,15 @@ test('sending has its own place apart from the mailboxes: the side column on a w
   await expect(page.getByRole('navigation', { name: '受信箱' }).getByRole('button', { name: 'メールを送信' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'スレッド一覧' }).getByRole('button', { name: 'メールを送信' })).toHaveCount(0);
   await send.getByRole('button', { name: 'メールを送信' }).click();
-  // While writing, the send entry is the current place, not a mailbox.
-  await expect(send.getByRole('button', { name: 'メールを送信' })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('navigation', { name: '受信箱' }).getByRole('button', { name: /すべての受信箱/ })).not.toHaveAttribute('aria-current', 'page');
+  // The mail is written in the compose window (2026-12-04): the mailbox being read stays the current place.
+  await expect(page.getByRole('dialog', { name: '新しいメール' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '受信箱' }).getByRole('button', { name: /すべての受信箱/ })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('region', { name: '新しいメール' })).toContainText('送ったメールは、差出人の受信箱に「完了」で残ります。');
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-send-entry-1280.png' });
+  // Nothing written: closing the window keeps nothing.
+  await page.getByTestId('compose-dock-close').click();
+  await expect(page.getByRole('dialog', { name: '新しいメール' })).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#/all');
@@ -371,7 +383,7 @@ test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛�
   // No 返信先 field for new mail; nothing typed: the reason is said beside the field.
   await expect(ask.getByLabel('返信先のメール本文')).toHaveCount(0);
   await ask.getByRole('button', { name: '草案を作る' }).click();
-  await expect(ask.locator('#compose-bot-purpose-error')).toHaveText('要件を入力してください。');
+  await expect(ask.locator('#dock-bot-purpose-error')).toHaveText('要件を入力してください。');
   await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
   await ask.getByTestId('compose-bot-purpose').fill('発電機 3 台の見積依頼');
   await ask.getByRole('button', { name: '草案を作る' }).click();
@@ -519,7 +531,6 @@ test('with the committee signature: a reply and new mail start with it, another 
   expect(replyBody).not.toContain('問い合わせ（contact@committee.example）');
 
   await page.getByRole('button', { name: 'メールを送信' }).click();
-  await expect(page).toHaveURL(/compose=1/);
   const compose = page.getByRole('region', { name: '新しいメール' });
   await expect(compose.getByLabel('本文', { exact: true })).toHaveValue(`\n\n${SIGNED_TEXT}\n`);
   await compose.getByLabel('差出人').selectOption('sponsorship');
