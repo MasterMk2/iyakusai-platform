@@ -1,6 +1,7 @@
 // サーバーとブラウザで共有する型。保存形式と API 応答の両方の基準になる。
 
-export const TASK_STATUSES = ['todo', 'in_progress', 'blocked', 'done'] as const;
+// unconfirmed(未確認, 2026-12-04): AI が起票し、まだ人が中身を確かめていないタスク。未完了として扱う。
+export const TASK_STATUSES = ['unconfirmed', 'todo', 'in_progress', 'blocked', 'done'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export const ROLES = ['viewer', 'editor', 'admin'] as const;

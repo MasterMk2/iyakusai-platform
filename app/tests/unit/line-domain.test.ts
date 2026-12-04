@@ -3,6 +3,7 @@ import { loadConfig } from '../../src/server/config.js';
 import { ConfigError } from '../../src/server/auth.js';
 import { listInbox } from '../../src/server/domain/inbox.js';
 import { listThreads } from '../../src/server/domain/queries.js';
+import { syntheticCommitteeReader } from '../../src/server/domain/shared-mail-policy.js';
 import { SAMPLE_USERS } from '../../src/server/connector/fixtures.js';
 import { BOT, LINE_SHOP, LINE_SUPPORT, LINE_USER, UNSENT_TEXT, mockLineId } from '../../src/server/line/fixtures.js';
 import { applyEventBatch, applyLegacyBatch } from '../../src/server/line/ingest.js';
@@ -227,19 +228,23 @@ describe('LINE ACL, integrated inbox and counts', () => {
     expect(() => lineConversationDetail(s, mail, VIEWER_B, CONV.shopL1, T0, new Set())).toThrow(/閲覧権限/);
     expect(() => lineConversationDetail(s, mail, ADMIN, CONV.l1, T0, new Set())).toThrow(/閲覧権限/);
 
-    // Integrated paging: totals and per-source counts include only permitted, matching items.
-    const page1 = listInbox(mail, s, VIEWER_B, { source: 'all', page: 1, pageSize: 5 });
-    const all = listInbox(mail, s, VIEWER_B, { source: 'all', page: 1, pageSize: 50 });
+    // Integrated paging: totals and per-source counts include only permitted, matching items. The mail side needs the
+    // request-scoped member proof, given here as the demo composition gives it (current members A〜D only).
+    const member = (u: User) => syntheticCommitteeReader(mail, u);
+    const page1 = listInbox(mail, s, member(VIEWER_B), { source: 'all', page: 1, pageSize: 5 });
+    const all = listInbox(mail, s, member(VIEWER_B), { source: 'all', page: 1, pageSize: 50 });
     expect(page1.total).toBe(all.items.length);
     expect(all.counts.line).toBe(6);
     expect(all.counts.email).toBe(all.items.filter((i) => i.source === 'email').length);
     expect(page1.items).toEqual(all.items.slice(0, 5));
-    expect(listInbox(mail, s, VIEWER_B, { source: 'line', page: 1, pageSize: 50 }).counts.email).toBe(0);
-    expect(() => listInbox(mail, s, VIEWER_B, { source: 'all', lineAccountId: LINE_SHOP, page: 1, pageSize: 5 })).toThrow(/閲覧権限/);
+    expect(listInbox(mail, s, member(VIEWER_B), { source: 'line', page: 1, pageSize: 50 }).counts.email).toBe(0);
+    expect(() => listInbox(mail, s, member(VIEWER_B), { source: 'all', lineAccountId: LINE_SHOP, page: 1, pageSize: 5 })).toThrow(/閲覧権限/);
+    // Without the member proof (the demo administrator) the integrated list is refused as a whole.
+    expect(() => listInbox(mail, s, member(ADMIN), { source: 'all', page: 1, pageSize: 50 })).toThrow(/現役委員/);
 
     // A mail-only user keeps exactly the previous mail list.
-    const legacyList = listThreads(mail, EDITOR_A, { page: 1, pageSize: 50 });
-    const inbox = listInbox(mail, s, EDITOR_A, { source: 'all', page: 1, pageSize: 50 });
+    const legacyList = listThreads(mail, member(EDITOR_A), { page: 1, pageSize: 50 });
+    const inbox = listInbox(mail, s, member(EDITOR_A), { source: 'all', page: 1, pageSize: 50 });
     expect(inbox.items.map((i) => (i.source === 'email' ? i.threadId : null))).toEqual(legacyList.items.map((i) => i.threadId));
   });
 

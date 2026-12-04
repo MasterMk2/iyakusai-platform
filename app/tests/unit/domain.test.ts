@@ -9,7 +9,7 @@ import { StateStore } from '../../src/server/domain/store.js';
 import { applyBatches, applyFetchedItems, fetchAll } from '../../src/server/domain/sync.js';
 import { addNote, assigneeCandidates, normalizeLabels, updateTriage } from '../../src/server/domain/triage.js';
 import { DomainError, type AppState } from '../../src/server/domain/types.js';
-import { ADMIN, EDITOR_A, EDITOR_C, NOACCESS_D, R, seedState, T0, userOf, VIEWER_B } from '../helpers.js';
+import { ADMIN, EDITOR_A, EDITOR_C, NOACCESS_D, memberOf, R, seedState, T0, VIEWER_B } from '../helpers.js';
 
 const page = { page: 1, pageSize: 50 };
 
@@ -51,26 +51,31 @@ describe('message / receipt separation', () => {
     expect(billing.notes).toHaveLength(1);
 
     // Editing one receipt never touches the other.
-    updateTriage(state, userOf(state, EDITOR_A), R.salesContract, { expectedVersion: 1, status: 'done', labels: ['契約', '完了確認'] }, T0);
+    updateTriage(state, memberOf(state, EDITOR_A), R.salesContract, { expectedVersion: 1, status: 'done', labels: ['契約', '完了確認'] }, T0);
     expect(state.receipts.find((r) => r.id === R.billingContract)!.triage).toMatchObject({ labels: ['請求'], status: 'on_hold' });
   });
 
-  it('threads per mailbox from permitted receipts only', async () => {
+  it('threads per mailbox; every current member reads the same threads, a non-member none', async () => {
     const state = await seedState();
-    const c = userOf(state, EDITOR_C); // billing edit + sales read
+    const c = memberOf(state, EDITOR_C); // billing edit + sales read
     const billingThread = getThread(state, c, state.receipts.find((r) => r.id === R.billingContract)!.threadId);
     expect(billingThread.receipts.map((r) => r.receiptId)).toEqual([R.billingContract, R.billingContractReply]);
     const salesThread = getThread(state, c, state.receipts.find((r) => r.id === R.salesContract)!.threadId);
     expect(salesThread.receipts).toHaveLength(1);
-    const a = userOf(state, EDITOR_A);
-    expect(code(() => getThread(state, a, billingThread.threadId))).toBe('not_found');
+    // A has no billing grant, but a current member reads every approved shared mailbox (app/docs/requirements.md R13).
+    const a = memberOf(state, EDITOR_A);
+    expect(getThread(state, a, billingThread.threadId).receipts.map((r) => r.receiptId)).toEqual([R.billingContract, R.billingContractReply]);
+    // No member proof (the demo administrator) or a deactivated member: refused.
+    expect(code(() => getThread(state, memberOf(state, ADMIN), billingThread.threadId))).toBe('forbidden');
+    state.users.find((u) => u.id === EDITOR_A)!.disabled = true;
+    expect(code(() => getThread(state, a, billingThread.threadId))).toBe('forbidden');
   });
 });
 
 describe('recipient display policy', () => {
   it('shows the own mailbox and external addresses but never other app mailboxes', async () => {
     const state = await seedState();
-    const c = userOf(state, EDITOR_C);
+    const c = memberOf(state, EDITOR_C);
     const salesView = getReceipt(state, c, R.salesContract);
     const billingView = getReceipt(state, c, R.billingContract);
     expect(salesView.to.map((a) => a.address)).toEqual(['sales@shared-mail.example']);
@@ -85,7 +90,7 @@ describe('recipient display policy', () => {
 
   it('never exposes hidden delivery metadata in views', async () => {
     const state = await seedState();
-    const json = JSON.stringify(getThread(state, userOf(state, EDITOR_C), state.receipts.find((r) => r.id === R.billingContract)!.threadId));
+    const json = JSON.stringify(getThread(state, memberOf(state, EDITOR_C), state.receipts.find((r) => r.id === R.billingContract)!.threadId));
     expect(json).not.toMatch(/mock-src-|mock-billing-|Delivered-To|providerMessageId|sourceMailboxKey|contract-100@/);
   });
 });
@@ -144,98 +149,134 @@ describe('mock synchronization', () => {
 });
 
 describe('mailbox ACL', () => {
-  it('scopes receipts per user and never by assignment', async () => {
+  it('lets every current member read every approved shared mailbox, never by grant or assignment; refuses others', async () => {
     const state = await seedState();
-    const ids = (u: string) => new Set(permittedReceipts(state, userOf(state, u)).map((r) => r.mailboxId));
-    expect(ids(EDITOR_A)).toEqual(new Set(['mbx-support', 'mbx-sales']));
-    expect(ids(VIEWER_B)).toEqual(new Set(['mbx-support', 'mbx-billing']));
-    expect(ids(EDITOR_C)).toEqual(new Set(['mbx-billing', 'mbx-sales']));
-    expect(ids(NOACCESS_D).size).toBe(0);
-    expect(ids(ADMIN).size).toBe(0);
-    expect(code(() => permittedReceipts(state, userOf(state, EDITOR_A), 'mbx-billing'))).toBe('not_found');
-    expect(code(() => permittedReceipts(state, userOf(state, EDITOR_A), 'mbx-unknown'))).toBe('not_found');
+    const ids = (u: string) => new Set(permittedReceipts(state, memberOf(state, u)).map((r) => r.mailboxId));
+    const every = new Set(['mbx-support', 'mbx-sales', 'mbx-billing']);
+    // The default is that every current member reads every shared mailbox (app/docs/requirements.md R13).
+    // Exceptions (people who may not read) are to be added later.
+    for (const u of [EDITOR_A, VIEWER_B, EDITOR_C, NOACCESS_D]) expect(ids(u), u).toEqual(every);
+    expect(code(() => ids(ADMIN))).toBe('forbidden');
+    expect(new Set(permittedReceipts(state, memberOf(state, EDITOR_A), 'mbx-billing').map((r) => r.mailboxId))).toEqual(new Set(['mbx-billing']));
+    expect(code(() => permittedReceipts(state, memberOf(state, EDITOR_A), 'mbx-unknown'))).toBe('not_found');
+    // Membership ends or the member is deactivated: the next read is refused.
+    state.committeeSharedMailReadPolicy!.syntheticCurrentMemberIds = [EDITOR_A, VIEWER_B, EDITOR_C];
+    expect(code(() => ids(NOACCESS_D))).toBe('forbidden');
+    state.users.find((u) => u.id === VIEWER_B)!.disabled = true;
+    expect(code(() => ids(VIEWER_B))).toBe('forbidden');
   });
 
-  it('rejects edits from readers (403) and hides receipts from non-readers (404)', async () => {
+  it('rejects edits without an edit grant (403) and hides receipts from non-members (404)', async () => {
     const state = await seedState();
-    expect(code(() => updateTriage(state, userOf(state, VIEWER_B), R.supportLogin, { expectedVersion: 1, status: 'done' }, T0))).toBe('forbidden');
-    expect(code(() => addNote(state, userOf(state, VIEWER_B), R.supportLogin, 'x', T0))).toBe('forbidden');
-    expect(code(() => updateTriage(state, userOf(state, EDITOR_A), R.billingLate, { expectedVersion: 1, status: 'done' }, T0))).toBe('not_found');
-    expect(code(() => getReceipt(state, userOf(state, NOACCESS_D), R.supportLogin))).toBe('not_found');
+    expect(code(() => updateTriage(state, memberOf(state, VIEWER_B), R.supportLogin, { expectedVersion: 1, status: 'done' }, T0))).toBe('forbidden');
+    expect(code(() => addNote(state, memberOf(state, VIEWER_B), R.supportLogin, 'x', T0))).toBe('forbidden');
+    // A reads billing as a member, but has no grant there: editing is still refused.
+    expect(code(() => updateTriage(state, memberOf(state, EDITOR_A), R.billingLate, { expectedVersion: 1, status: 'done' }, T0))).toBe('forbidden');
+    expect(code(() => addNote(state, memberOf(state, NOACCESS_D), R.supportLogin, 'x', T0))).toBe('forbidden');
+    // No member proof: the receipt does not exist for them, for reads and writes alike.
+    expect(code(() => getReceipt(state, memberOf(state, ADMIN), R.supportLogin))).toBe('not_found');
+    expect(code(() => updateTriage(state, memberOf(state, ADMIN), R.supportLogin, { expectedVersion: 1, status: 'done' }, T0))).toBe('not_found');
+    state.users.find((u) => u.id === NOACCESS_D)!.disabled = true;
+    expect(code(() => getReceipt(state, memberOf(state, NOACCESS_D), R.supportLogin))).toBe('not_found');
   });
 
-  it('assigning requires existing read access and does not grant any', async () => {
+  it('assigning requires an existing grant and does not grant any', async () => {
     const state = await seedState();
-    const a = userOf(state, EDITOR_A);
+    const a = memberOf(state, EDITOR_A);
     expect(code(() => updateTriage(state, a, R.salesQuote, { expectedVersion: 1, assigneeId: VIEWER_B }, T0))).toBe('validation');
     expect(code(() => updateTriage(state, a, R.salesQuote, { expectedVersion: 1, assigneeId: 'u-missing' }, T0))).toBe('validation');
     expect(assigneeCandidates(state, a, R.salesQuote).map((u) => u.id).sort()).toEqual([EDITOR_A, EDITOR_C]);
     updateTriage(state, a, R.salesQuote, { expectedVersion: 1, assigneeId: EDITOR_C }, T0);
     expect(canRead(state, EDITOR_C, 'mbx-sales')).toBe(true);
-    // Revoke C's sales access: the assignment stays, C loses visibility, editors see the warning flag.
-    setGrant(state, userOf(state, ADMIN), { userId: EDITOR_C, mailboxId: 'mbx-sales', level: 'none', expectedVersion: 1 }, T0);
-    expect(code(() => getReceipt(state, userOf(state, EDITOR_C), R.salesQuote))).toBe('not_found');
+    // Revoke C's sales grant: the assignment stays and editors see the warning flag. C still reads the mail as a
+    // current member (grants govern handling only), but is no longer an assignee candidate.
+    setGrant(state, memberOf(state, ADMIN), { userId: EDITOR_C, mailboxId: 'mbx-sales', level: 'none', expectedVersion: 1 }, T0);
+    expect(getReceipt(state, memberOf(state, EDITOR_C), R.salesQuote).access).toBe('read');
     expect(getReceipt(state, a, R.salesQuote).triage.assignee).toMatchObject({ id: EDITOR_C, hasMailboxAccess: false });
     expect(canRead(state, EDITOR_C, 'mbx-sales')).toBe(false);
+    expect(assigneeCandidates(state, a, R.salesQuote).map((u) => u.id)).toEqual([EDITOR_A]);
   });
 
-  it('applies revocation immediately to every read path', async () => {
+  it('ends reading on every read path at once when membership ends or the member is deactivated', async () => {
     const state = await seedState();
-    const b = userOf(state, VIEWER_B);
-    expect(listThreads(state, b, { ...page, q: '請求限定キーワード' }).total).toBe(1);
-    setGrant(state, userOf(state, ADMIN), { userId: VIEWER_B, mailboxId: 'mbx-billing', level: 'none', expectedVersion: 1 }, T0);
-    expect(listThreads(state, b, { ...page, q: '請求限定キーワード' }).total).toBe(0);
+    const q = { ...page, q: '請求限定キーワード' };
+    expect(listThreads(state, memberOf(state, VIEWER_B), q).total).toBe(1);
+    // Grants govern handling only: taking B's billing read grant away leaves B's reading as it is.
+    setGrant(state, memberOf(state, ADMIN), { userId: VIEWER_B, mailboxId: 'mbx-billing', level: 'none', expectedVersion: 1 }, T0);
+    expect(listThreads(state, memberOf(state, VIEWER_B), q).total).toBe(1);
+    // Dropped from the current members: the next request carries no member proof.
+    state.committeeSharedMailReadPolicy!.syntheticCurrentMemberIds = [EDITOR_A, EDITOR_C, NOACCESS_D];
+    const b = memberOf(state, VIEWER_B);
+    expect(code(() => listThreads(state, b, q))).toBe('forbidden');
     expect(code(() => getReceipt(state, b, R.billingLate))).toBe('not_found');
-    expect(labelFacets(state, b).map((l) => l.label)).not.toContain('請求限定ラベル');
-    expect(mailboxSummaries(state, b).map((m) => m.id)).toEqual(['mbx-support']);
+    expect(code(() => labelFacets(state, b))).toBe('forbidden');
+    expect(code(() => mailboxSummaries(state, b))).toBe('forbidden');
+    // Deactivated: even a proof issued for the current request stops working.
+    const c = memberOf(state, EDITOR_C);
+    expect(listThreads(state, c, q).total).toBe(1);
+    state.users.find((u) => u.id === EDITOR_C)!.disabled = true;
+    expect(code(() => listThreads(state, c, q))).toBe('forbidden');
+    expect(code(() => getReceipt(state, c, R.billingLate))).toBe('not_found');
+    expect(code(() => labelFacets(state, c))).toBe('forbidden');
+    expect(code(() => mailboxSummaries(state, c))).toBe('forbidden');
   });
 
   it('keeps the demo administrator away from mail', async () => {
     const state = await seedState();
-    const admin = userOf(state, ADMIN);
+    const admin = memberOf(state, ADMIN);
     expect(code(() => setGrant(state, admin, { userId: ADMIN, mailboxId: 'mbx-support', level: 'read', expectedVersion: 1 }, T0))).toBe('validation');
-    expect(code(() => setGrant(state, userOf(state, EDITOR_A), { userId: EDITOR_A, mailboxId: 'mbx-billing', level: 'edit', expectedVersion: 1 }, T0))).toBe('forbidden');
+    expect(code(() => setGrant(state, memberOf(state, EDITOR_A), { userId: EDITOR_A, mailboxId: 'mbx-billing', level: 'edit', expectedVersion: 1 }, T0))).toBe('forbidden');
     expect(code(() => setGrant(state, admin, { userId: VIEWER_B, mailboxId: 'mbx-sales', level: 'read', expectedVersion: 99 }, T0))).toBe('conflict');
   });
 });
 
 describe('thread list, search, counts and paging', () => {
-  it('forms search results, snippets, counts and pages from permitted receipts only', async () => {
+  it('forms search results, snippets, counts and pages from the shared mailboxes, for members only', async () => {
     const state = await seedState();
-    const a = userOf(state, EDITOR_A);
-    const b = userOf(state, VIEWER_B);
-    expect(listThreads(state, a, { ...page, q: '請求限定キーワード' })).toMatchObject({ total: 0, items: [] });
-    const hit = listThreads(state, b, { ...page, q: '請求限定キーワード' });
-    expect(hit.total).toBe(1);
-    expect(hit.items[0]!.snippet).toContain('請求限定キーワード');
+    const a = memberOf(state, EDITOR_A);
+    const b = memberOf(state, VIEWER_B);
+    // A has no billing grant and still finds the billing-only keyword: members read every shared mailbox.
+    for (const [name, u] of [['A', a], ['B', b]] as const) {
+      const hit = listThreads(state, u, { ...page, q: '請求限定キーワード' });
+      expect(hit.total, name).toBe(1);
+      expect(hit.items[0]!.snippet, name).toContain('請求限定キーワード');
+    }
+    expect(code(() => listThreads(state, memberOf(state, ADMIN), { ...page, q: '請求限定キーワード' }))).toBe('forbidden');
 
-    // Editor A sees the contract thread in sales with 1 receipt; C sees the billing one with 2.
+    // The same contract mail reached sales and billing: one thread per mailbox (sales 1 receipt, billing 2).
     const contractA = listThreads(state, a, { ...page, q: '契約更新' });
-    expect(contractA.items.map((i) => [i.mailbox.id, i.receiptCount])).toEqual([['mbx-sales', 1]]);
-    const contractC = listThreads(state, userOf(state, EDITOR_C), { ...page, q: '契約更新', mailboxId: 'mbx-billing' });
+    expect(contractA.items.map((i) => `${i.mailbox.id}:${i.receiptCount}`).sort()).toEqual(['mbx-billing:2', 'mbx-sales:1']);
+    const contractC = listThreads(state, memberOf(state, EDITOR_C), { ...page, q: '契約更新', mailboxId: 'mbx-billing' });
     expect(contractC.items.map((i) => [i.mailbox.id, i.receiptCount])).toEqual([['mbx-billing', 2]]);
 
     const all = listThreads(state, a, page);
     const permittedThreads = new Set(permittedReceipts(state, a).map((r) => r.threadId));
     expect(all.total).toBe(permittedThreads.size);
-    const paged = [1, 2, 3].flatMap((p) => listThreads(state, a, { page: p, pageSize: 2 }).items.map((i) => i.threadId));
+    const pages = Array.from({ length: Math.ceil(all.total / 2) }, (_, i) => i + 1);
+    const paged = pages.flatMap((p) => listThreads(state, a, { page: p, pageSize: 2 }).items.map((i) => i.threadId));
     expect(paged).toEqual(all.items.map((i) => i.threadId));
     expect(listThreads(state, a, { page: 99, pageSize: 2 }).items).toEqual([]);
   });
 
-  it('filters by status, label and assignee, with label facets limited to permitted receipts', async () => {
+  it('filters by status, label and assignee; label facets are the same for every member and follow the mailbox scope', async () => {
     const state = await seedState();
-    const a = userOf(state, EDITOR_A);
+    const a = memberOf(state, EDITOR_A);
     expect(listThreads(state, a, { ...page, status: 'in_progress' }).items.map((i) => i.subject)).toEqual(['ログインできません']);
     expect(listThreads(state, a, { ...page, assignee: 'me' }).total).toBe(1);
-    expect(listThreads(state, a, { ...page, label: '請求' }).total).toBe(0);
-    expect(labelFacets(state, a).map((l) => l.label)).toEqual(['契約', '要確認']);
-    expect(labelFacets(state, userOf(state, EDITOR_C)).map((l) => l.label).sort()).toEqual(['契約', '請求', '請求限定ラベル'].sort());
+    expect(listThreads(state, a, { ...page, label: '請求' }).total).toBe(1);
+    const labels = ['契約', '請求', '請求限定ラベル', '要確認'].sort();
+    for (const id of [EDITOR_A, VIEWER_B, EDITOR_C, NOACCESS_D]) {
+      expect(labelFacets(state, memberOf(state, id)).map((l) => l.label).sort(), id).toEqual(labels);
+    }
+    const billingLabels = labelFacets(state, a, 'mbx-billing').map((l) => l.label);
+    expect(billingLabels).toContain('請求限定ラベル');
+    expect(billingLabels).not.toContain('要確認');
+    expect(code(() => labelFacets(state, memberOf(state, ADMIN)))).toBe('forbidden');
   });
 
   it('searches HTML-only content through the plain-text path without matching script text', async () => {
     const state = await seedState();
-    const a = userOf(state, EDITOR_A);
+    const a = memberOf(state, EDITOR_A);
     expect(listThreads(state, a, { ...page, q: 'イベント属性' }).total).toBe(1);
     expect(listThreads(state, a, { ...page, q: '__smmXss' }).total).toBe(0);
   });
@@ -244,7 +285,7 @@ describe('thread list, search, counts and paging', () => {
 describe('triage mutations', () => {
   it('validates, versions and records history; rejects stale writes keeping the newer state', async () => {
     const state = await seedState();
-    const a = userOf(state, EDITOR_A);
+    const a = memberOf(state, EDITOR_A);
     const first = updateTriage(state, a, R.salesQuote, { expectedVersion: 1, status: 'in_progress', labels: [' 見積 ', '見積', 'ＶＩＰ'] }, T0);
     expect(first).toMatchObject({ version: 2, status: 'in_progress', labels: ['見積', 'VIP'] });
     expect(code(() => updateTriage(state, a, R.salesQuote, { expectedVersion: 1, status: 'done' }, T0))).toBe('conflict');
@@ -263,7 +304,7 @@ describe('triage mutations', () => {
 
   it('rejects invalid labels and notes', async () => {
     const state = await seedState();
-    const a = userOf(state, EDITOR_A);
+    const a = memberOf(state, EDITOR_A);
     expect(code(() => normalizeLabels(['']))).toBe('validation');
     expect(code(() => normalizeLabels(['x'.repeat(21)]))).toBe('validation');
     expect(code(() => normalizeLabels(['a\u0007']))).toBe('validation');
@@ -275,7 +316,7 @@ describe('triage mutations', () => {
     const view = getReceipt(state, a, R.salesQuote);
     expect(view.history.at(-1)).toMatchObject({ action: 'note_added', from: null, to: null });
     // Note on the sales receipt is invisible from the billing receipt of the same message.
-    const c = userOf(state, EDITOR_C);
+    const c = memberOf(state, EDITOR_C);
     expect(getReceipt(state, c, R.billingContract).notes.map((n) => n.body)).toEqual(['サンプルメモ: 請求窓口だけの内部メモです。']);
   });
 });
