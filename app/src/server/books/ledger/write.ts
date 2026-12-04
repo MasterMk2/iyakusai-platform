@@ -28,6 +28,8 @@ import { newLedgerId, type LedgerStore, type OpeningRow } from './store.js';
 export interface WriteOptions {
   actor: string;
   now: string;
+  /** The switch's conversion (P1) writes what the old books already had: an account turned off since is still taken. */
+  migrating?: boolean;
 }
 
 /** A write of a transaction: `by` is the feature that writes (it must be the one that made the transaction). */
@@ -68,8 +70,8 @@ function category(ledger: LedgerStore, id: string | null, wasUsed: boolean): Acc
 }
 
 /** The accounts a transaction names exist, are of the right kind, and are in use (or were on it already). */
-function checkAccounts(ledger: LedgerStore, v: TxInput, before: Pick<Tx, 'accountId' | 'toAccountId' | 'categoryId' | 'toCategoryId'> | null): void {
-  const had = (id: string | null) => before !== null && id !== null && [before.accountId, before.toAccountId, before.categoryId, before.toCategoryId].includes(id);
+function checkAccounts(ledger: LedgerStore, v: TxInput, before: Pick<Tx, 'accountId' | 'toAccountId' | 'categoryId' | 'toCategoryId'> | null, migrating = false): void {
+  const had = (id: string | null) => migrating || (before !== null && id !== null && [before.accountId, before.toAccountId, before.categoryId, before.toCategoryId].includes(id));
   if (v.kind === 'income' || v.kind === 'expense') {
     moneyAccount(ledger, v.accountId, had(v.accountId));
     category(ledger, v.categoryId, had(v.categoryId));
@@ -159,7 +161,7 @@ export function createTx(ledger: LedgerStore, input: TxInput, opts: OwnedOptions
     }
     const v = validateTxInput(input);
     if (v.source !== opts.by) refuse('not_owner');
-    checkAccounts(ledger, v, null);
+    checkAccounts(ledger, v, null, opts.migrating === true);
     checkClosed(ledger, [v.date, v.accrualDate]);
     checkOpening(ledger, v);
     const tx = insertTx(ledger, v, null, opts.clientToken ?? null, opts);
@@ -300,7 +302,7 @@ export function openItem(ledger: LedgerStore, input: ItemInput, opts: WriteOptio
     ledger.assertWritable();
     checkItemKind(input);
     const v = validateItemInput(input);
-    category(ledger, v.categoryId, false);
+    category(ledger, v.categoryId, opts.migrating === true);
     checkClosed(ledger, [v.accrualDate]);
     const item = insertItem(ledger, v, opts);
     ledger.books.bumpRevision();
@@ -416,7 +418,7 @@ export function settleItems(ledger: LedgerStore, entries: SettleEntry[], payment
     if (!Array.isArray(entries) || entries.length === 0) return invalid('entries', '返金・入金する項目を選んでください。');
     if (entries.length > LEDGER_LIMITS.settleMax) refuse('too_many');
     if (typeof payment.date !== 'string' || !isCalendarDate(payment.date)) return invalid('date', '日付は 2026-11-30 の形（年-月-日）で入れてください。');
-    moneyAccount(ledger, payment.accountId, false);
+    moneyAccount(ledger, payment.accountId, opts.migrating === true);
     const memo = oneLine(payment.memo, BOOKS_LIMITS.memo, '摘要', 'memo');
     const line = payment.line ? validateLineRef(payment.line) : null;
     checkClosed(ledger, [payment.date]);
