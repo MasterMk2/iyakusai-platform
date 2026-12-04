@@ -56,7 +56,7 @@ export interface TaskServiceOptions {
   clock?: () => Date;
 }
 
-const STATUS_ORDER: Record<TaskStatus, number> = { in_progress: 0, blocked: 1, todo: 2, done: 3 };
+const STATUS_ORDER: Record<TaskStatus, number> = { in_progress: 0, blocked: 1, todo: 2, unconfirmed: 3, done: 4 };
 
 function parseInput<S extends z.ZodType>(schema: S, input: unknown): z.infer<S> {
   const result = schema.safeParse(input);

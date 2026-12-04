@@ -353,7 +353,8 @@ class TaskScreening(commands.Cog):
                     self.tasks.create,
                     Actor(user_id=self.bot.user.id, operation_id=f"scr-auto-{c.id:08d}", source="screening"),
                     Scope(channel.guild.id, channel.id), title=c.title, description=c.description,
-                    assignee_id=assignee, deadline=c.deadline, requirements=c.requirements, tags=c.tag_list)
+                    assignee_id=assignee, deadline=c.deadline, requirements=c.requirements, tags=c.tag_list,
+                    status="unconfirmed")   # 人がまだ確かめていない(2026-12-04)
             except TaskError as error:
                 log.warning("候補 %d の自動起票に失敗(承認待ちに回す): %s", c.id, error.code)
             else:
