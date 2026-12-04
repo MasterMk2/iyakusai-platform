@@ -1,3 +1,4 @@
+import { CASH_SCHEMA, CASH_TABLES } from './cash/schema.js';
 import { CLAIMS_SCHEMA } from './claims/schema.js';
 import { FILEBOX_SCHEMA, FILEBOX_TABLES } from './filebox/schema.js';
 import { LEDGER_SCHEMA, LEDGER_TABLES } from './ledger/schema.js';
@@ -15,6 +16,7 @@ export const BOOKS_MODULE_SCHEMAS: readonly string[] = [
   CLAIMS_SCHEMA, // 立替精算 (claims/)
   LEDGER_SCHEMA, // 単式の帳簿 (ledger/, P0b-2): made at start, written from the switch (版 '2') on
   FILEBOX_SCHEMA, // 証憑 (filebox/, 担当 UI)
+  CASH_SCHEMA, // 現金出納帳・金庫 (cash/, 担当 B)
 ];
 
 /**
@@ -30,4 +32,5 @@ export const BOOKS_BACKUP_TABLES: readonly string[] = [
   'history',
   ...LEDGER_TABLES, // 単式の帳簿
   ...FILEBOX_TABLES, // 証憑
+  ...CASH_TABLES, // 現金出納帳・金庫
 ];
