@@ -69,6 +69,7 @@ import { SHEETS_FAILURE_LABELS } from './sheets.js';
 import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
 import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv } from './yayoi.js';
+import { registerYayoiLedgerRoutes } from './yayoi-ledger/routes.js';
 
 // Books (会計の帳簿, 2026-11-05), at /api/books in the committee mailbox's app (its people and sign-in). Permissions,
 // checked on the server for every request:
@@ -95,6 +96,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerLedgerReportRoutes, // 版 '2' の残高と予算・出納帳・期首 (ledger-screens/report-routes.ts, 担当 P1-5)
   registerLedgerDepositRoutes, // 版 '2' の入金から記帳 (ledger-screens/deposit-routes.ts, 担当 P1-6)
   registerCashRoutes, // 現金出納帳・金庫 (cash/, 担当 B)
+  registerYayoiLedgerRoutes, // 版 '2' の弥生への書き出し (yayoi-ledger/routes.ts, 担当 P1y)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
