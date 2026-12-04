@@ -56,7 +56,7 @@ import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } fro
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
 import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
-import { registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
+import { canReadFileboxReceipt, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
 import { bookMode } from './ledger/mode.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
 import { LedgerStore } from './ledger/store.js';
@@ -253,6 +253,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       sheetsConfigured: sheets !== null,
       features: featureFlags(store),
       bookMode: bookMode(store),
+      canFilebox: can(user, 'accounting.filebox'),
     };
   });
 
@@ -563,6 +564,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     if (!row || row.removed_at !== null) throw notFound();
     if (row.owner_kind === 'claim') {
       if (!canReadClaimReceipt(ctx, user, row.owner_id)) throw notFound();
+    } else if (row.owner_kind === 'box') {
+      if (!canReadFileboxReceipt(ctx, user, row.owner_id)) throw notFound();
     } else if (!can(user, 'accounting.view')) throw notFound();
     let data: Buffer;
     try {

@@ -61,7 +61,7 @@ export interface BooksSectionDef {
 const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   { key: 'claims', label: '立替精算', visible: () => true, count: (s) => s.claimsWaiting, countMeaning: '確認待ち', render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'ledger', label: '帳簿', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
-  { key: 'filebox', label: '証憑', feature: 'filebox', visible: (me) => me.canView, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
+  { key: 'filebox', label: '証憑', feature: 'filebox', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
   { key: 'reports', label: '残高と予算', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   {
     key: 'payments',

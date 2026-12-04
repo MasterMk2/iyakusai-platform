@@ -75,6 +75,8 @@ export interface FileboxItemView extends FileboxFields {
   canEdit: boolean;
   canIgnore: boolean;
   canAttach: boolean;
+  /** The file itself can be opened by this member (once attached it is the books', for 会計を見る). */
+  canOpenFile: boolean;
   version: number;
 }
 
@@ -88,6 +90,10 @@ export interface FileboxList {
   /** Which book the files are attached to: journals (版 '1') or transactions (版 '2'). */
   bookMode: '1' | '2';
   canAttach: boolean;
+  /** 証憑を入れる. */
+  canUpload: boolean;
+  /** Only the files this member put in are listed (no 会計を見る). */
+  onlyOwn: boolean;
 }
 
 export interface FileboxItemResponse {

@@ -15,10 +15,14 @@ async function as(playwright: { request: { newContext: (o: { baseURL: string }) 
   return ctx;
 }
 
-async function switchOn(ctx: APIRequestContext) {
+/** The part on, and 証憑を入れる (a permission of its own) for 編集担当C, given by the permission administrator. */
+async function switchOn(ctx: APIRequestContext, admin: APIRequestContext) {
   const f = await (await ctx.get('/api/books/features')).json();
-  if (f.features.find((x: { key: string; enabled: boolean }) => x.key === 'filebox')?.enabled) return;
-  expect((await ctx.put('/api/books/features', { data: { expectedVersion: f.version, key: 'filebox', enabled: true } })).ok()).toBe(true);
+  if (!f.features.find((x: { key: string; enabled: boolean }) => x.key === 'filebox')?.enabled) {
+    expect((await ctx.put('/api/books/features', { data: { expectedVersion: f.version, key: 'filebox', enabled: true } })).ok()).toBe(true);
+  }
+  const access = await (await admin.get('/api/payments/admin/access')).json();
+  expect((await admin.put('/api/payments/admin/access', { data: { expectedRevision: access.revision, userId: 'u-editor-c', permission: 'accounting.filebox', on: true } })).ok()).toBe(true);
 }
 
 async function openFilebox(page: Page) {
@@ -34,7 +38,7 @@ test.beforeEach(async ({ page }) => {
 
 test('証憑: put a photo in, describe it, 記帳して添付; then attach another to that journal', async ({ page, playwright, baseURL }) => {
   const api = await as(playwright, baseURL!, 'u-editor-c');
-  await switchOn(api);
+  await switchOn(api, await as(playwright, baseURL!, 'u-admin'));
   await openFilebox(page);
 
   // Put a photo in: it is 未処理 and first in the list.
@@ -94,7 +98,7 @@ test('証憑: put a photo in, describe it, 記帳して添付; then attach anoth
 
 test('証憑: set a file aside (対象外) and bring it back', async ({ page, playwright, baseURL }) => {
   const api = await as(playwright, baseURL!, 'u-editor-c');
-  await switchOn(api);
+  await switchOn(api, await as(playwright, baseURL!, 'u-admin'));
   const item = (await (await api.post('/api/books/filebox', { multipart: { file: { name: `IMG_${RUN}_3.png`, mimeType: 'image/png', buffer: PNG } } })).json()).item;
   expect((await api.put(`/api/books/filebox/${item.id}`, { data: { expectedVersion: item.version, fields: { kind: 'other', docDate: null, amountYen: null, partner: '', memo: `e2e ${RUN} 重複` } } })).ok()).toBe(true);
   await openFilebox(page);

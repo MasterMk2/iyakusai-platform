@@ -26,8 +26,10 @@ import { fileboxStore, FileboxRefused, type FileboxRefusal, type FileboxRow } fr
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる) at /api/books/filebox, switched on one by one
 // (FILEBOX_FEATURE, off by default: 404).
-// - 会計を見る puts files in (a photo or a PDF, one a request) and sees every file. What a file is (種類・日付・金額・
-//   取引先・メモ) can be written later, by whoever put it in (while it is not attached) or by 会計の確定.
+// - 証憑を入れる (accounting.filebox, a permission of its own since 2026-12-04, the chair's decision) puts files in (a
+//   photo or a PDF, one a request). 会計を見る sees every file; a member with 証憑を入れる only sees the files they put
+//   in. What a file is (種類・日付・金額・取引先・メモ) can be written later, by whoever put it in (while it is not
+//   attached) or by 会計の確定.
 // - 会計の確定 attaches a file to a journal (版 '1') or a transaction (版 '2'), takes it off again, and sets files
 //   aside (対象外); whoever put a file in may set their own aside too. Nothing is deleted.
 // - A receipt taken off a journal or a transaction on the books' screens goes back to the box (routes.ts).
@@ -75,12 +77,22 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
   });
   ctx.addSummaryCount(FILEBOX_FEATURE, () => (ctx.featureOn(FILEBOX_FEATURE) ? files.counts().open : 0));
 
-  /** 会計を見る, while the part is switched on. */
+  /** 会計を見る or 証憑を入れる, while the part is switched on. */
   const viewer = (request: FastifyRequest): User => {
-    const user = ctx.viewer(request);
+    const user = ctx.member(request);
+    if (!ctx.can(user, 'accounting.view') && !ctx.can(user, 'accounting.filebox')) throw new DomainError('forbidden', '証憑を見る権限がありません。権限管理者に「証憑を入れる」か「会計を見る」の権限を依頼してください。');
     ctx.requireFeature(FILEBOX_FEATURE);
     return user;
   };
+  /** 証憑を入れる. */
+  const uploader = (request: FastifyRequest): User => {
+    const user = ctx.member(request);
+    if (!ctx.can(user, 'accounting.filebox')) throw new DomainError('forbidden', '証憑を入れる権限がありません。権限管理者に「証憑を入れる」の権限を依頼してください。');
+    ctx.requireFeature(FILEBOX_FEATURE);
+    return user;
+  };
+  /** Every file for 会計を見る; the member's own otherwise. */
+  const onlyOwn = (user: User): string | null => (ctx.can(user, 'accounting.view') ? null : user.id);
   const editor = (request: FastifyRequest): User => {
     const user = ctx.editor(request);
     ctx.requireFeature(FILEBOX_FEATURE);
@@ -135,31 +147,39 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     canEdit: mayEdit(user, row),
     canIgnore: row.state === 'open' ? mayEdit(user, row) : row.state === 'ignored' ? confirms(user) || row.created_by === user.id : false,
     canAttach: confirms(user) && row.state === 'open',
+    // The file itself: once attached it is the books' (会計を見る).
+    canOpenFile: ctx.can(user, 'accounting.view') || (row.created_by === user.id && row.owner_kind === 'box'),
     version: row.version,
   });
 
-  const rowOr404 = (id: string): FileboxRow => {
+  /** A file this member may see (another member's file is 404 without 会計を見る). */
+  const rowOr404 = (id: string, user: User): FileboxRow => {
     const row = files.item(id);
     if (!row) throw notFound();
+    const own = onlyOwn(user);
+    if (own && row.created_by !== own) throw notFound();
     return row;
   };
 
   app.get('/api/books/filebox', async (request): Promise<FileboxList> => {
     const user = viewer(request);
     const q = deps.parse(z.strictObject({ state: filterQuery, page: z.coerce.number().int().min(1).max(10_000).default(1) }), request.query);
-    const counts = files.counts();
+    const own = onlyOwn(user);
+    const counts = files.counts(own);
     const total = counts[q.state];
     const pageSize = FILEBOX_LIMITS.pageSize;
     const last = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(q.page, last);
     return {
-      items: files.list(q.state, (page - 1) * pageSize, pageSize).map((r) => view(r, user)),
+      items: files.list(q.state, (page - 1) * pageSize, pageSize, own).map((r) => view(r, user)),
       counts,
       total,
       page,
       pageSize,
       bookMode: bookMode(store) === 'ledger' ? '2' : '1',
       canAttach: confirms(user),
+      canUpload: ctx.can(user, 'accounting.filebox'),
+      onlyOwn: own !== null,
     };
   });
 
@@ -167,8 +187,8 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const user = viewer(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const q = deps.parse(z.strictObject({ state: filterQuery }), request.query);
-    const row = rowOr404(fileboxId);
-    const around = files.around(fileboxId, q.state as FileboxFilter);
+    const row = rowOr404(fileboxId, user);
+    const around = files.around(fileboxId, q.state as FileboxFilter, onlyOwn(user));
     return { item: view(row, user), ...around, history: store.history('box', fileboxId).map((h) => ctx.historyView(h)) };
   });
 
@@ -176,7 +196,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     // The file, and the small picture the screen made of a photo (thumb, optional).
     await scope.register(multipart, { limits: { fileSize: BOOKS_LIMITS.receiptBytes, files: 2, fields: 0, parts: 2 } });
     scope.post('/api/books/filebox', { bodyLimit: BOOKS_LIMITS.receiptBytes + FILEBOX_LIMITS.thumbBytes + 64 * 1024 }, async (request, reply) => {
-      const user = viewer(request);
+      const user = uploader(request);
       if (!request.isMultipart()) throw new DomainError('validation', 'multipart/form-data の形式で送ってください。');
       let file: { name: string; data: Buffer } | null = null;
       let thumbData: Buffer | null = null;
@@ -209,8 +229,9 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
 
   /** The list's small picture (about 30 KB). Every API answer is no-store (http/app.ts); that stays as it is. */
   app.get('/api/books/filebox/:fileboxId/thumb', async (request, reply: FastifyReply) => {
-    viewer(request);
+    const user = viewer(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
+    rowOr404(fileboxId, user);
     const thumb = files.thumbOf(fileboxId);
     if (!thumb) throw notFound();
     reply.header('Content-Type', thumb.type);
@@ -223,7 +244,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const user = viewer(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version, fields: z.unknown() }), request.body);
-    const row = rowOr404(fileboxId);
+    const row = rowOr404(fileboxId, user);
     if (!mayEdit(user, row)) throw new DomainError('forbidden', '添付済みの証憑と、ほかの人が入れた証憑を直せるのは「会計の確定」の権限がある人です。');
     const fields = refusing(() => validateFileboxFields(body.fields));
     const saved = refusing(() => files.update(fileboxId, body.expectedVersion, fields, user.id, deps.clock()));
@@ -236,7 +257,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const user = viewer(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
-    const row = rowOr404(fileboxId);
+    const row = rowOr404(fileboxId, user);
     if (!mayEdit(user, row)) throw new DomainError('forbidden', 'ほかの人が入れた証憑を対象外にできるのは「会計の確定」の権限がある人です。');
     const saved = refusing(() => files.ignore(fileboxId, body.expectedVersion, user.id, deps.clock()));
     if (!saved) throw notFound();
@@ -248,7 +269,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const user = viewer(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
-    const row = rowOr404(fileboxId);
+    const row = rowOr404(fileboxId, user);
     if (!confirms(user) && row.created_by !== user.id) throw new DomainError('forbidden', 'ほかの人が入れた証憑を未処理に戻せるのは「会計の確定」の権限がある人です。');
     const saved = refusing(() => files.restore(fileboxId, body.expectedVersion, user.id, deps.clock()));
     if (!saved) throw notFound();
@@ -264,7 +285,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     editor(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const q = deps.parse(z.strictObject({ q: z.string().max(FILEBOX_LIMITS.query).optional() }), request.query);
-    const row = rowOr404(fileboxId);
+    const row = rowOr404(fileboxId, ctx.editor(request));
     const day = row.doc_date ?? ctx.today();
     const year = ctx.yearOf(day);
     const titles = new Map(ctx.accountViews().map((a) => [a.id, a.title]));
@@ -326,6 +347,13 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     ctx.changed();
     return { item: view(saved, user) };
   });
+}
+
+/** Whether a member may open a file in the box: 会計を見る, or 証憑を入れる for the files they put in. */
+export function canReadFileboxReceipt(ctx: BooksRouteContext, user: User, fileboxId: string): boolean {
+  if (ctx.can(user, 'accounting.view')) return true;
+  if (!ctx.can(user, 'accounting.filebox')) return false;
+  return fileboxStore(ctx.store).item(fileboxId)?.created_by === user.id;
 }
 
 /**

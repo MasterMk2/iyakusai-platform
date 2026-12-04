@@ -58,7 +58,20 @@ const rowOf = (raw: unknown): FileboxRow => {
   return r as unknown as FileboxRow;
 };
 
-const where = (filter: FileboxFilter) => (filter === 'all' ? { sql: '', params: [] as string[] } : { sql: 'WHERE state=?', params: [filter] });
+/** The rows of a filter; `by`: only the files this member put in (a member without 会計を見る). */
+const where = (filter: FileboxFilter, by: string | null = null) => {
+  const parts: string[] = [];
+  const params: string[] = [];
+  if (filter !== 'all') {
+    parts.push('state=?');
+    params.push(filter);
+  }
+  if (by) {
+    parts.push('created_by=?');
+    params.push(by);
+  }
+  return { sql: parts.length ? `WHERE ${parts.join(' AND ')}` : '', params };
+};
 
 /** The columns added after the table was first made (a file an earlier build of this part wrote). */
 const ADDED_COLUMNS: [string, string][] = [
@@ -87,14 +100,15 @@ export class FileboxStore {
   }
 
   /** The newest first (the order the screen lists and steps through). */
-  list(filter: FileboxFilter, offset: number, limit: number): FileboxRow[] {
-    const w = where(filter);
+  list(filter: FileboxFilter, offset: number, limit: number, by: string | null = null): FileboxRow[] {
+    const w = where(filter, by);
     return this.db.prepare(`SELECT * FROM (${ROWS}) ${w.sql} ORDER BY no DESC LIMIT ? OFFSET ?`).all(...w.params, limit, offset).map(rowOf);
   }
 
-  counts(): Record<FileboxFilter, number> {
+  counts(by: string | null = null): Record<FileboxFilter, number> {
     const out: Record<FileboxFilter, number> = { open: 0, attached: 0, ignored: 0, all: 0 };
-    for (const r of this.db.prepare(`SELECT state, COUNT(*) AS n FROM (${ROWS}) GROUP BY state`).all() as { state: FileboxState; n: number }[]) {
+    const w = where('all', by);
+    for (const r of this.db.prepare(`SELECT state, COUNT(*) AS n FROM (${ROWS}) ${w.sql} GROUP BY state`).all(...w.params) as { state: FileboxState; n: number }[]) {
       out[r.state] = Number(r.n);
       out.all += Number(r.n);
     }
@@ -102,10 +116,10 @@ export class FileboxStore {
   }
 
   /** The rows before and after one in the list of a filter (newest first), for ‹ and ›. */
-  around(id: string, filter: FileboxFilter): { previous: string | null; next: string | null } {
+  around(id: string, filter: FileboxFilter, by: string | null = null): { previous: string | null; next: string | null } {
     const row = this.item(id);
     if (!row) return { previous: null, next: null };
-    const w = where(filter);
+    const w = where(filter, by);
     const and = w.sql ? `${w.sql} AND` : 'WHERE';
     const previous = this.db.prepare(`SELECT id FROM (${ROWS}) ${and} no>? ORDER BY no ASC LIMIT 1`).get(...w.params, row.no) as { id: string } | undefined;
     const next = this.db.prepare(`SELECT id FROM (${ROWS}) ${and} no<? ORDER BY no DESC LIMIT 1`).get(...w.params, row.no) as { id: string } | undefined;

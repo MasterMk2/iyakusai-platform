@@ -140,6 +140,7 @@
 .filebox-head .hint { margin: 4px 0 0; max-width: 60ch; }
 .filebox-head-actions { display: grid; justify-items: end; gap: 4px; }
 .filebox-head-actions .hint { margin: 0; }
+.filebox-no-upload { margin: 0; max-width: 40ch; }
 .filebox-upload-button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; font-weight: 700; cursor: pointer; }
 .filebox-upload-button.disabled { opacity: 0.7; cursor: progress; }
 .filebox > .status { display: grid; gap: 4px; justify-items: start; }

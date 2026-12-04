@@ -154,10 +154,11 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
     setPage(1);
     setNotice(null);
   };
+  const canUpload = me.canFilebox === true;
   const drop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
-    void upload.send([...e.dataTransfer.files]);
+    if (canUpload) void upload.send([...e.dataTransfer.files]);
   };
 
   if (openId) {
@@ -203,16 +204,32 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   );
 
   return (
-    <section className={`filebox ${dragging ? 'dragging' : ''}`} aria-labelledby="filebox-title" data-testid="filebox" onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop}>
+    <section
+      className={`filebox ${dragging ? 'dragging' : ''}`}
+      aria-labelledby="filebox-title"
+      data-testid="filebox"
+      onDragOver={(e) => {
+        if (!canUpload) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={drop}
+    >
       <div className="filebox-head">
         <div>
           <h2 id="filebox-title">証憑</h2>
           <p className="hint">領収書・請求書の写真や PDF を先に入れておき、あとで帳簿に添付します。スマホならその場で撮って入れられます。</p>
+          {data?.onlyOwn && <p className="hint">ご自身が入れた証憑だけが出ます。</p>}
         </div>
-        <div className="filebox-head-actions">
-          {uploadButton}
-          <span className="hint filebox-drop-hint">ここにドロップしても入れられます</span>
-        </div>
+        {canUpload ? (
+          <div className="filebox-head-actions">
+            {uploadButton}
+            <span className="hint filebox-drop-hint">ここにドロップしても入れられます</span>
+          </div>
+        ) : (
+          <p className="hint filebox-no-upload">証憑を入れるには「証憑を入れる」の権限が要ります（権限管理者に依頼してください）。</p>
+        )}
       </div>
       {upload.result && (
         <div className={`status ${upload.result.failed.length > 0 ? 'warning' : 'ok'}`} role="status">
@@ -251,7 +268,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
           {data.counts.all === 0 ? (
             <>
               <p>まだ証憑がありません。</p>
-              <p className="hint">受け取った領収書・請求書を「写真・PDF を入れる」から入れてください。日付や金額はあとから書けます。</p>
+              <p className="hint">{canUpload ? '受け取った領収書・請求書を「写真・PDF を入れる」から入れてください。日付や金額はあとから書けます。' : '「証憑を入れる」の権限がある人が入れると、ここに並びます。'}</p>
             </>
           ) : (
             <>
@@ -413,10 +430,21 @@ function FileboxDetail({
       </div>
       <div className="filebox-detail-body">
         <div className="filebox-preview">
-          {isPdf(item) ? <Thumb item={item} large /> : <img src={fileUrl(item)} alt={`${item.file.name}（証憑の写真）`} />}
-          <a href={fileUrl(item)} target="_blank" rel="noopener noreferrer" className="filebox-open">
-            {item.file.name} を新しいタブで開く
-          </a>
+          {!item.canOpenFile ? (
+            <>
+              {item.thumbUrl && <img src={item.thumbUrl} alt={`${item.file.name}（証憑の写真の縮小）`} />}
+              <p className="hint">帳簿に添付したファイルは「会計を見る」の権限がある人が開けます。</p>
+            </>
+          ) : isPdf(item) ? (
+            <Thumb item={item} large />
+          ) : (
+            <img src={fileUrl(item)} alt={`${item.file.name}（証憑の写真）`} />
+          )}
+          {item.canOpenFile && (
+            <a href={fileUrl(item)} target="_blank" rel="noopener noreferrer" className="filebox-open">
+              {item.file.name} を新しいタブで開く
+            </a>
+          )}
           <p className="hint">
             {item.uploadedByName}さんが {item.uploadedAt.slice(0, 16).replace('T', ' ')} に入れました
           </p>

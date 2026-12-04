@@ -14,7 +14,8 @@ import type { BooksStore } from '../../src/server/books/store.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
-import { EDITOR_C, NOACCESS_D, seedState, T0, TEST_HOST, TEST_PORT, VIEWER_B } from '../helpers.js';
+import type { PaymentsStore } from '../../src/server/payments/store.js';
+import { ADMIN, EDITOR_C, NOACCESS_D, seedState, T0, TEST_HOST, TEST_PORT, VIEWER_B } from '../helpers.js';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる): files put in first and attached to the books later. The
 // demo's five made-up files (filebox/demo.ts) and synthetic uploads only.
@@ -28,12 +29,14 @@ type Res = { status: number; json: any };
 let dir: string;
 let app: FastifyInstance;
 let books: BooksStore;
+let payments: PaymentsStore;
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-books-filebox-'));
   const seed = await seedState();
   const demo = openDemoBooks(path.join(dir, 'demo'), seed.users, T0)!;
   books = demo.ledger;
+  payments = demo.payments;
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
 });
@@ -61,7 +64,14 @@ const upload = async (persona: string, filename: string, data: Buffer, thumb?: B
   return { status: res.statusCode, json: res.json() };
 };
 
-const on = () => books.setSetting('features', { filebox: true });
+/** 証憑を入れる (accounting.filebox), a permission of its own. */
+const grantFilebox = (persona: string, on = true) => payments.setAccess(payments.accessRevision(), { kind: 'user', id: persona }, 'accounting.filebox', on, ADMIN, T0);
+/** The part on, and 証憑を入れる for 閲覧担当B (会計を見る) and 編集担当C (会計の確定). */
+const on = () => {
+  books.setSetting('features', { filebox: true });
+  grantFilebox(VIEWER_B);
+  grantFilebox(EDITOR_C);
+};
 const list = async (state = 'open', persona = VIEWER_B) => (await call(persona, 'GET', `/api/books/filebox?state=${state}`)).json as FileboxList;
 const byMemo = async (memo: string) => (await list('all')).items.find((i) => i.memo === memo)!;
 const journalOf = (memo: string) => books.journalsOfYear(2026, false).find((j) => j.memo === memo)!;
@@ -90,8 +100,55 @@ describe('証憑: the switch and who sees it', () => {
   });
 });
 
+describe('証憑: the permission 証憑を入れる', () => {
+  it('needs 証憑を入れる to put a file in, apart from 会計を見る and 会計の確定', async () => {
+    books.setSetting('features', { filebox: true });
+    expect((await upload(VIEWER_B, 'a.png', demoReceiptPng(1))).status).toBe(403);
+    expect((await upload(EDITOR_C, 'a.png', demoReceiptPng(1))).status).toBe(403);
+    const l = await list('open');
+    expect(l).toMatchObject({ canUpload: false, onlyOwn: false });
+    expect((await call(VIEWER_B, 'GET', '/api/books/me')).json.canFilebox).toBe(false);
+    grantFilebox(VIEWER_B);
+    expect((await call(VIEWER_B, 'GET', '/api/books/me')).json.canFilebox).toBe(true);
+    expect((await upload(VIEWER_B, 'a.png', demoReceiptPng(1))).status).toBe(201);
+    expect((await list('open')).canUpload).toBe(true);
+  });
+
+  it('shows a member with 証憑を入れる alone only the files they put in', async () => {
+    on();
+    grantFilebox(NOACCESS_D);
+    const mine = (await upload(NOACCESS_D, 'mine.png', demoReceiptPng(2), demoReceiptPng(3))).json.item as FileboxItemView;
+    const l = (await call(NOACCESS_D, 'GET', '/api/books/filebox?state=all')).json as FileboxList;
+    expect(l).toMatchObject({ onlyOwn: true, canUpload: true, canAttach: false, counts: { all: 1, open: 1 } });
+    expect(l.items.map((i) => i.id)).toEqual([mine.id]);
+    expect(mine).toMatchObject({ canEdit: true, canIgnore: true, canOpenFile: true });
+    // Another member's file is not there for them.
+    const theirs = await byMemo('養生テープ');
+    expect((await call(NOACCESS_D, 'GET', `/api/books/filebox/${theirs.id}`)).status).toBe(404);
+    expect((await call(NOACCESS_D, 'GET', `/api/books/receipts/${theirs.file.id}`)).status).toBe(404);
+    expect((await call(NOACCESS_D, 'PUT', `/api/books/filebox/${theirs.id}`, { expectedVersion: theirs.version, fields: {} })).status).toBe(404);
+    // Their own: the file, the small picture, what it is.
+    expect((await call(NOACCESS_D, 'GET', `/api/books/receipts/${mine.file.id}`)).status).toBe(200);
+    expect((await call(NOACCESS_D, 'GET', mine.thumbUrl!)).status).toBe(200);
+    const fields = { kind: 'receipt', docDate: '2026-09-01', amountYen: 3_300, partner: '合成商店', memo: '自分で入れた' };
+    const saved = await call(NOACCESS_D, 'PUT', `/api/books/filebox/${mine.id}`, { expectedVersion: mine.version, fields });
+    expect(saved.status).toBe(200);
+    expect((await call(NOACCESS_D, 'GET', `/api/books/filebox/${mine.id}/candidates`)).status).toBe(403);
+    // Once 会計の確定 attaches it, the file is the books' (会計を見る): the small picture stays.
+    const j = journalOf('養生テープ');
+    await call(EDITOR_C, 'POST', `/api/books/filebox/${mine.id}/attach`, { expectedVersion: saved.json.item.version, target: { kind: 'journal', id: j.id } });
+    const after = (await call(NOACCESS_D, 'GET', `/api/books/filebox/${mine.id}`)).json.item as FileboxItemView;
+    expect(after).toMatchObject({ state: 'attached', canOpenFile: false, canEdit: false });
+    expect((await call(NOACCESS_D, 'GET', `/api/books/receipts/${mine.file.id}`)).status).toBe(404);
+    expect((await call(NOACCESS_D, 'GET', mine.thumbUrl!)).status).toBe(200);
+    // Taking 証憑を入れる away: nothing to see without 会計を見る.
+    grantFilebox(NOACCESS_D, false);
+    expect((await call(NOACCESS_D, 'GET', '/api/books/filebox')).status).toBe(403);
+  });
+});
+
 describe('証憑: putting files in and describing them', () => {
-  it('takes a photo or a PDF from 会計を見る, and nothing else', async () => {
+  it('takes a photo or a PDF from 証憑を入れる, and nothing else', async () => {
     on();
     const put = await upload(VIEWER_B, 'レシート.png', demoReceiptPng(9));
     expect(put.status).toBe(201);
