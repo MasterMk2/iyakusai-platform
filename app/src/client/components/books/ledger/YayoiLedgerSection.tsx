@@ -5,6 +5,8 @@ import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf, YearSelect } from '../common';
+import { YayoiLedgerImport } from './YayoiLedgerImport';
+import { YayoiOpeningsCheckSection } from './YayoiLedgerImportParts';
 import { YayoiBridgesForm, YayoiExportList, YayoiFixList } from './YayoiLedgerParts';
 import './yayoi-ledger.css';
 
@@ -12,8 +14,9 @@ import './yayoi-ledger.css';
 // (#/books/yayoi, 会計の確定). Most used first: the preview of the year's export (how many 弥生 journals, which
 // transactions go in two, what stops it) and the export with its file; then what 弥生 is to fix by hand; then the bridge
 // accounts (つなぎの科目) and the files written before. One read (GET …/plan) feeds the whole screen; every write
-// reads it again (the bridges change the plan's hash). The import (P1y-3) comes in a later change: one line says so.
-// 借方・貸方 appear on the 弥生 journal lines of the preview only, as 弥生 shows them. The design:
+// reads it again (the bridges change the plan's hash). Under it, the import from 弥生 (YayoiLedgerImport.tsx: its own
+// reads; an import reads the plan again, since what was imported is not written back) and 弥生's opening balances
+// compared with the book (YayoiLedgerImportParts.tsx). 借方・貸方 appear on 弥生's journal lines only, as 弥生 shows them. The design:
 // _目録/設計/会計機能の拡張_20261203/P1y_弥生との往復の形_v1.md §4 (the committee's drive).
 
 /** The transactions shown at first in the preview's list (then by this many more). */
@@ -117,7 +120,7 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
       <div className="pay-head">
         <div className="pane-title">
           <h2>弥生</h2>
-          <span className="pane-sub">帳簿の取引を、弥生会計の仕訳にして書き出す</span>
+          <span className="pane-sub">帳簿と弥生会計のあいだで、仕訳を書き出す・取り込む</span>
         </div>
         <div className="actions">
           <YearSelect
@@ -279,12 +282,8 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
         )}
       </section>
 
-      <section className="books-report" aria-labelledby="yl-in">
-        <h3 id="yl-in">弥生から取り込む</h3>
-        <p className="hint" data-testid="yayoi-ledger-import-soon">
-          準備中です。切り替えのあとの帳簿へ弥生の仕訳を取り込む画面は、次の更新で入ります。
-        </p>
-      </section>
+      <YayoiLedgerImport onImported={reload} />
+      <YayoiOpeningsCheckSection />
     </div>
   );
 }
