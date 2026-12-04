@@ -226,6 +226,8 @@ export interface YayoiImportMatchTx {
   amountYen: number;
   memo: string;
   counterparty: string;
+  /** The money account (移動: from → to), or the 科目 of a 付け替え; null when none. */
+  account: string | null;
   /** Where it came from, in words (手入力・立替精算・入金確認…). */
   sourceLabel: string;
 }

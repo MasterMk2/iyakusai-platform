@@ -73,20 +73,30 @@ const choicesSchema = z.strictObject({
     .optional(),
 });
 
-/** The choices as sent (JSON text; empty: none). One decision a journal. */
+/**
+ * The choices as sent (JSON text; empty: none). One decision a journal. A wrong decision is refused with the field
+ * decisions.<its ref> (when its ref can be read), so that the screen shows it by the row.
+ */
 export function readImportChoices(text: string): YayoiImportChoices {
   if (!text) return {};
+  const unreadable = '選んだ扱いを読み取れませんでした。もう一度「下見を見る」から進めてください。';
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new BooksValidationError('choices', '選んだ扱いを読み取れませんでした。もう一度「下見を見る」から進めてください。');
+    throw new BooksValidationError('choices', unreadable);
   }
   const parsed = choicesSchema.safeParse(raw);
-  if (!parsed.success || Object.keys(parsed.data.kinds ?? {}).length > 500) throw new BooksValidationError('choices', '選んだ扱いを読み取れませんでした。もう一度「下見を見る」から進めてください。');
+  if (!parsed.success) {
+    const at = parsed.error.issues[0]?.path ?? [];
+    const decisions = typeof raw === 'object' && raw !== null ? (raw as { decisions?: unknown }).decisions : undefined;
+    const one = at[0] === 'decisions' && typeof at[1] === 'number' && Array.isArray(decisions) ? (decisions[at[1]] as { ref?: unknown } | undefined) : undefined;
+    throw new BooksValidationError(typeof one?.ref === 'string' && one.ref.length <= 80 ? `decisions.${one.ref}` : 'choices', at[0] === 'decisions' ? 'この仕訳の扱いの形が正しくありません。選び直してください。' : unreadable);
+  }
+  if (Object.keys(parsed.data.kinds ?? {}).length > 500) throw new BooksValidationError('kinds', unreadable);
   const seen = new Set<string>();
   for (const d of parsed.data.decisions ?? []) {
-    if (seen.has(d.ref)) throw new BooksValidationError('choices', '同じ仕訳に 2 つの扱いがあります。');
+    if (seen.has(d.ref)) throw new BooksValidationError(`decisions.${d.ref}`, '同じ仕訳に 2 つの扱いがあります。');
     seen.add(d.ref);
   }
   return parsed.data as YayoiImportChoices;
@@ -488,9 +498,11 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     const amount = amountOf(r.j);
     const same = (liveByDay.get(r.j.date) ?? []).filter((t) => t.amountYen === amount);
     const parts = r.shape === 'settlement' ? (liveByDay.get(r.j.date) ?? []).filter((t) => t.itemId !== null && t.date === r.j!.date && t.amountYen < amount) : [];
-    r.matchTxs = [...new Map([...same, ...parts].map((t) => [t.id, t])).values()]
-      .slice(0, MATCH_TXS)
-      .map((t) => ({ txId: t.id, number: t.number, kind: t.kind, date: t.date, accrualDate: t.accrualDate, amountYen: t.amountYen, memo: t.memo, counterparty: t.counterparty, sourceLabel: TX_SOURCE_LABELS[t.source] }));
+    r.matchTxs = [...new Map([...same, ...parts].map((t) => [t.id, t])).values()].slice(0, MATCH_TXS).map((t) => {
+      const name = (id: string | null) => (id ? titleOf(accounts.get(id)) : null);
+      const account = t.kind === 'move' ? `${name(t.accountId)} → ${name(t.toAccountId)}` : t.kind === 'reclass' ? `${name(t.categoryId)} → ${name(t.toCategoryId)}` : name(t.accountId);
+      return { txId: t.id, number: t.number, kind: t.kind, date: t.date, accrualDate: t.accrualDate, amountYen: t.amountYen, memo: t.memo, counterparty: t.counterparty, account, sourceLabel: TX_SOURCE_LABELS[t.source] };
+    });
   }
 
   // ---- 7. the new accounts a journal to write (or to decide) names, with the tax class 弥生 uses most for each

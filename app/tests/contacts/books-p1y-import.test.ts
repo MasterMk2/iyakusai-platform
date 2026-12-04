@@ -311,7 +311,7 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
     const first = preview(yfile(B));
     expect(first.rows.map((r) => r.action)).toEqual(['new', 'new', 'new']);
     // 基盤で記録済み: the book's live transactions of the same amount and day are offered.
-    expect(first.rows[0]!.matchTxs.map((t) => [t.number, t.sourceLabel])).toEqual([[here.number, '手入力']]);
+    expect(first.rows[0]!.matchTxs.map((t) => [t.number, t.sourceLabel, t.account])).toEqual([[here.number, '手入力', '現金']]);
     expect(first.rows[2]!.matchTxs.map((t) => t.txId)).toEqual([fromYayoi.id]);
 
     // Matching a transaction 弥生 has already (it came from 弥生) is refused for that journal.
@@ -427,10 +427,20 @@ describe('refusals and the book’s rules', () => {
     // Nothing was kept by the refusals.
     expect(YAYOI_LEDGER_TABLES.map(count)).toEqual(YAYOI_LEDGER_TABLES.map(() => 0));
     expect([ledger.txs("source='yayoi'").length, books.accountByName('合成謎科目', '')]).toEqual([0, null]);
-    // The choices are read strictly.
-    expect(() => readImportChoices('{"decisions":[{"kind":"later","ref":"a"},{"kind":"later","ref":"a"}]}')).toThrow('同じ仕訳');
-    expect(() => readImportChoices('{"decisions":[{"kind":"guess","ref":"a"}]}')).toThrow();
-    expect(() => readImportChoices('not json')).toThrow();
+    // The choices are read strictly; a wrong decision names its row (decisions.<ref>) for the screen.
+    const field = (text: string) => {
+      try {
+        readImportChoices(text);
+      } catch (err) {
+        return [(err as { field: string | null }).field, (err as Error).message];
+      }
+      return null;
+    };
+    expect(field('{"decisions":[{"kind":"later","ref":"a"},{"kind":"later","ref":"a"}]}')).toEqual(['decisions.a', '同じ仕訳に 2 つの扱いがあります。']);
+    expect(field('{"decisions":[{"kind":"later","ref":"a"},{"kind":"matched","ref":"b","txIds":[]}]}')?.[0]).toBe('decisions.b');
+    expect(field('{"decisions":[{"kind":"guess","ref":"c"}]}')?.[0]).toBe('decisions.c');
+    expect(field('not json')?.[0]).toBe('choices');
+    expect(field('{"kinds":{"合成":"cash"}}')?.[0]).toBe('choices');
   });
 
   it('is refused before the switch (版 1)', () => {
