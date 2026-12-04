@@ -443,6 +443,8 @@ export interface BooksMe {
    * switch), 'ledger' the single-entry book (版 '2'). P1's screens follow it; until then it is always 'journals'.
    */
   bookMode: 'journals' | 'ledger';
+  /** 証憑を入れる (accounting.filebox, 2026-12-04); absent from an older server. */
+  canFilebox?: boolean;
 }
 
 export interface AccountView {
