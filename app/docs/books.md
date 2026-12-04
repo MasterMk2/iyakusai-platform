@@ -11,6 +11,7 @@
 - `app/src/client/components/books/`：画面
 - 単式への作り直し（2026-12・作業中）：古い仕訳を単式の取引に直す計画・下見・切り替えと当日の戻し方は [books-p1.md](books-p1.md)
 - 単式の帳簿の表・書き込み口と、帳簿の版（`'1'`＝仕訳・`'2'`＝単式。版 `'2'` では仕訳は読むだけ）は [books-p0b.md](books-p0b.md)
+- 版 `'2'` の残高と予算・出納帳・未収未払・貸借対照表・期首と締めの画面と API は [books-p1-reports.md](books-p1-reports.md)
 
 会計の機能ごとの置き場所と、新しい機能の足し方（経路・画面の区画・表・機能の切り替え・デモ・バックアップの件数・本人以外の確認）は [books-p0a.md](books-p0a.md)（2026-12-03 から。立替精算は `app/src/server/books/claims/`）。
 
