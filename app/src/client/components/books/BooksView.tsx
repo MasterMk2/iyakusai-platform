@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { AccountingView } from '../payments/AccountingView';
+import { CashSection } from './cash/CashSection';
 import { ClaimsSection } from './ClaimsSection';
 import { FileboxSection } from './filebox/FileboxSection';
 import { CurrentYearContext } from './common';
@@ -72,6 +73,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   { key: 'filebox', label: '証憑', feature: 'filebox', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
   { key: 'reports', label: '残高と予算', mode: 'journals', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   { key: 'reports', label: '残高と予算', mode: 'ledger', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'cash', label: '現金', mode: 'ledger', feature: 'cash', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', render: (p) => <CashSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
     key: 'payments',
     label: '入金確認',
