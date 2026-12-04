@@ -188,14 +188,15 @@ export const YAYOI_IMPORT_CHOICE_LABELS: Record<YayoiImportChoice, string> = { p
  *   book's open item item:<id>); their amounts add up to the settlement's;
  * - categorize: this settlement pays no item: a 収入・支出 of this 科目 (発生日 defaults to its date);
  * - later: not now;
- * - matched: the same money as this transaction of the book (its 発生 for an accrual, its 決済 for a settlement, both
- *   for a 収入・支出 journal, the whole for a 移動・付け替え).
+ * - matched: the same money as these transactions of the book together (one, or several: a settlement in 弥生 of
+ *   advances the book paid back one by one); their amounts add up to the journal's. Each gives its 発生 for an
+ *   accrual, its 決済 for a settlement, both for a 収入・支出 journal, the whole for a 移動・付け替え.
  */
 export type YayoiImportDecision =
   | { kind: 'pair'; ref: string; itemRefs: string[] }
   | { kind: 'categorize'; ref: string; categoryId: string; accrualDate?: string }
   | { kind: 'later'; ref: string }
-  | { kind: 'matched'; ref: string; txId: string };
+  | { kind: 'matched'; ref: string; txIds: string[] };
 
 /** Sent with the file, the same to the preview and to the import (the multipart field `choices`, as JSON). */
 export interface YayoiImportChoices {
@@ -211,7 +212,10 @@ export interface YayoiImportChoices {
  */
 export type YayoiImportMismatchReason = MismatchReason | 'account_kind' | 'account_inactive' | 'closed_period' | 'invalid_row';
 
-/** A transaction of the book a journal may be the same money as (基盤で記録済み): same amount, same day. */
+/**
+ * A transaction of the book a journal may be the same money as (基盤で記録済み): the same amount on the same day (日付
+ * or 発生日), or, for a settlement, a payment of an item on the same day (several may add up to it).
+ */
 export interface YayoiImportMatchTx {
   txId: string;
   /** T-2026-000123. */
@@ -246,7 +250,7 @@ export interface YayoiImportRowView {
   choices: YayoiImportChoice[];
   /** The choice sent for it, if any. */
   chosen: YayoiImportDecision | null;
-  /** For 基盤で記録済み: the book's live transactions of the same amount on the same day (at most 5). */
+  /** For 基盤で記録済み: the book's live transactions it may be (YayoiImportMatchTx; not from 弥生; at most 10). */
   matchTxs: YayoiImportMatchTx[];
 }
 

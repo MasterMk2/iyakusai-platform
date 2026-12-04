@@ -8,12 +8,12 @@ import type { YayoiImportChoices, YayoiLedgerImportPreview } from '../../src/sha
 import { DomainError } from '../../src/server/domain/types.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
-import { createTx, LEDGER_REFUSALS, LedgerRefused, LedgerStore, moneyBalance, setClosedThrough, settleItems } from '../../src/server/books/ledger/index.js';
+import { createTx, LEDGER_REFUSALS, LedgerRefused, LedgerStore, moneyBalance, openItem, setClosedThrough, settleItems } from '../../src/server/books/ledger/index.js';
 import { conversionPreview, RevertRefused, revertSwitch, switchToLedger } from '../../src/server/books/ledger/switch.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
 import { BooksStore, type NewJournal } from '../../src/server/books/store.js';
 import { encodeShiftJis, parseYayoiJournals } from '../../src/server/books/yayoi.js';
-import { checkOpenings, importPreviewOf, planLedgerExport, planLedgerImport, readImportChoices, recordLedgerImport, YAYOI_LEDGER_TABLES } from '../../src/server/books/yayoi-ledger/index.js';
+import { checkOpenings, fixList, importPreviewOf, planLedgerExport, planLedgerImport, readImportChoices, recordLedgerImport, YAYOI_LEDGER_TABLES } from '../../src/server/books/yayoi-ledger/index.js';
 import { EDITOR_C, NOACCESS_D, seedState, TEST_HOST, TEST_PORT, VIEWER_B } from '../helpers.js';
 
 // 弥生からの取り込み after the switch (版 '2', P1y-3): a 弥生 file told apart (duplicates, sent from here, imported
@@ -273,6 +273,8 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
       ['no:2026-04-06:17', a.adv],
     ]);
     expect(books.db.prepare('SELECT label, journals, txs, items, matched, ours, later FROM yayoi_ledger_imports').get()).toEqual({ label: 'yayoi.csv', journals: 8, txs: 7, items: 2, matched: 0, ours: 1, later: 0 });
+    // Nothing of it is 弥生で手で直す (what came from 弥生 is as 弥生 has it).
+    expect(fixList(books)).toEqual([]);
 
     // The same file again: nothing new, nothing to write.
     const again = preview(fileA(), choices);
@@ -315,9 +317,9 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
     // Matching a transaction 弥生 has already (it came from 弥生) is refused for that journal.
     const wrong: YayoiImportChoices = {
       decisions: [
-        { kind: 'matched', ref: 'no:2026-04-08:20', txId: here.id },
+        { kind: 'matched', ref: 'no:2026-04-08:20', txIds: [here.id] },
         { kind: 'later', ref: 'no:2026-04-09:21' },
-        { kind: 'matched', ref: 'no:2026-02-01:22', txId: fromYayoi.id },
+        { kind: 'matched', ref: 'no:2026-02-01:22', txIds: [fromYayoi.id] },
       ],
     };
     const p = preview(yfile(B), wrong);
@@ -345,7 +347,7 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
       ['new', ''],
     ]);
     // The same transaction cannot be matched again for a half 弥生 has now.
-    const twice = preview(yfile([{ ...B[0]!, no: '23' }]), { decisions: [{ kind: 'matched', ref: 'no:2026-04-08:23', txId: here.id }] });
+    const twice = preview(yfile([{ ...B[0]!, no: '23' }]), { decisions: [{ kind: 'matched', ref: 'no:2026-04-08:23', txIds: [here.id] }] });
     expect(twice.mismatches.map((m) => m.reason)).toEqual(['decision_invalid']);
   });
 
@@ -368,6 +370,44 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
     importFile(yfile(C), { decisions: [{ kind: 'pair', ref: 'no:2026-04-20:31', itemRefs: ['no:2026-04-05:30'] }] });
     expect(ledger.item(old.id)!.openYen).toBe(1_500);
     expect(ledger.items({ owner: 'yayoi' }).map((it) => it.openYen)).toEqual([0]);
+  });
+
+  it('does not offer 立替精算’s items, and matches 弥生’s one transfer with the refunds made here one by one', () => {
+    const { a, ledger } = switchedBook();
+    const old = ledger.items({ owner: 'migration' })[0]!;
+    const claim = (ref: string, yen: number, day: string) =>
+      openItem(ledger, { kind: 'payable', owner: 'claim', ownerRef: ref, accrualDate: day, dueDate: null, amountYen: yen, categoryId: a.trav, counterparty: '', memo: '合成の立替（申請）', department: '' }, w);
+    const one = claim('cl_synthetic0001', 600, '2026-04-01');
+    const two = claim('cl_synthetic0002', 400, '2026-04-02');
+    const D = yfile([{ no: '70', date: '2026-04-15', debit: '立替金', credit: '普通預金', yen: 1_000, memo: '合成の立替の振込（まとめて）' }]);
+    const ref = 'no:2026-04-15:70';
+    // Not refunded here yet: the claims' items are not offered to 弥生's settlement (立替精算 keeps their state).
+    const p = preview(D);
+    expect(p.openItems.map((o) => o.itemId)).toEqual([old.id]);
+    expect(p.mismatches.map((m) => [m.reason, m.candidates])).toEqual([['unpaired_settlement', [`item:${old.id}`]]]);
+    // Refunded here one by one (立替精算), in one transfer in 弥生: the refunds of that day are offered.
+    const refunds = settleItems(ledger, [{ itemId: one.id, expectedVersion: one.version }, { itemId: two.id, expectedVersion: two.version }], { date: '2026-04-15', accountId: a.bank }, { ...w, by: 'claim' });
+    const ids = refunds.map((t) => t.id);
+    expect(preview(D).rows[0]!.matchTxs.map((t) => t.txId)).toEqual(ids);
+    const pieces = () => planLedgerExport(books, { fiscalYear: 2026, to: null }).pieces.filter((x) => ids.includes(x.state.tx.id)).map((x) => [x.piece, x.bridge?.id]);
+    expect(pieces()).toEqual([
+      ['accrual', a.adv],
+      ['accrual', a.adv],
+      ['payment', a.adv],
+      ['payment', a.adv],
+    ]);
+    // One of them alone does not add up to 弥生's amount.
+    expect(preview(D, { decisions: [{ kind: 'matched', ref, txIds: [ids[0]!] }] }).mismatches.map((m) => m.reason)).toEqual(['decision_invalid']);
+    const choices: YayoiImportChoices = { decisions: [{ kind: 'matched', ref, txIds: ids }] };
+    expect(preview(D, choices).rows.map((r) => [r.action, r.becomes])).toEqual([['matched', `${refunds[0]!.number}・${refunds[1]!.number} と同じお金の動き（決済を弥生にあるものとします）`]]);
+    importFile(D, choices);
+    // 弥生 has both 決済 now: only their 発生 go, nothing twice, and nothing to fix by hand.
+    expect(pieces()).toEqual([
+      ['accrual', a.adv],
+      ['accrual', a.adv],
+    ]);
+    expect(fixList(books)).toEqual([]);
+    expect(ledger.txs("source='yayoi'")).toEqual([]);
   });
 });
 

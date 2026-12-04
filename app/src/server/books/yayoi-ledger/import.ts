@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ACCOUNT_ID, ACCOUNT_KINDS, BOOKS_LIMITS, BooksValidationError, guessAccount, KIND_GROUPS, type AccountGuess, type AccountKind } from '../../../shared/books.js';
 import type { ConvAccount, ConversionDecision, ConversionPlan, OldJournal, PlanTx } from '../../../shared/books-conversion.js';
-import { ITEM_KIND_LABELS, TX_ID, TX_KIND_LABELS, TX_SOURCE_LABELS, validateItemInput, validateTxInput, type Item, type ItemOwner, type Tx, type TxInput } from '../../../shared/books-ledger.js';
+import { ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_SOURCE_LABELS, validateItemInput, validateTxInput, type Item, type ItemOwner, type Tx, type TxInput } from '../../../shared/books-ledger.js';
 import {
   YAYOI_IMPORT_ACTIONS,
   YAYOI_PIECE_LABELS,
@@ -53,7 +53,7 @@ import { yayoiStates } from './state.js';
 /** The owners whose open items a payment from 弥生 may pay (立替精算・入金確認・請求・現金 keep their own state). */
 const CANDIDATE_OWNERS: ReadonlySet<ItemOwner> = new Set<ItemOwner>(['migration', 'yayoi']);
 const ITEM_REF = /^item:(it_[0-9a-f]{16})$/;
-const MATCH_TXS = 5;
+const MATCH_TXS = 10;
 
 // ---- the choices (the multipart field `choices`)
 
@@ -66,7 +66,7 @@ const choicesSchema = z.strictObject({
         z.strictObject({ kind: z.literal('pair'), ref: refText, itemRefs: z.array(refText).min(1).max(500) }),
         z.strictObject({ kind: z.literal('categorize'), ref: refText, categoryId: z.string().regex(ACCOUNT_ID), accrualDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
         z.strictObject({ kind: z.literal('later'), ref: refText }),
-        z.strictObject({ kind: z.literal('matched'), ref: refText, txId: z.string().regex(TX_ID) }),
+        z.strictObject({ kind: z.literal('matched'), ref: refText, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) }),
       ]),
     )
     .max(2000)
@@ -130,7 +130,8 @@ interface Row {
   /** ours: its key is kept already. */
   oursKept: boolean;
   targets: string[];
-  matched: { tx: Tx; halves: YayoiHalf[] } | null;
+  /** matched: the transactions it is the same money as, with the halves of each. */
+  matched: { tx: Tx; halves: YayoiHalf[] }[] | null;
   matchTxs: YayoiImportMatchTx[];
 }
 
@@ -314,23 +315,33 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
       r.action = 'later';
       r.becomes = 'あとで（今回は入れません）';
     } else if (d.kind === 'matched') {
-      const tx = ledger.tx(d.txId);
-      if (!tx || tx.voided) {
-        problem(r.ref!, 'decision_invalid', '選んだ取引が見つからないか、取り消されています。');
+      const txs = d.txIds.map((id) => ledger.tx(id));
+      if (new Set(d.txIds).size !== d.txIds.length || txs.some((tx) => !tx || tx.voided)) {
+        problem(r.ref!, 'decision_invalid', '選んだ取引が見つからないか、取り消されているか、同じ取引が 2 回あります。');
+        continue;
+      }
+      const chosen = txs as Tx[];
+      const total = chosen.reduce((n, tx) => n + tx.amountYen, 0);
+      if (total !== amountOf(r.j!)) {
+        problem(r.ref!, 'decision_invalid', `選んだ取引の合計（${total.toLocaleString('ja-JP')}円）が、弥生の仕訳の金額（${amountOf(r.j!).toLocaleString('ja-JP')}円）と合いません。`);
         continue;
       }
       states ??= new Map(yayoiStates(books).map((s) => [s.tx.id, s]));
-      const has = states.get(tx.id)?.has ?? { accrual: false, payment: false };
-      const halves = matchedHalves(tx, r.shape);
-      const inYayoi = halves.filter((h) => (h === 'whole' ? has.accrual || has.payment : has[h]) || takenHalves.has(`${tx.id}:${h}`));
-      if (inYayoi.length > 0) {
-        problem(r.ref!, 'decision_invalid', `選んだ取引 ${tx.number} の${inYayoi.map((h) => HALF_WORDS[h]).join('と')}は、もう弥生にあります（書き出し済み・弥生から来た・ほかの仕訳で選んだ）。`);
+      const matched = chosen.map((tx) => ({ tx, halves: matchedHalves(tx, r.shape) }));
+      const there = matched.flatMap(({ tx, halves }) => {
+        const has = states!.get(tx.id)?.has ?? { accrual: false, payment: false };
+        const inYayoi = halves.filter((h) => (h === 'whole' ? has.accrual || has.payment : has[h]) || takenHalves.has(`${tx.id}:${h}`));
+        return inYayoi.length > 0 ? [`${tx.number} の${inYayoi.map((h) => HALF_WORDS[h]).join('と')}`] : [];
+      });
+      if (there.length > 0) {
+        problem(r.ref!, 'decision_invalid', `選んだ取引（${there.join('、')}）は、もう弥生にあります（書き出し済み・弥生から来た・ほかの仕訳で選んだ）。`);
         continue;
       }
-      for (const h of halves) takenHalves.add(`${tx.id}:${h}`);
+      for (const { tx, halves } of matched) for (const h of halves) takenHalves.add(`${tx.id}:${h}`);
       r.action = 'matched';
-      r.matched = { tx, halves };
-      r.becomes = `${tx.number} と同じお金の動き（${halves.map((h) => HALF_WORDS[h]).join('と')}を弥生にあるものとします）`;
+      r.matched = matched;
+      const words = [...new Set(matched.flatMap(({ halves }) => halves.map((h) => HALF_WORDS[h])))].join('と');
+      r.becomes = `${matched.map(({ tx }) => tx.number).join('・')} と同じお金の動き（${words}を弥生にあるものとします）`;
     }
   }
 
@@ -465,12 +476,19 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
       r.becomes = [...counts.entries()].map(([k, n]) => `${k} ${n} 件`).join('・') + (r.chosen?.kind === 'categorize' ? '（科目を決めた）' : '');
     }
   }
-  const liveByAmount = new Map<number, Tx[]>();
-  for (const t of ledger.liveTxs()) if (t.source !== 'yayoi') liveByAmount.set(t.amountYen, [...(liveByAmount.get(t.amountYen) ?? []), t]);
+  // 基盤で記録済み: the same amount on the same day; for a settlement, also the payments of items on its day (several
+  // may add up to it: the book pays advances back one by one, 弥生 often in one).
+  const liveByDay = new Map<string, Tx[]>();
+  for (const t of ledger.liveTxs()) {
+    if (t.source === 'yayoi') continue;
+    for (const day of new Set([t.date, t.accrualDate])) liveByDay.set(day, [...(liveByDay.get(day) ?? []), t]);
+  }
   for (const r of rows) {
     if (!r.j || !['new', 'mismatch', 'later', 'matched'].includes(r.action)) continue;
-    r.matchTxs = (liveByAmount.get(amountOf(r.j)) ?? [])
-      .filter((t) => t.date === r.j!.date || t.accrualDate === r.j!.date)
+    const amount = amountOf(r.j);
+    const same = (liveByDay.get(r.j.date) ?? []).filter((t) => t.amountYen === amount);
+    const parts = r.shape === 'settlement' ? (liveByDay.get(r.j.date) ?? []).filter((t) => t.itemId !== null && t.date === r.j!.date && t.amountYen < amount) : [];
+    r.matchTxs = [...new Map([...same, ...parts].map((t) => [t.id, t])).values()]
       .slice(0, MATCH_TXS)
       .map((t) => ({ txId: t.id, number: t.number, kind: t.kind, date: t.date, accrualDate: t.accrualDate, amountYen: t.amountYen, memo: t.memo, counterparty: t.counterparty, sourceLabel: TX_SOURCE_LABELS[t.source] }));
   }
@@ -504,7 +522,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     .update(data)
     .update(
       JSON.stringify({
-        rows: rows.map((r) => [r.line, r.ref, r.action, r.reason, r.chosen, r.matched ? [r.matched.tx.id, r.matched.tx.version, r.matched.halves] : null, r.oursKept]),
+        rows: rows.map((r) => [r.line, r.ref, r.action, r.reason, r.chosen, r.matched?.map(({ tx, halves }) => [tx.id, tx.version, halves]) ?? null, r.oursKept]),
         accounts: used.map((n) => [n.name, n.sub, n.guess, n.taxClass]),
         plan: { txs: plan.txs, items: plan.items, pairs: plan.pairs },
         mismatches,
@@ -712,10 +730,11 @@ export function recordLedgerImport(
       } else if (r.action === 'ours' && !r.oursKept) {
         keepKey(books, { ...base, what: 'ours', listAccountId: null, refs: r.ours ?? {} }, true);
       } else if (r.action === 'matched') {
-        const { tx, halves } = r.matched!;
-        keepKey(books, { ...base, what: 'matched', listAccountId: null, refs: { tx: tx.id, halves } });
-        const piece: YayoiPiece = halves.length === 2 ? 'both' : halves[0]!;
-        for (const half of halves) keepHalf.run(tx.id, half, piece, 'matched', r.j!.key, pieceDigest(tx, piece, kindOf), now, actor);
+        keepKey(books, { ...base, what: 'matched', listAccountId: null, refs: { matched: r.matched!.map(({ tx, halves }) => ({ tx: tx.id, halves })) } });
+        for (const { tx, halves } of r.matched!) {
+          const piece: YayoiPiece = halves.length === 2 ? 'both' : halves[0]!;
+          for (const half of halves) keepHalf.run(tx.id, half, piece, 'matched', r.j!.key, pieceDigest(tx, piece, kindOf), now, actor);
+        }
       }
     }
     const later = p.rows.filter((r) => r.action === 'later').length;

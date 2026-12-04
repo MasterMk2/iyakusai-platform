@@ -17,8 +17,8 @@ export interface KeyRefs {
   journal?: string;
   tx?: string;
   half?: YayoiHalf | null;
-  /** matched: the halves of `tx` it is the same money as. */
-  halves?: YayoiHalf[];
+  /** matched: the transactions it is the same money as, and the halves of each. */
+  matched?: { tx: string; halves: YayoiHalf[] }[];
 }
 
 export interface KeptKey {
