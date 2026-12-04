@@ -23,6 +23,7 @@ import { moneyBalance } from './read.js';
 import { LedgerRefused } from './refusals.js';
 import { bookVersion, LedgerStore } from './store.js';
 import { createTx, openItem, setOpening, settleItems, type WriteOptions } from './write.js';
+import { yayoiLedgerRevertCheck } from '../yayoi-ledger/revert.js';
 
 // The switch to the single-entry book (切り替え, P1, 2026-12-04). One SQLite transaction does all of it: the old journals
 // are planned (convert.ts) and written through the ledger's write functions, the other parts' steps run (A-3 moves the
@@ -159,7 +160,9 @@ export interface RevertCheck {
   blockers(books: BooksStore, switchedAt: string): string[];
 }
 
-export const BOOKS_REVERT_CHECKS: readonly RevertCheck[] = [];
+export const BOOKS_REVERT_CHECKS: readonly RevertCheck[] = [
+  yayoiLedgerRevertCheck, // 版 '2' で弥生へ書き出した記録 (yayoi-ledger/revert.ts, 担当 P1y)
+];
 
 // ---- the preview
 
