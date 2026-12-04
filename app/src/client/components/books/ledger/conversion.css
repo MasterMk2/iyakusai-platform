@@ -1,0 +1,75 @@
+/* 切り替えの下見 (P1-PV, 2026-12-04). On top of payments.css and books.css (pay-view, books-report, books-lines,
+   books-form-choice, pay-sum): one column of cards, each with the old journal and its choice; the choices and every
+   button at least 44px high on any device (the screen is used on a phone); nothing wider than the screen at 375px. */
+
+.conv-view { min-width: 0; }
+.conv-statement { margin: 0 0 4px; }
+.conv-body { border: 0; margin: 0; padding: 0; min-width: 0; }
+.conv-body.conv-stale { opacity: 0.6; }
+
+.conv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.conv-list > li { overflow-wrap: anywhere; }
+.conv-diff-list > li { display: grid; gap: 2px; padding: 4px 0; border-bottom: 1px solid var(--line-soft); font-variant-numeric: tabular-nums; }
+.conv-refs { margin: 0; overflow-wrap: anywhere; }
+.conv-facts dd { font-variant-numeric: tabular-nums; }
+.conv-hash { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 15px; overflow-wrap: anywhere; margin-right: 6px; }
+.conv-notes ul { margin: 0; padding-left: 20px; display: grid; gap: 2px; font-size: 14px; }
+.conv-sub { margin: 4px 0 0; font-size: 14px; font-weight: 700; }
+.conv-group { display: grid; gap: 6px; min-width: 0; }
+.conv-group h4, .conv-diffs h4 { margin: 12px 0 0; font-size: 15px; }
+
+.conv-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; min-width: 0; }
+.conv-card { display: grid; gap: 8px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--line); }
+.conv-card:last-child { border-bottom: 1px solid var(--line); }
+.conv-card-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 0; font-weight: 700; }
+.conv-ref { overflow-wrap: anywhere; }
+.conv-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.conv-note { margin: 0; }
+.conv-decided { margin: 0; padding: 6px 10px; border-left: 3px solid var(--field); background: var(--neutral-bg); overflow-wrap: anywhere; }
+
+.conv-journal { display: grid; gap: 2px; min-width: 0; }
+.conv-journal-head { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; font-size: 14px; color: var(--muted); }
+.conv-journal-head .conv-ref { color: var(--ink); font-weight: 700; }
+.conv-memo { margin: 0; overflow-wrap: anywhere; }
+.conv-lines { max-width: 560px; }
+.conv-lines td:first-child { width: 60%; }
+
+.conv-item { display: grid; gap: 0; min-width: 0; }
+.conv-item-main { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; overflow-wrap: anywhere; }
+.conv-item .hint { margin: 0; overflow-wrap: anywhere; }
+.conv-items { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); }
+.conv-items > li { padding: 6px 4px; border-bottom: 1px solid var(--line-soft); }
+
+/* A pairing opens on its summary line (the whole line is the target). */
+.conv-pair { padding: 0; }
+.conv-pair summary { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; min-height: 44px; padding: 8px 0; cursor: pointer; font-weight: 700; }
+.conv-pair-body { display: grid; gap: 8px; padding: 0 0 12px; min-width: 0; }
+
+.conv-chooser { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.conv-modes { display: grid; gap: 6px; }
+@media (min-width: 681px) {
+  .conv-modes { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .conv-modes legend { grid-column: 1 / -1; }
+}
+.conv-picks { border: 0; margin: 0; padding: 0; min-width: 0; }
+.conv-picks legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+.conv-picks ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); }
+.conv-pick { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px 10px; align-items: start; min-height: 44px; padding: 8px 4px; border-bottom: 1px solid var(--line-soft); cursor: pointer; font-weight: 400; }
+.conv-pick:has(input:checked) { background: var(--hover); }
+.conv-pick input { width: 20px; height: 20px; margin: 2px 0 0; }
+.conv-taken { display: block; margin: 0; }
+.conv-sum { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 8px 10px; border-radius: 5px; background: var(--amber-bg); color: var(--amber); font-variant-numeric: tabular-nums; }
+.conv-sum.ok { background: var(--green-bg); color: var(--green); }
+.conv-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); max-width: 640px; }
+.conv-fields label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; min-width: 0; }
+.conv-fields select, .conv-fields input { width: 100%; min-height: 44px; font-weight: 400; }
+.conv-fields .hint { margin: 0; font-weight: 400; }
+.conv-chooser > .hint { margin: 0; }
+.conv-ok { color: var(--green); }
+.conv-view .conv-actions button, .conv-save .actions button { min-height: 44px; }
+
+.conv-diffs { margin: 12px 0 24px; min-width: 0; }
+.conv-diffs > :not(summary) { max-width: 880px; }
+
+.conv-save { margin-top: 8px; }
+.conv-save .status { margin: 0; }

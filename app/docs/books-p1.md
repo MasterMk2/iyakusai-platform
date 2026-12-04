@@ -4,7 +4,7 @@
 
 - 実装：`app/src/server/books/ledger/convert.ts`（計画と下見の計算。表を読まない・書かない純粋な関数）、`convert-source.ts`（今の帳簿の表を読むだけで、計画の入力を作る）、`switch.ts`（下見・決めた内容の保存・切り替え・当日の戻し）、`switch-routes.ts`（下見の API）、`switch-cli.ts`（サーバーで流す切り替え）。
 - 試験：`app/tests/contacts/books-p1-convert.test.ts`・`books-p1-switch.test.ts`（合成データだけ）。
-- 下見の画面と、今の会計の画面を単式の帳簿の上に作り直すのは、まだです。版 `'1'` のあいだ、今の会計の画面と API の動きは変わりません（下見の API は機能の切り替え `ledger-switch` が「使う」のときだけ）。
+- 今の会計の画面を単式の帳簿の上に作り直すのは、まだです。下見の画面は会計タブの「切り替えの下見」（`app/src/client/components/books/ledger/ConversionSection.tsx`）です。版 `'1'` のあいだ、今の会計の画面と API の動きは変わりません（下見の API は機能の切り替え `ledger-switch` が「使う」のときだけ）。
 
 ## 1. 直し方
 
