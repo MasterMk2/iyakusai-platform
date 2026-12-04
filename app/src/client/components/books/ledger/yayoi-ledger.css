@@ -1,0 +1,50 @@
+/* 弥生 after the switch to the single-entry book (版 '2', P1y-4, 2026-12-04). Built on books.css (.books-report,
+   .books-export, .books-more, .books-changed) and payments.css (.pay-head, .pay-plan, .pay-badge). Every tapped control
+   is 44px high on every pointer (the section is used on a phone in the office as much as on a PC), and nothing scrolls
+   sideways at 375px: the 弥生 journals of the preview wrap instead of forming a wide table. */
+
+.yl { display: grid; gap: 4px; min-width: 0; }
+.yl button, .yl select, .yl input:not([type='checkbox']):not([type='radio']), .yl a.button, .yl .link-button, .yl summary { min-height: 44px; }
+.yl .link-button { display: inline-flex; align-items: center; }
+.yl .books-report { overflow-x: visible; }
+.yl .yl-inline { justify-self: start; }
+.yl .books-more summary { cursor: pointer; display: flex; align-items: center; font-weight: 700; }
+
+/* A message with a list and a button (つなぎの科目・読めない文字): one column, not the status line's row. */
+.yl .status.error:has(> ul) { display: grid; gap: 4px; justify-items: start; }
+.yl .status p, .yl .status ul { margin: 0; }
+.yl .status ul { padding-left: 20px; }
+.yl-done a.button { display: inline-flex; align-items: center; }
+
+/* The preview's list: one block a transaction (number, how it goes, 摘要), its 弥生 journals under it. */
+.yl-txs { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-width: 880px; }
+.yl-tx { display: grid; gap: 4px; padding: 8px 4px; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.yl-tx-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; }
+.yl-memo { overflow-wrap: anywhere; min-width: 0; }
+.yl-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 14px; }
+.yl-line { display: grid; grid-template-columns: 3em 6.5em minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; }
+.yl-piece { font-weight: 700; }
+.yl-accounts { overflow-wrap: anywhere; min-width: 0; }
+.yl-line .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.yl-warn { color: var(--red); font-weight: 700; }
+
+/* 弥生で手で直す: the button under each line. */
+.yl-fixes .pay-plan li { gap: 4px; }
+.yl-fixes .pay-plan .actions { display: flex; }
+
+/* The bridge accounts: one label, choice and what is used now a kind. */
+.yl-bridges { display: grid; gap: 12px; max-width: 560px; padding: 4px 0 12px; }
+.yl-bridges p { margin: 0; }
+.yl-bridge { display: grid; gap: 4px; min-width: 0; }
+.yl-bridge label { font-weight: 700; }
+.yl-bridge select { width: 100%; max-width: 100%; min-width: 0; }
+
+@media (max-width: 680px) {
+  /* A journal on a phone: 発生・決済 and the day on the first line with the amount, the accounts under them. */
+  .yl-line { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .yl-line .yl-piece:empty { display: none; }
+  .yl-line .yl-accounts { grid-column: 1 / -1; grid-row: 2; }
+  .yl .books-inline-field { display: grid; }
+  .yl .books-inline-field input { width: 100%; }
+  .yl .books-export .actions button, .yl-done a.button { width: 100%; justify-content: center; }
+}
