@@ -13,6 +13,7 @@ import { registerOrganizationRoutes } from '../organizations/routes.js';
 import { OrganizationsStore } from '../organizations/store.js';
 import { accountingPermissionsOf, registerPaymentRoutes } from './routes.js';
 import { DEMO_REFUND_KEY } from '../books/claims/refund-cipher.js';
+import { seedLedgerDemo } from '../books/ledger/demo.js';
 import { PaymentsStore } from './store.js';
 
 // The contacts, the organizations and the payments on synthetic data in the demo (SMM_AUTH_MODE=demo, 2026-11-03), so
@@ -38,7 +39,8 @@ export interface DemoBooksDeps {
 }
 
 /** Opens the four files in `dir` and adds the synthetic rows to empty ones. Null when a file cannot be opened. */
-export function openDemoBooks(dir: string, users: User[], now: string): DemoBooks | null {
+/** `bookVersion` '2': the books open after the switch to the single-entry book (SMM_DEMO_BOOKS_VERSION=2). */
+export function openDemoBooks(dir: string, users: User[], now: string, opts: { bookVersion?: '1' | '2' } = {}): DemoBooks | null {
   const opened: { close(): void }[] = [];
   try {
     const contacts = new ContactsStore(dir);
@@ -52,6 +54,7 @@ export function openDemoBooks(dir: string, users: User[], now: string): DemoBook
     const books = { contacts, organizations, payments, ledger };
     seedDemoBooks(books, users, now);
     seedDemoLedger(ledger, users, now);
+    if (opts.bookVersion === '2') seedLedgerDemo(ledger, users, now);
     return books;
   } catch {
     for (const store of opened) store.close();

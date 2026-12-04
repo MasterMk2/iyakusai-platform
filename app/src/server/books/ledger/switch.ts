@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { ACCOUNT_ID, BooksValidationError, fiscalYearOf, isCalendarDate } from '../../../shared/books.js';
 import { LEDGER_LIMITS, validateItemInput, validateTxInput, type ItemInput, type Tx, type TxInput } from '../../../shared/books-ledger.js';
+import type { ConversionBlocker, ConversionPreview, OldJournal, StoredDecisions } from '../../../shared/books-conversion.js';
+import type { PaymentsStore } from '../../payments/store.js';
 import type { BooksStore } from '../store.js';
 import { conversionSourceOf } from './convert-source.js';
 import {
@@ -9,19 +11,15 @@ import {
   oldMoneyChanges,
   planConversion,
   summarizePlan,
-  type CategoryDiff,
   type ConversionDecision,
   type ConversionPlan,
-  type DailyDiff,
-  type OldJournal,
   type PlanItem,
-  type PlanSummary,
   type PlanTx,
 } from './convert.js';
 import { setBookVersion } from './mode.js';
 import { moneyBalance } from './read.js';
 import { LedgerRefused } from './refusals.js';
-import { bookVersion, LedgerStore, type BookVersion } from './store.js';
+import { bookVersion, LedgerStore } from './store.js';
 import { createTx, openItem, setOpening, settleItems, type WriteOptions } from './write.js';
 
 // The switch to the single-entry book (切り替え, P1, 2026-12-04). One SQLite transaction does all of it: the old journals
@@ -40,12 +38,6 @@ import { createTx, openItem, setOpening, settleItems, type WriteOptions } from '
 /** The settings' key of the decisions; the value is { version, decisions }. */
 const DECISIONS_KEY = 'ledger.conversion.decisions';
 
-export interface StoredDecisions {
-  version: number;
-  decisions: ConversionDecision[];
-  updatedAt: string | null;
-  updatedBy: string | null;
-}
 
 export function conversionDecisions(books: BooksStore): StoredDecisions {
   return books.setting<StoredDecisions>(DECISIONS_KEY, { version: 0, decisions: [], updatedAt: null, updatedBy: null });
@@ -115,6 +107,8 @@ export function saveConversionDecisions(books: BooksStore, input: unknown, expec
   });
 }
 
+export type { ConversionBlocker, ConversionPreview, StoredDecisions };
+
 // ---- the other parts' steps
 
 export interface SwitchStepContext {
@@ -125,6 +119,8 @@ export interface SwitchStepContext {
   opts: WriteOptions & { migrating: true };
   /** The conversion that was just written (read only). */
   plan: ConversionPlan;
+  /** The payments screen's file (入金確認, payments.sqlite3), to read only; null when it is not there. */
+  payments: PaymentsStore | null;
 }
 
 export interface SwitchStep {
@@ -134,7 +130,7 @@ export interface SwitchStep {
   owner: string;
   label: string;
   /** What stops the switch until this step can run, in words for the preview. */
-  blockers?(books: BooksStore): string[];
+  blockers?(books: BooksStore, payments: PaymentsStore | null): string[];
   /**
    * Runs inside the switch's transaction, after the conversion is written and before the version is set. It writes the
    * single-entry book only, through the write functions (ledger/index.ts), so that a refusal or a failed check takes it
@@ -149,36 +145,7 @@ export const BOOKS_SWITCH_STEPS: readonly SwitchStep[] = [];
 
 // ---- the preview
 
-export interface ConversionBlocker {
-  key: string;
-  message: string;
-}
 
-export interface ConversionPreview {
-  version: BookVersion;
-  switchedAt: string | null;
-  /** What the switch is given: the plan (and the journals left to the steps) the person read. */
-  planHash: string;
-  summary: PlanSummary;
-  notes: string[];
-  /** What stops the switch; empty: it may be run. */
-  blockers: ConversionBlocker[];
-  plan: ConversionPlan;
-  /** The old journals the screen shows next to a mismatch, a pairing or an item (by their number). */
-  journals: Record<string, OldJournal>;
-  /** Each money account's days that differ (at most 200). */
-  dailyDiffs: DailyDiff[];
-  dailyDiffCount: number;
-  /** The categories whose year total differs, and the journals that make it (要件 §4 P1: every difference explained). */
-  categoryDiffs: { fiscalYear: number; rows: CategoryDiff[] }[];
-  claimJournals: string[];
-  depositLinks: { booked: number; marked: number };
-  /** Rows already in the single-entry book (all 0 before the switch). */
-  ledgerRows: number;
-  /** Planned rows the ledger's input checks refuse (a text too long, a record number of another form…). */
-  invalidRows: { ref: string; message: string }[];
-  decisions: StoredDecisions;
-}
 
 function countRows(books: BooksStore, sql: string): number {
   return Number((books.db.prepare(sql).get() as { n: number }).n);
@@ -193,7 +160,7 @@ function hashOf(plan: ConversionPlan, claimJournals: string[]): string {
 }
 
 /** The preview: the plan with the person's decisions, its checks, and what stops the switch. Reads only. */
-export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[] = BOOKS_SWITCH_STEPS): ConversionPreview {
+export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[] = BOOKS_SWITCH_STEPS, payments: PaymentsStore | null = null): ConversionPreview {
   LedgerStore.of(books); // the ledger's tables (a file of an older image may not have them yet)
   const decisions = conversionDecisions(books);
   const source = conversionSourceOf(books, decisions.decisions);
@@ -242,7 +209,7 @@ export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[
   if (invalidRows.length > 0) {
     blockers.push({ key: 'invalid_rows', message: `単式の帳簿の決まりに合わない行が ${invalidRows.length} 件あります（${invalidRows.slice(0, 3).map((r) => `${r.ref}：${r.message}`).join('／')}${invalidRows.length > 3 ? ' ほか' : ''}）。` });
   }
-  for (const step of steps) for (const message of step.blockers?.(books) ?? []) blockers.push({ key: `step:${step.key}`, message });
+  for (const step of steps) for (const message of step.blockers?.(books, payments) ?? []) blockers.push({ key: `step:${step.key}`, message });
 
   const shown = new Set<string>([
     ...plan.mismatches.map((m) => m.ref),
@@ -422,17 +389,18 @@ export class ConversionCheckFailed extends LedgerRefused {
  */
 export function switchToLedger(
   books: BooksStore,
-  args: { planHash: string; reason: string; actor: string; now: string },
+  args: { planHash: string; reason: string; actor: string; now: string; payments?: PaymentsStore | null },
   steps: readonly SwitchStep[] = BOOKS_SWITCH_STEPS,
 ): SwitchResult {
   const ledger = LedgerStore.of(books, { beforeSwitch: true });
+  const payments = args.payments ?? null;
   return ledger.run(() => {
-    const preview = conversionPreview(books, steps);
+    const preview = conversionPreview(books, steps, payments);
     if (preview.planHash !== args.planHash) throw new LedgerRefused('plan_changed');
     if (preview.blockers.length > 0) throw new LedgerRefused('switch_blocked');
     const w = { actor: args.actor, now: args.now, migrating: true as const };
     const itemIds = writePlan(ledger, preview.plan, w);
-    for (const step of steps) step.run({ books, ledger, opts: w, plan: preview.plan });
+    for (const step of steps) step.run({ books, ledger, opts: w, plan: preview.plan, payments });
     const problems = checkWritten(books, ledger, preview.plan, itemIds);
     if (problems.length > 0) throw new ConversionCheckFailed(problems);
     setBookVersion(books, '2', args.reason, { actor: args.actor, now: args.now });

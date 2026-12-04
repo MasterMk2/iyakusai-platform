@@ -1,4 +1,25 @@
 import { fiscalYearOf, type AccountKind } from '../../../shared/books.js';
+import type {
+  CategoryDiff,
+  ConvAccount,
+  ConversionDecision,
+  ConversionInput,
+  ConversionPlan,
+  DailyDiff,
+  Mismatch,
+  MismatchReason,
+  OldJournal,
+  OldLine,
+  OldOpenings,
+  OldSource,
+  PlanItem,
+  PlanOpening,
+  PlanPair,
+  PlanSummary,
+  PlanTx,
+  PlanTxKind,
+  Side,
+} from '../../../shared/books-conversion.js';
 
 // 保存の単式化 (P1, 2026-12-03): plans how the old double-entry journals (journals・lines) and the year's opening
 // balances become the single-entry ledger's transactions (取引), list items (未収・未払) and money accounts' starting
@@ -18,149 +39,6 @@ import { fiscalYearOf, type AccountKind } from '../../../shared/books.js';
 //   the same list account whose amounts add up to it exactly. That pairing is a proposal (pairedBy 'sum') which the
 //   preview shows for a person to confirm or replace with a decision.
 
-export type Side = 'debit' | 'credit';
-
-/** A line of an old journal (lines). */
-export interface OldLine {
-  side: Side;
-  accountId: string;
-  amountYen: number;
-  partner: string;
-  department: string;
-}
-
-/** Where an old journal came from (journals.source). 立替精算's ('claim') are not in the plan: A moves them. */
-export type OldSource = 'manual' | 'deposit' | 'yayoi' | 'claim';
-
-/** An old journal that is not voided. `ref` is its number (J-000123), or 弥生's key for an import. */
-export interface OldJournal {
-  ref: string;
-  date: string;
-  counterparty: string;
-  memo: string;
-  department: string;
-  lines: OldLine[];
-  /** Absent: 'manual'. A 'deposit' journal (入金から記帳) becomes the payments screen's transaction. */
-  source?: OldSource;
-  /** journals.source_ref: the deposit's id for a 'deposit' journal. */
-  sourceRef?: string | null;
-}
-
-export interface ConvAccount {
-  id: string;
-  name: string;
-  sub: string;
-  kind: AccountKind;
-  money: boolean;
-}
-
-/** The year's opening balances as the old books keep them (openings: every kind of account, debit positive). */
-export interface OldOpenings {
-  /** The first day of the year (the day the balances are at the start of). */
-  onDate: string;
-  rows: { accountId: string; amountYen: number }[];
-}
-
-/** What a person decided about a mismatch or a proposed pairing (the preview's choices). */
-export type ConversionDecision =
-  /** This settlement pays exactly these items (replaces or confirms the proposal). */
-  | { kind: 'pair'; settlementRef: string; itemRefs: string[] }
-  /** This settlement pays no item: it is a plain 収入・支出 of this category (発生日 defaults to its date). */
-  | { kind: 'categorize'; settlementRef: string; categoryId: string; accrualDate?: string }
-  /** The opening balance of this list account becomes an item of this category (発生日 defaults to the day before). */
-  | { kind: 'openingItem'; accountId: string; categoryId: string; accrualDate?: string };
-
-export interface ConversionInput {
-  journals: OldJournal[];
-  accounts: ConvAccount[];
-  openings?: OldOpenings | null;
-  decisions?: ConversionDecision[];
-}
-
-export type PlanTxKind = 'income' | 'expense' | 'move' | 'reclass';
-
-/** A transaction to write: the fields of the ledger's TxInput, plus where it came from. */
-export interface PlanTx {
-  /** The journal's number, with #n for the n-th part when one journal or one settlement makes several. */
-  ref: string;
-  journalRef: string;
-  /** 'payments' for a journal booked from a deposit (入金から記帳: the payments screen changes it), else 'migration'. */
-  source: 'migration' | 'payments';
-  /** What the ledger keeps as the record it came from: `ref`, or the deposit's id (#n) for 'payments'. */
-  sourceRef: string;
-  kind: PlanTxKind;
-  date: string;
-  accrualDate: string;
-  amountYen: number;
-  accountId: string | null;
-  toAccountId: string | null;
-  categoryId: string | null;
-  toCategoryId: string | null;
-  counterparty: string;
-  memo: string;
-  department: string;
-  /** The item this transaction settles (written with settleItems); null for a plain transaction. */
-  itemRef: string | null;
-}
-
-/** A list item to open (owner 'migration'): an advance not yet repaid, an opening 未払金, … */
-export interface PlanItem {
-  /** The ownerRef: the journal that opened it, or opening:<account id>. */
-  ref: string;
-  kind: 'receivable' | 'payable';
-  /** The old list account (立替金, 未払金, …) whose settlements may pay it. */
-  listAccountId: string;
-  accrualDate: string;
-  amountYen: number;
-  /** Null only with an 'opening_category' mismatch (a person has to choose it). */
-  categoryId: string | null;
-  counterparty: string;
-  memo: string;
-  department: string;
-  journalRef: string | null;
-}
-
-export interface PlanOpening {
-  accountId: string;
-  onDate: string;
-  amountYen: number;
-}
-
-export interface PlanPair {
-  settlementRef: string;
-  itemRefs: string[];
-  pairedBy: 'sum' | 'decision';
-}
-
-export type MismatchReason =
-  | 'unknown_account'
-  | 'bad_line'
-  | 'unbalanced'
-  | 'mixed_reclass'
-  | 'same_account'
-  | 'split_ambiguous'
-  | 'list_shape'
-  | 'unpaired_settlement'
-  | 'decision_invalid'
-  | 'opening_category'
-  | 'opening_shape'
-  | 'before_opening';
-
-export interface Mismatch {
-  ref: string;
-  reason: MismatchReason;
-  note: string;
-  /** For an unpaired settlement: the open items of its list account dated on or before it (the screen offers them). */
-  candidates?: string[];
-}
-
-export interface ConversionPlan {
-  txs: PlanTx[];
-  items: PlanItem[];
-  openings: PlanOpening[];
-  pairs: PlanPair[];
-  mismatches: Mismatch[];
-}
 
 const PL: readonly AccountKind[] = ['income', 'expense'];
 
@@ -555,12 +433,6 @@ export function planConversion(input: ConversionInput): ConversionPlan {
 
 // ---- the preview's checks (要件 §4 P1 の下見): money accounts' daily balances and the categories' year totals
 
-export interface DailyDiff {
-  accountId: string;
-  date: string;
-  oldYen: number;
-  newYen: number;
-}
 
 function addOn(map: Map<string, Map<string, number>>, accountId: string, date: string, yen: number): void {
   const days = map.get(accountId) ?? new Map<string, number>();
@@ -611,14 +483,6 @@ export function compareDailyBalances(input: ConversionInput, plan: ConversionPla
   return diffs;
 }
 
-export interface CategoryDiff {
-  categoryId: string;
-  /** Signed the way money flows: income +, expense −. A category's 実績 is this for income and minus this for expense. */
-  oldYen: number;
-  newYen: number;
-  /** The journals (or opening:<id>) whose part in this category differs: the breakdown a person reads. */
-  refs: string[];
-}
 
 /**
  * The year's total per income/expense category in the old books (the journals dated in the year) and in the plan (要件
@@ -673,13 +537,6 @@ export function compareCategoryTotals(input: ConversionInput, plan: ConversionPl
   return out;
 }
 
-export interface PlanSummary {
-  journals: number;
-  txs: Record<PlanTxKind, number>;
-  items: { total: number; settled: number; open: number };
-  pairs: { sum: number; decision: number };
-  mismatches: Partial<Record<MismatchReason, number>>;
-}
 
 /** The counts the preview shows on top. */
 export function summarizePlan(input: ConversionInput, plan: ConversionPlan): PlanSummary {
@@ -696,3 +553,25 @@ export function summarizePlan(input: ConversionInput, plan: ConversionPlan): Pla
     mismatches,
   };
 }
+
+export type {
+  CategoryDiff,
+  ConvAccount,
+  ConversionDecision,
+  ConversionInput,
+  ConversionPlan,
+  DailyDiff,
+  Mismatch,
+  MismatchReason,
+  OldJournal,
+  OldLine,
+  OldOpenings,
+  OldSource,
+  PlanItem,
+  PlanOpening,
+  PlanPair,
+  PlanSummary,
+  PlanTx,
+  PlanTxKind,
+  Side,
+};

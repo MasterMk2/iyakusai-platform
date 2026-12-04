@@ -38,6 +38,17 @@ export default defineConfig({
       },
     },
     {
+      // The demo's books after the switch to the single-entry book (版 '2'), port 5183: the screens of the ledger.
+      command: 'node dist/server/main.js',
+      url: 'http://127.0.0.1:5183/api/health',
+      reuseExistingServer: false,
+      env: {
+        SMM_PORT: '5183',
+        SMM_DATA_FILE: '.tmp/e2e-ledger/demo-state.json',
+        SMM_DEMO_BOOKS_VERSION: '2',
+      },
+    },
+    {
       // Test-only synthetic proxy in front of a trusted-proxy-mode server (ports 5180/5181, loopback only).
       command: 'node tests/e2e/proxy-harness.mjs',
       url: 'http://127.0.0.1:5181/api/health',
