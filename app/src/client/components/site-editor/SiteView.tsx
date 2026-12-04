@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  siteEditionsOf,
+  siteEditionStateName,
+  siteEditorBase,
   siteEditorPostHref,
   siteLangName,
   sitePageRows,
@@ -15,7 +18,7 @@ import {
   type SiteEditorSitePage,
   type SiteEditorVersion,
 } from '../../../shared/site-editor';
-import { api, toFailure } from '../../api';
+import { api, ApiFailure, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { RuleFields, ScopeRules, type TypesState } from './AccessRules';
 import './site-editor.css';
@@ -40,12 +43,42 @@ export function SiteView() {
   const m = meta.data;
   // A server without the editor (404), an error, or a person who may not write: the page says why it is empty.
   const absent = meta.error !== null || (!!m && (!m.enabled || (!m.canEdit && !m.canAdminister)));
+  // The site's editions (2026-12-04): next year's site is made beside this year's. Asked once the editor is on for this
+  // person; an editor's server that keeps none answers 404, and the tab is then as it was (the live site only).
+  const askEditions = !!m && !absent;
+  const loadEditions = useCallback(
+    (signal: AbortSignal) =>
+      askEditions
+        ? api<unknown>('GET', `${SITE_EDITOR_PREFIX}/api/editions`, undefined, signal).then(siteEditionsOf, (err: unknown) => {
+            if (err instanceof ApiFailure && err.status === 404) return [];
+            throw err;
+          })
+        : Promise.resolve(null),
+    [askEditions],
+  );
+  const editionsLoaded = useLoader(loadEditions);
+  const editions = editionsLoaded.data ?? [];
+  const [chosen, choose] = useState<string | null>(rememberedEdition);
+  // The one chosen, if the server still has it; else the live one. None without editions.
+  const edition = editions.find((e) => e.id === chosen) ?? editions.find((e) => e.state === 'live') ?? null;
+  const pick = (id: string) => {
+    choose(id);
+    rememberEdition(id);
+  };
+  // A past edition is read only (the editor's server refuses its changes); next year's is written, its posts too (to
+  // see their look), but the blog runs on across the years: posts for readers are written on the live site.
+  const state = edition?.state ?? 'live';
   // The posts are listed for a person who may write them; with kinds split off (2026-11-30), someone may write other
   // kinds only, and opens the editor for those.
   const editPosts = !!m && (m.canEditPosts ?? m.canEdit);
   // The site's pages likewise (2026-12-03).
   const editPages = !!m && (m.canEditPages ?? m.canEdit);
-  const editorUrl = m?.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`;
+  const base = siteEditorBase(edition?.id);
+  const editorUrl = edition ? `${base}/editor/posts.html` : (m?.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`);
+  const siteUrl = edition ? (edition.url ?? (state === 'live' ? (m?.siteUrl ?? null) : null)) : (m?.siteUrl ?? null);
+  const liveLabel = editions.find((e) => e.state === 'live')?.label ?? '公開中のサイト';
+  // The lists wait for the editions (one short request), so they are read once, from the right edition.
+  const listsReady = askEditions && editionsLoaded.data !== null && !editionsLoaded.loading;
   return (
     <main className="main site-main" aria-label="Webサイト">
       {meta.loading && !m && <p className="status loading">読み込んでいます…</p>}
@@ -62,26 +95,62 @@ export function SiteView() {
               Webサイト
             </h2>
             <div className="site-head-actions">
-              {m.siteUrl && (
-                <a className="button secondary" href={m.siteUrl} target="_blank" rel="noopener noreferrer" data-testid="site-view">
+              {siteUrl && (
+                <a className="button secondary" href={siteUrl} target="_blank" rel="noopener noreferrer" data-testid="site-view">
                   サイトを見る
                 </a>
               )}
               {/* The editor's own list: the header and footer, the things of the data types, a new page. The main
-                  button stays 新しい記事を書く for a person who writes posts (the same list, its form at the top). */}
-              {m.canEdit && (
-                <a className={editPosts ? 'button secondary' : 'button'} href={editorUrl} target="_blank" rel="noopener" data-testid="site-open">
+                  button stays 新しい記事を書く for a person who writes posts (the same list, its form at the top); on
+                  next year's site, where posts for readers are not written, it is the editor itself. */}
+              {m.canEdit && state !== 'past' && (
+                <a className={editPosts && state === 'live' ? 'button secondary' : 'button'} href={editorUrl} target="_blank" rel="noopener" data-testid="site-open">
                   エディタを開く
                 </a>
               )}
-              {editPosts && (
+              {editPosts && state === 'live' && (
                 <a className="button" href={editorUrl} target="_blank" rel="noopener" data-testid="site-new">
                   新しい記事を書く
                 </a>
               )}
             </div>
           </div>
-          {editPosts ? (
+          {editions.length > 1 && edition && (
+            <div className="site-editions filter-chips" role="group" aria-label="直すサイト" data-testid="site-editions">
+              {editions.map((e) => (
+                <button key={e.id} type="button" className="filter-chip" aria-pressed={e.id === edition.id} onClick={() => pick(e.id)} data-testid={`site-edition-${e.id}`}>
+                  {e.label}
+                  <span className="option-count">（{siteEditionStateName(e.state)}）</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {edition && state === 'preparing' && (
+            <p className="status info site-edition-note" data-testid="site-edition-note">
+              「{edition.label}」は準備中です。公開すると、試しの場所{edition.url ? `（${edition.url}）` : ''}に出ます。検索には出ませんが、URL を知っている人は見られます。
+            </p>
+          )}
+          {edition && state === 'past' && (
+            <p className="status info site-edition-note" data-testid="site-edition-note">
+              「{edition.label}」は過去のサイトです。読むだけで、直すことはできません。
+            </p>
+          )}
+          {editionsLoaded.error && (
+            <p className="status error" role="alert">
+              サイトの版の一覧を読み込めませんでした。{editionsLoaded.error.message}
+              <button type="button" className="secondary" onClick={editionsLoaded.retry}>
+                もう一度読み込む
+              </button>
+            </p>
+          )}
+          {state === 'past' ? null : state === 'preparing' && (editPosts || editPages) ? (
+            // Next year's site: its pages are written here; the blog runs on across the years, so posts are written on
+            // the live site (one word about posts, not the live site's).
+            <p className="hint" data-testid="site-preparing-hint">
+              {editPages && 'ページはエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまで試しの場所には出ません。'}
+              {editPosts && `記事は「${liveLabel}」（公開中のサイト）で書きます。`}
+            </p>
+          ) : editPosts ? (
             <p className="hint">
               {m.canPublish ? 'あなたは書くことと公開（非公開に戻すことも）ができます。' : '書いた記事は、公開できる人か権限管理者が公開します。'}
               {editPages ? '記事もページもエディタ（別のタブ）で書きます。' : '記事はエディタ（別のタブ）で書きます。'}書いた内容は自動で下書きに保存され、「公開」を押すまでサイトには出ません。
@@ -93,18 +162,40 @@ export function SiteView() {
               </p>
             )
           )}
-          {(editPosts || editPages) && <SiteLists editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
-          {m.canAdminister && <AccessEditor onSaved={() => setRefresh((n) => n + 1)} />}
+          {!listsReady && !editionsLoaded.error && <p className="status loading">読み込んでいます…</p>}
+          {listsReady && (editPosts || editPages) && <SiteLists key={edition?.id ?? ''} base={base} readOnly={state === 'past'} newPosts={state === 'live'} editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
+          {/* One rule for every edition: said so where there is a choice of site, so it is not taken for the chosen one's. */}
+          {m.canAdminister && <AccessEditor onSaved={() => setRefresh((n) => n + 1)} common={editions.length > 1} />}
         </section>
       )}
     </main>
   );
 }
 
-/** A change sent to the editor's server through this app, as the editor sends it (the server refuses one without X-WGE-Request). */
-async function changeOnEditor(path: string, body: object = {}): Promise<SiteEditorResult> {
+// The edition last chosen on the tab, kept in this browser only (a convenience: without it, the live one).
+const EDITION_KEY = 'smm.site.edition';
+function rememberedEdition(): string | null {
   try {
-    const res = await fetch(`${SITE_EDITOR_PREFIX}${path}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-WGE-Request': '1' }, body: JSON.stringify(body) });
+    return window.localStorage.getItem(EDITION_KEY);
+  } catch {
+    return null;
+  }
+}
+function rememberEdition(id: string) {
+  try {
+    window.localStorage.setItem(EDITION_KEY, id);
+  } catch {
+    // not kept: the live one next time
+  }
+}
+
+/**
+ * A change sent to the editor's server through this app, as the editor sends it (the server refuses one without
+ * X-WGE-Request), to the edition whose paths start at $base.
+ */
+async function changeOnEditor(base: string, path: string, body: object = {}): Promise<SiteEditorResult> {
+  try {
+    const res = await fetch(`${base}${path}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-WGE-Request': '1' }, body: JSON.stringify(body) });
     const json = (await res.json().catch(() => null)) as SiteEditorResult | null;
     return json && typeof json.ok === 'boolean' ? json : { ok: false };
   } catch (err) {
@@ -120,14 +211,14 @@ type PagesLoader = ReturnType<typeof useLoader<SiteEditorPagesResponse>>;
  * The site's pages and the blog's posts, from one list of the editor's server (GET /api/pages: the posts as `pages`, a
  * site's pages apart as `sitePages`). Read again when the person comes back from the editor's browser tab.
  */
-function SiteLists({ editPosts, editPages, canPublish }: { editPosts: boolean; editPages: boolean; canPublish: boolean }) {
+function SiteLists({ base, readOnly, newPosts, editPosts, editPages, canPublish }: { base: string; readOnly: boolean; newPosts: boolean; editPosts: boolean; editPages: boolean; canPublish: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      return api<SiteEditorPagesResponse>('GET', `${SITE_EDITOR_PREFIX}/api/pages`, undefined, signal);
+      return api<SiteEditorPagesResponse>('GET', `${base}/api/pages`, undefined, signal);
     },
-    [refresh],
+    [refresh, base],
   );
   const pages = useLoader(load);
   useEffect(() => {
@@ -141,7 +232,7 @@ function SiteLists({ editPosts, editPages, canPublish }: { editPosts: boolean; e
   const sitePages = editPages ? pages.data?.sitePages : undefined;
   return (
     <>
-      {sitePages && <SitePageList pages={sitePages} />}
+      {sitePages && <SitePageList base={base} pages={sitePages} />}
       {/* Without the posts' list, which says these itself, the state of the one request is said here. */}
       {!editPosts && pages.error && (
         <p className="status error" role="alert">
@@ -152,7 +243,7 @@ function SiteLists({ editPosts, editPages, canPublish }: { editPosts: boolean; e
         </p>
       )}
       {!editPosts && !pages.data && !pages.error && <p className="status loading">ページの一覧を読み込んでいます…</p>}
-      {editPosts && <PostList pages={pages} refresh={refresh} onChanged={() => setRefresh((n) => n + 1)} canPublish={canPublish} />}
+      {editPosts && <PostList base={base} readOnly={readOnly} newPosts={newPosts} pages={pages} refresh={refresh} onChanged={() => setRefresh((n) => n + 1)} canPublish={canPublish} />}
     </>
   );
 }
@@ -162,7 +253,7 @@ function SiteLists({ editPosts, editPages, canPublish }: { editPosts: boolean; e
  * taking one off the site, a new page, the header and footer) is the editor's: a page of the site is never taken off from
  * here by a slip.
  */
-function SitePageList({ pages }: { pages: SiteEditorSitePage[] }) {
+function SitePageList({ base, pages }: { base: string; pages: SiteEditorSitePage[] }) {
   const rows = useMemo(() => sitePageRows(pages), [pages]);
   const published = pages.filter((p) => p.published).length;
   const withTranslations = rows.some((r) => r.translations.length > 0);
@@ -180,7 +271,7 @@ function SitePageList({ pages }: { pages: SiteEditorSitePage[] }) {
             const orphan = !!page.of && page.of !== page.id;
             return (
               <li key={page.id} className="site-post site-page" data-testid="site-page">
-                <a className="site-post-title" href={siteEditorPostHref(page.id)} target="_blank" rel="noopener" lang={orphan ? page.lang : undefined}>
+                <a className="site-post-title" href={siteEditorPostHref(page.id, base)} target="_blank" rel="noopener" lang={orphan ? page.lang : undefined}>
                   {titleOf(page)}
                   {orphan && page.lang && <span className="site-page-lang-note">（{siteLangName(page.lang)}版）</span>}
                 </a>
@@ -192,7 +283,7 @@ function SitePageList({ pages }: { pages: SiteEditorSitePage[] }) {
                       const name = `${siteLangName(t.lang ?? '')}版`;
                       const state = !t.published ? '下書き' : t.stale ? '元のページより古い' : null;
                       return (
-                        <a key={t.id} href={siteEditorPostHref(t.id)} target="_blank" rel="noopener" aria-label={`「${titleOf(page)}」の${name}を開く${state ? `（${state}）` : ''}`} data-testid="site-page-translation">
+                        <a key={t.id} href={siteEditorPostHref(t.id, base)} target="_blank" rel="noopener" aria-label={`「${titleOf(page)}」の${name}を開く${state ? `（${state}）` : ''}`} data-testid="site-page-translation">
                           {name}
                           {state && <span className="site-page-lang-note">（{state}）</span>}
                         </a>
@@ -221,13 +312,13 @@ function SitePageList({ pages }: { pages: SiteEditorSitePage[] }) {
  * person who may publish makes a published post a draft with 非公開に戻す (2026-11-26, WebGenEngine #26): it leaves the
  * site at once, so it asks first.
  */
-function PostList({ pages, refresh, onChanged, canPublish }: { pages: PagesLoader; refresh: number; onChanged: () => void; canPublish: boolean }) {
+function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPublish }: { base: string; readOnly: boolean; newPosts: boolean; pages: PagesLoader; refresh: number; onChanged: () => void; canPublish: boolean }) {
   const loadDeleted = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      return api<SiteEditorDeletedPagesResponse>('GET', `${SITE_EDITOR_PREFIX}/api/deleted-pages`, undefined, signal);
+      return api<SiteEditorDeletedPagesResponse>('GET', `${base}/api/deleted-pages`, undefined, signal);
     },
-    [refresh],
+    [refresh, base],
   );
   const deleted = useLoader(loadDeleted);
   const [busy, setBusy] = useState<string | null>(null);
@@ -246,9 +337,9 @@ function PostList({ pages, refresh, onChanged, canPublish }: { pages: PagesLoade
     setNotice(null);
     let res: SiteEditorResult;
     try {
-      const versions = await api<{ ok: boolean; versions: SiteEditorVersion[] }>('GET', `${SITE_EDITOR_PREFIX}/api/pages/${encodeURIComponent(id)}/versions`);
+      const versions = await api<{ ok: boolean; versions: SiteEditorVersion[] }>('GET', `${base}/api/pages/${encodeURIComponent(id)}/versions`);
       const live = versions.versions.find((v) => v.live);
-      res = live ? await changeOnEditor(`/api/pages/${encodeURIComponent(id)}/undo-publish`, { versionId: live.id, unpublish: true }) : { ok: false, reason: 'not-published' };
+      res = live ? await changeOnEditor(base, `/api/pages/${encodeURIComponent(id)}/undo-publish`, { versionId: live.id, unpublish: true }) : { ok: false, reason: 'not-published' };
     } catch (err) {
       res = { ok: false, message: toFailure(err).message };
     }
@@ -273,7 +364,7 @@ function PostList({ pages, refresh, onChanged, canPublish }: { pages: PagesLoade
   async function change(id: string, action: 'delete' | 'restore', title: string) {
     setBusy(id);
     setNotice(null);
-    const res = await changeOnEditor(`/api/pages/${encodeURIComponent(id)}/${action}`);
+    const res = await changeOnEditor(base, `/api/pages/${encodeURIComponent(id)}/${action}`);
     setBusy(null);
     onChanged();
     if (res.ok) {
@@ -312,22 +403,22 @@ function PostList({ pages, refresh, onChanged, canPublish }: { pages: PagesLoade
         </p>
       )}
       {!pages.data && !pages.error && <p className="status loading">記事の一覧を読み込んでいます…</p>}
-      {pages.data && list.length === 0 && <p className="empty">まだ記事はありません。「新しい記事を書く」から始めます。</p>}
+      {pages.data && list.length === 0 && <p className="empty">{newPosts ? 'まだ記事はありません。「新しい記事を書く」から始めます。' : 'まだ記事はありません。'}</p>}
       {list.length > 0 && (
         <ul className="site-post-list" data-testid="site-posts">
           {list.map((p) => (
             <li key={p.id} className="site-post" data-testid="site-post">
-              <a className="site-post-title" href={siteEditorPostHref(p.id)} target="_blank" rel="noopener">
+              <a className="site-post-title" href={siteEditorPostHref(p.id, base)} target="_blank" rel="noopener">
                 {p.title?.trim() || '（題名なし）'}
               </a>
               <span className="site-post-date">{p.date ? p.date.replaceAll('-', '/') : '日付なし'}</span>
               <span className={`chip ${p.published ? 'site-chip-live' : 'site-chip-draft'}`}>{p.published ? '公開中' : '下書き'}</span>
-              {!p.published && (
+              {!p.published && !readOnly && (
                 <button type="button" className="secondary site-post-delete" disabled={busy !== null} aria-label={`「${p.title?.trim() || '題名なし'}」を削除`} onClick={() => void change(p.id, 'delete', p.title?.trim() || '題名なし')} data-testid="site-post-delete">
                   {busy === p.id ? '削除しています…' : '削除'}
                 </button>
               )}
-              {p.published && canPublish && (
+              {p.published && canPublish && !readOnly && (
                 <button type="button" className="secondary site-post-unpublish" disabled={busy !== null || asking === p.id} aria-label={`「${p.title?.trim() || '題名なし'}」を非公開に戻す`} onClick={() => { setNotice(null); setAsking(p.id); }} data-testid="site-post-unpublish">
                   {busy === p.id ? '戻しています…' : '非公開に戻す'}
                 </button>
@@ -347,7 +438,7 @@ function PostList({ pages, refresh, onChanged, canPublish }: { pages: PagesLoade
           ))}
         </ul>
       )}
-      {list.length > 0 && <p className="hint">題名を押すと、その記事がエディタ（別のタブ）で開きます。下書きは「削除」で一覧から外せます。{canPublish ? '公開中の記事は「非公開に戻す」で下書きにしてから削除します。' : '公開中の記事を非公開に戻せるのは、公開できる人と権限管理者です。'}</p>}
+      {list.length > 0 && !readOnly && <p className="hint">題名を押すと、その記事がエディタ（別のタブ）で開きます。下書きは「削除」で一覧から外せます。{canPublish ? '公開中の記事は「非公開に戻す」で下書きにしてから削除します。' : '公開中の記事を非公開に戻せるのは、公開できる人と権限管理者です。'}</p>}
       {deleted.error && (
         <p className="status error">
           削除した記事を読み込めませんでした。{deleted.error.message}
@@ -356,7 +447,7 @@ function PostList({ pages, refresh, onChanged, canPublish }: { pages: PagesLoade
           </button>
         </p>
       )}
-      {gone.length > 0 && (
+      {gone.length > 0 && !readOnly && (
         <details className="site-trash" data-testid="site-trash">
           <summary>削除した記事（{gone.length} 件）</summary>
           <p className="hint">元に戻すと、下書きとして一覧に戻ります。</p>
@@ -387,7 +478,7 @@ const sameDraft = (a: Draft, b: Draft) => {
 };
 
 /** Who may write and who may publish, for the access administrators: for the whole site, and for kinds split off. */
-function AccessEditor({ onSaved }: { onSaved: () => void }) {
+function AccessEditor({ onSaved, common }: { onSaved: () => void; common: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -464,7 +555,12 @@ function AccessEditor({ onSaved }: { onSaved: () => void }) {
 
   return (
     <section className="site-access" aria-labelledby="site-access-title" data-testid="site-access">
-      <h3 id="site-access-title">書ける人・公開できる人</h3>
+      <h3 id="site-access-title">{common ? '書ける人・公開できる人（全部の年のサイトに共通）' : '書ける人・公開できる人'}</h3>
+      {common && (
+        <p className="hint" data-testid="site-access-common">
+          ここで選ぶ人と範囲ごとの分け方は、上で選んだ年だけでなく、どの年のサイトにも同じように効きます。
+        </p>
+      )}
       <p className="hint">権限管理者は、選ばなくても書くことと公開ができます。{data.access.updatedAt ? `最後の変更：${new Date(data.access.updatedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}（${data.access.updatedByName ?? '不明'}）` : 'まだ画面から変えていません（サーバーの設定の値です）。'}</p>
 
       <RuleFields

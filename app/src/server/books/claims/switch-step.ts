@@ -1,7 +1,7 @@
 import { BooksValidationError, CLAIM_STATE_LABELS, isCalendarDate } from '../../../shared/books.js';
 import { validateItemInput, type ItemInput } from '../../../shared/books-ledger.js';
 import type { OldJournal } from '../../../shared/books-conversion.js';
-import { conversionSourceOf } from '../ledger/convert-source.js';
+import { conversionSourceOf } from '../ledger/index.js';
 import { bookVersion, LedgerRefused, LedgerStore, openItem, settleItems } from '../ledger/index.js';
 import type { SwitchStep } from '../ledger/switch.js';
 import { journalNumber, type BooksStore } from '../store.js';
