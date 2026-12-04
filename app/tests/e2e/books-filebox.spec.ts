@@ -122,6 +122,12 @@ for (const viewer of [true, false]) {
       // The file from a blob: address of the page's own, never the file's address (that one refuses to be framed).
       await expect(detail.getByTestId('filebox-pdf-frame')).toHaveAttribute('src', /^blob:.*#navpanes=0&view=FitH$/);
       await expect(detail.getByTestId('filebox-pdf-fallback')).toHaveCount(0);
+      // Out of the Tab order: after ← 一覧 and ‹ › (when they can be pressed) the next stop is the link, as with a photo.
+      await expect(detail.getByTestId('filebox-pdf-frame')).toHaveAttribute('tabindex', '-1');
+      const link = detail.getByRole('link', { name: `${item.file.name} を新しいタブで開く` });
+      await page.getByTestId('filebox-back').focus();
+      for (let i = 0; i < 3 && !(await link.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+      await expect(link).toBeFocused();
     } else {
       await expect(detail.getByTestId('filebox-pdf-fallback')).toContainText('この端末ではここに PDF を表示できません');
       await expect(detail.getByTestId('filebox-pdf-frame')).toHaveCount(0);

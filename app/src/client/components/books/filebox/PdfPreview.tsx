@@ -58,7 +58,9 @@ export function PdfPreview({ src, name, fallback }: { src: string; name: string;
     <>
       <div className="filebox-pdf-view" aria-busy={!ready}>
         {ready ? (
-          <iframe src={`${ready}#navpanes=0&view=FitH`} title={`${name}（証憑の PDF）`} onLoad={() => setLoadedSrc(src)} data-testid="filebox-pdf-frame" />
+          // Out of the Tab order, as a picture is: the viewer's own dozen buttons would stand between ‹ › and the form
+          // on the right (14 Tabs instead of 2 in Chrome, measured). A click still works the viewer; the link opens it.
+          <iframe src={`${ready}#navpanes=0&view=FitH`} title={`${name}（証憑の PDF）`} tabIndex={-1} onLoad={() => setLoadedSrc(src)} data-testid="filebox-pdf-frame" />
         ) : (
           <p className="hint">PDF を読み込んでいます…</p>
         )}
