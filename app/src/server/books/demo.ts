@@ -1,6 +1,7 @@
 import { DEFAULT_ACCOUNTS, fiscalYearOf, tokyoDate, type EntryInput } from '../../shared/books.js';
 import type { User } from '../domain/types.js';
 import { seedClaimsDemo } from './claims/demo.js';
+import { seedFileboxDemo } from './filebox/demo.js';
 import type { BooksStore } from './store.js';
 import { entryJournal } from './views.js';
 
@@ -24,6 +25,7 @@ export type BooksDemoSeed = (store: BooksStore, demo: BooksDemoContext) => void;
 /** Every part's synthetic rows, after the accounts, the settings and the entries above. One line each. */
 const BOOKS_DEMO_SEEDS: readonly BooksDemoSeed[] = [
   seedClaimsDemo, // 立替精算 (claims/demo.ts)
+  seedFileboxDemo, // 証憑 (filebox/demo.ts)
 ];
 
 export function seedDemoLedger(store: BooksStore, users: User[], now: string): void {

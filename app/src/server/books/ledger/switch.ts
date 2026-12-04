@@ -17,6 +17,7 @@ import {
   type PlanTx,
 } from './convert.js';
 import { setBookVersion } from './mode.js';
+import { paymentsLinksStep } from './payments-links.js';
 import { moneyBalance } from './read.js';
 import { LedgerRefused } from './refusals.js';
 import { bookVersion, LedgerStore } from './store.js';
@@ -141,7 +142,22 @@ export interface SwitchStep {
 }
 
 /** Each part adds its step here, one line (in the order they run). */
-export const BOOKS_SWITCH_STEPS: readonly SwitchStep[] = [];
+export const BOOKS_SWITCH_STEPS: readonly SwitchStep[] = [
+  paymentsLinksStep, // 入金確認との対応 (ledger/payments-links.ts, P1)
+];
+
+/**
+ * What the way back on the day must not undo: a part that keeps a record of its own about the single-entry book (P1y:
+ * what was exported to 弥生 after the switch) names it here, and revertSwitch refuses while any says so. Each part adds
+ * one line: { key, owner, blockers: (books, switchedAt) => string[] }.
+ */
+export interface RevertCheck {
+  key: string;
+  owner: string;
+  blockers(books: BooksStore, switchedAt: string): string[];
+}
+
+export const BOOKS_REVERT_CHECKS: readonly RevertCheck[] = [];
 
 // ---- the preview
 
@@ -379,6 +395,13 @@ export interface SwitchResult {
   switchedAt: string;
 }
 
+/** The way back refused by another part's record (BOOKS_REVERT_CHECKS), with its words. */
+export class RevertRefused extends LedgerRefused {
+  constructor(readonly reasons: string[]) {
+    super('ledger_has_new');
+  }
+}
+
 export class ConversionCheckFailed extends LedgerRefused {
   constructor(readonly problems: string[]) {
     super('conversion_check');
@@ -415,10 +438,13 @@ export function switchToLedger(
  * The way back on the day: version '1', and the single-entry book emptied of what the switch wrote (the revisions keep
  * every row). Refused when anything was written to the single-entry book after the switch (setBookVersion's rule).
  */
-export function revertSwitch(books: BooksStore, args: { reason: string; actor: string; now: string }): { removed: number } {
+export function revertSwitch(books: BooksStore, args: { reason: string; actor: string; now: string }, checks: readonly RevertCheck[] = BOOKS_REVERT_CHECKS): { removed: number } {
   const ledger = LedgerStore.of(books, { beforeSwitch: true });
   return ledger.run(() => {
     if (bookVersion(books) !== '2') throw new LedgerRefused('not_switched');
+    const since = books.meta('ledger.switchedAt') ?? '';
+    const held = checks.flatMap((c) => c.blockers(books, since));
+    if (held.length > 0) throw new RevertRefused(held);
     setBookVersion(books, '1', args.reason, { actor: args.actor, now: args.now });
     const removed = ledgerRowCount(books);
     for (const t of ['ledger_line_links', 'ledger_tx', 'ledger_items', 'ledger_openings']) books.db.prepare(`DELETE FROM ${t}`).run();

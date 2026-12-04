@@ -193,8 +193,11 @@ export interface JournalRow {
   updated_by: string;
 }
 
-/** What a receipt belongs to: a claim, a double-entry journal, or a transaction of the single-entry book (ledger/). */
-export type ReceiptOwnerKind = 'claim' | 'journal' | 'tx';
+/**
+ * What a receipt belongs to: a claim, a double-entry journal, a transaction of the single-entry book (ledger/), or the
+ * box of 証憑 waiting to be attached (filebox/, 2026-12-04: attaching moves it to a journal or a transaction).
+ */
+export type ReceiptOwnerKind = 'claim' | 'journal' | 'tx' | 'box';
 
 export interface ReceiptRow {
   id: string;
@@ -701,8 +704,11 @@ export class BooksStore {
     return raw ? receiptRow(raw) : null;
   }
 
-  /** Keeps a receipt's file (written first, renamed into place) and its row. At most `max` live receipts an owner. */
-  addReceipt(ownerKind: ReceiptOwnerKind, ownerId: string, file: { name: string; type: ReceiptType; data: Buffer }, max: number, actor: string, now: string): ReceiptRow {
+  /**
+   * Keeps a receipt's file (written first, renamed into place) and its row. At most `max` live receipts an owner.
+   * `along` writes the caller's own rows in the same transaction (the box of 証憑 adds its item with the file).
+   */
+  addReceipt(ownerKind: ReceiptOwnerKind, ownerId: string, file: { name: string; type: ReceiptType; data: Buffer }, max: number, actor: string, now: string, along?: (row: ReceiptRow) => void): ReceiptRow {
     mkdirSync(this.receiptsDir, { recursive: true });
     const id = newId('rc');
     const target = path.join(this.receiptsDir, id);
@@ -718,7 +724,9 @@ export class BooksStore {
           .run(id, ownerKind, ownerId, file.name, file.type, file.data.length, sha, now, actor);
         this.addHistory(ownerKind, ownerId, actor, now, 'receipt_added', { name: file.name });
         this.bumpRevision();
-        return this.receipt(id)!;
+        const row = this.receipt(id)!;
+        along?.(row);
+        return row;
       });
     } catch (err) {
       rmSync(temp, { force: true });
