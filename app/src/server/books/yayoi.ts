@@ -15,6 +15,13 @@ const FLAG_MIDDLE = '2100';
 const FLAG_LAST = '2101';
 export const MARKER = /\[KB (J-\d{6})\]/;
 export const markerOf = (number: string) => `[KB ${number}]`;
+/**
+ * The mark of a transaction of the single-entry book (版 '2', P1y): [KB T-2026-000123], or with /発生・/決済 when it went
+ * to 弥生 in two journals (yayoi-ledger/). Written through markerOf with that number; read apart from MARKER, so the
+ * old books' import (版 '1') reads a file as before.
+ */
+export const LEDGER_MARKER = /\[KB (T-\d{4}-\d{6})(?:\/(発生|決済))?\]/;
+export const ledgerMarkNumber = (number: string, half: 'accrual' | 'payment' | null) => (half === 'accrual' ? `${number}/発生` : half === 'payment' ? `${number}/決済` : number);
 
 // ---- Shift_JIS (Windows-31J) ---------------------------------------------------------------------------
 
@@ -200,6 +207,8 @@ export interface ParsedJournal {
   sticky: number;
   /** Our number when 摘要 carries it (a journal sent from here, read back). */
   ours: string | null;
+  /** A transaction of the single-entry book sent from here (LEDGER_MARKER), and which half (null: both, or the whole). */
+  oursTx: { number: string; half: 'accrual' | 'payment' | null } | null;
   lines: ParsedLine[];
   /** The duplicate check's key: 弥生's 伝票No and the date, or the content when there is no 伝票No. */
   key: string;
@@ -269,12 +278,14 @@ export function parseYayoiJournals(bytes: Uint8Array): { journals: ParsedJournal
     const memos = g.rows.map((r) => (r[16] ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean);
     const rawMemo = memos.join(' / ');
     const ours = MARKER.exec(rawMemo)?.[1] ?? null;
+    const tx = LEDGER_MARKER.exec(rawMemo);
+    const oursTx = tx ? { number: tx[1]!, half: tx[2] === '発生' ? ('accrual' as const) : tx[2] === '決済' ? ('payment' as const) : null } : null;
     const memo = [...rawMemo.replace(MARKER, '').trim()].slice(0, BOOKS_LIMITS.memo).join('');
     const yayoiNo = (first[1] ?? '').trim();
     const stickyText = (first[22] ?? '').trim();
     const sticky = /^[0-5]$/.test(stickyText) ? Number(stickyText) : 0;
     const digest = digestOf(date, lines, memo);
-    journals.push({ line: g.line, date, yayoiNo, memo, sticky, ours, lines, key: yayoiNo ? `no:${date}:${yayoiNo}` : `dg:${digest}`, digest });
+    journals.push({ line: g.line, date, yayoiNo, memo, sticky, ours, oursTx, lines, key: yayoiNo ? `no:${date}:${yayoiNo}` : `dg:${digest}`, digest });
     return 0;
   };
 
