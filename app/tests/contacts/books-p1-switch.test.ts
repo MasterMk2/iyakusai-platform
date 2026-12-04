@@ -1,0 +1,351 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { BooksValidationError } from '../../src/shared/books.js';
+import { createTx, LedgerStore, moneyBalance, openItem, settleItems } from '../../src/server/books/ledger/index.js';
+import { LedgerRefused } from '../../src/server/books/ledger/refusals.js';
+import { bookVersion } from '../../src/server/books/ledger/store.js';
+import {
+  ConversionCheckFailed,
+  conversionPreview,
+  revertSwitch,
+  saveConversionDecisions,
+  switchToLedger,
+  type SwitchStep,
+} from '../../src/server/books/ledger/switch.js';
+import { BooksStore, type NewJournal } from '../../src/server/books/store.js';
+import { StateStore } from '../../src/server/domain/store.js';
+import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
+import { openDemoBooks } from '../../src/server/payments/demo.js';
+import { seedState, T0, TEST_HOST, TEST_PORT } from '../helpers.js';
+
+// 単式の帳簿への切り替え (P1-2): the conversion written through the ledger's write functions, checked against the old
+// books and the version set in one transaction; the preview and its blockers; the way back on the day.
+// Synthetic data only (names, amounts and numbers are made up).
+
+const NOW = '2026-12-04T10:00:00.000Z';
+const ACTOR = 'u-test';
+let dir = '';
+let books: BooksStore;
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'books-p1-switch-'));
+  books = new BooksStore(dir);
+});
+
+afterEach(() => {
+  books.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+type Side = NewJournal['lines'][number]['side'];
+
+function setup() {
+  const make = (name: string, kind: 'asset' | 'liability' | 'equity' | 'income' | 'expense', money = false) =>
+    books.createAccount({ name, sub: '', kind, group: '', money, label: '', taxClass: '対象外', active: true }, ACTOR, NOW).id;
+  const a = {
+    cash: make('現金', 'asset', true),
+    bank: make('普通預金', 'asset', true),
+    bank2: make('普通預金（物品）', 'asset', true),
+    adv: make('立替金', 'asset'),
+    recv: make('未収入金', 'asset'),
+    pay: make('未払金', 'liability'),
+    eq: make('繰越利益', 'equity'),
+    spon: make('協賛金', 'income'),
+    supp: make('消耗品費', 'expense'),
+    meet: make('会議費', 'expense'),
+  };
+  books.setOpenings(2026, [
+    { accountId: a.bank, amountYen: 500_000 },
+    { accountId: a.cash, amountYen: 10_000 },
+    { accountId: a.recv, amountYen: 20_000 },
+    { accountId: a.pay, amountYen: -60_000 },
+    { accountId: a.eq, amountYen: -470_000 },
+  ], ACTOR, NOW);
+  const nj = (date: string, lines: [Side, string, number, string?][], extra: Partial<NewJournal> = {}): NewJournal => ({
+    date,
+    fiscalYear: Number(date.slice(0, 4)),
+    form: 'compound',
+    entry: null,
+    counterparty: '',
+    memo: '',
+    department: '',
+    source: 'yayoi',
+    sourceRef: null,
+    claimId: null,
+    yayoiNo: '',
+    yayoiKey: null,
+    sticky: 0,
+    lines: lines.map(([side, accountId, amountYen, partner]) => ({ side, accountId, amountYen, taxClass: '対象外', department: '', partner: partner ?? '' })),
+    ...extra,
+  });
+  const put = (j: NewJournal) => books.insertJournal(j, null, ACTOR, NOW);
+  put(nj('2026-01-10', [['debit', a.pay, 60_000], ['credit', a.bank, 60_000]]));
+  put(nj('2026-02-01', [['debit', a.bank, 100_000], ['credit', a.spon, 100_000]], { counterparty: '合成商事' }));
+  put(nj('2026-02-04', [['debit', a.bank, 20_000], ['credit', a.recv, 20_000]]));
+  put(nj('2026-02-10', [['debit', a.meet, 3_000], ['credit', a.cash, 3_000]], { source: 'manual', memo: '打ち合わせ' }));
+  put(nj('2026-03-01', [['debit', a.bank2, 50_000], ['credit', a.bank, 50_000]]));
+  put(nj('2026-03-05', [['debit', a.supp, 2_000], ['credit', a.adv, 2_000, '委員イ']], { memo: '文具' }));
+  put(nj('2026-03-06', [['debit', a.supp, 1_000], ['credit', a.adv, 1_000, '委員ロ']], { memo: '電池' }));
+  put(nj('2026-03-20', [['debit', a.adv, 3_000], ['credit', a.cash, 3_000]], { memo: '立替の精算' }));
+  put(nj('2026-11-28', [['debit', a.supp, 5_000], ['credit', a.adv, 5_000, '委員ハ']], { memo: '年末の立替' }));
+  put(nj('2026-11-29', [['debit', a.bank, 30_000], ['credit', a.spon, 30_000]], { source: 'deposit', sourceRef: 'dp_00000000000000a1', counterparty: '合成団体' }));
+  // 会議費 is turned off after it was used: the conversion still writes the old journal with it.
+  const meet = books.accounts().find((x) => x.id === a.meet)!;
+  books.updateAccount(a.meet, meet.version, { name: meet.name, sub: meet.sub, kind: meet.kind, group: meet.grp, money: false, label: meet.label, taxClass: meet.tax_class, active: false }, ACTOR, NOW);
+  return { a, nj, put };
+}
+
+/** The opening 未払金 and 未収入金 become items of a category a person chose. */
+function decide(a: ReturnType<typeof setup>['a']) {
+  return saveConversionDecisions(books, [
+    { kind: 'openingItem', accountId: a.pay, categoryId: a.supp },
+    { kind: 'openingItem', accountId: a.recv, categoryId: a.spon },
+  ], 0, { actor: ACTOR, now: NOW });
+}
+
+const ledgerRows = () =>
+  ['ledger_tx', 'ledger_items', 'ledger_line_links', 'ledger_openings'].reduce((n, t) => n + Number((books.db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n), 0);
+
+describe('the preview', () => {
+  it('lists what stops the switch until the opening items are decided, then nothing', () => {
+    const { a } = setup();
+    const before = conversionPreview(books);
+    expect(before.version).toBe('1');
+    expect(before.plan.mismatches.map((m) => `${m.ref} ${m.reason}`).sort()).toEqual([`opening:${a.pay} opening_category`, `opening:${a.recv} opening_category`].sort());
+    expect(before.blockers.map((b) => b.key)).toEqual(['mismatches']);
+    expect(ledgerRows()).toBe(0);
+
+    decide(a);
+    const after = conversionPreview(books);
+    expect(after.blockers).toEqual([]);
+    expect(after.summary).toMatchObject({ journals: 10, txs: { income: 3, expense: 4, move: 1, reclass: 0 }, items: { total: 5, settled: 4, open: 1 }, pairs: { sum: 3, decision: 0 } });
+    expect(after.dailyDiffCount).toBe(0);
+    expect(after.planHash).toMatch(/^[0-9a-f]{16}$/);
+    expect(after.planHash).not.toBe(before.planHash);
+    // The deposit's journal becomes the payments screen's transaction; the others the conversion's.
+    expect(after.plan.txs.filter((t) => t.source === 'payments').map((t) => t.sourceRef)).toEqual(['dp_00000000000000a1']);
+    // A settlement's parts carry the item's own 相手先 and 摘要 (what settleItems writes).
+    expect(after.plan.txs.filter((t) => t.journalRef === 'J-000008').map((t) => [t.counterparty, t.memo, t.accrualDate])).toEqual([
+      ['委員イ', '文具', '2026-03-05'],
+      ['委員ロ', '電池', '2026-03-06'],
+    ]);
+    // The journals the screen shows beside the mismatches, pairings and items.
+    expect(Object.keys(after.journals)).toContain('J-000006');
+    // Nothing was written by reading.
+    expect(ledgerRows()).toBe(0);
+  });
+
+  it('keeps the decisions with their version, checks their format, and refuses them after the switch', () => {
+    const { a } = setup();
+    expect(() => saveConversionDecisions(books, [{ kind: 'openingItem', accountId: 'nope', categoryId: a.supp }], 0, { actor: ACTOR, now: NOW })).toThrow(BooksValidationError);
+    expect(() => saveConversionDecisions(books, [{ kind: 'pair', settlementRef: 'J-000008', itemRefs: ['J-000006'] }, { kind: 'categorize', settlementRef: 'J-000008', categoryId: a.supp }], 0, { actor: ACTOR, now: NOW })).toThrow(BooksValidationError);
+    expect(decide(a).version).toBe(1);
+    expect(() => decide(a)).toThrow(LedgerRefused);
+    const p = conversionPreview(books);
+    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    expect(() => saveConversionDecisions(books, [], 1, { actor: ACTOR, now: NOW })).toThrow(LedgerRefused);
+  });
+
+  it('stops the switch while 立替精算’s journals or the deposits’ links have no step to move them', () => {
+    const { a, nj, put } = setup();
+    decide(a);
+    put(nj('2026-04-01', [['debit', a.supp, 4_000], ['credit', a.adv, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:accrual' }));
+    put(nj('2026-04-10', [['debit', a.adv, 4_000], ['credit', a.bank, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:payment' }));
+    books.linkDeposit('dp_00000000000000b2', null, '弥生で記帳済み', ACTOR, NOW);
+    const p = conversionPreview(books);
+    expect(p.claimJournals).toEqual(['J-000011', 'J-000012']);
+    expect(p.summary.journals).toBe(10);
+    expect(p.depositLinks).toEqual({ booked: 0, marked: 1 });
+    expect(p.blockers.map((b) => b.key)).toEqual(['claims', 'payments_links']);
+    expect(() => switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW })).toThrow(LedgerRefused);
+    expect(bookVersion(books)).toBe('1');
+    expect(ledgerRows()).toBe(0);
+  });
+});
+
+describe('the switch', () => {
+  it('writes the plan, checks it against the old books and sets version 2 in one go', () => {
+    const { a } = setup();
+    decide(a);
+    const p = conversionPreview(books);
+    const r = switchToLedger(books, { planHash: p.planHash, reason: '年末の締めの前に切り替え', actor: ACTOR, now: NOW });
+    expect(r).toMatchObject({ txs: 8, items: 5, openings: 2, steps: [] });
+    expect(bookVersion(books)).toBe('2');
+    const ledger = LedgerStore.of(books);
+    // The money accounts end the year where the old books did (the switch checked every day).
+    expect(moneyBalance(ledger, a.bank, '2026-12-31')).toBe(500_000 - 60_000 + 100_000 + 20_000 - 50_000 + 30_000);
+    expect(moneyBalance(ledger, a.cash, '2026-12-31')).toBe(10_000 - 3_000 - 3_000);
+    expect(moneyBalance(ledger, a.bank2, '2026-12-31')).toBe(50_000);
+    // The deposit's transaction belongs to the payments screen; the turned-off 会議費 was taken.
+    expect(ledger.txBySource('payments', 'dp_00000000000000a1')).toMatchObject({ kind: 'income', amountYen: 30_000, categoryId: a.spon });
+    expect(ledger.txBySource('migration', 'J-000004')).toMatchObject({ kind: 'expense', categoryId: a.meet });
+    // The year-end advance stays owed; the settled ones are paid by the settlement's transactions.
+    expect(ledger.items({ owner: 'migration' }).map((it) => [it.ownerRef, it.openYen])).toEqual(
+      expect.arrayContaining([['J-000009', 5_000], ['J-000006', 0], ['J-000007', 0], [`opening:${a.pay}`, 0], [`opening:${a.recv}`, 0]]),
+    );
+    expect(ledger.txBySource('migration', 'J-000008#1')).toMatchObject({ date: '2026-03-20', accrualDate: '2026-03-05', counterparty: '委員イ', accountId: a.cash });
+    // The old journals are read only from now on.
+    expect(() => books.insertJournal({ ...setupJournal(a), date: '2026-12-01' }, null, ACTOR, NOW)).toThrow();
+    expect(books.history('conversion', 'books', 10).map((h) => h.action)).toContain('conversion_switched');
+  });
+
+  it('refuses a plan other than the previewed one, and writes nothing', () => {
+    const { a, nj, put } = setup();
+    decide(a);
+    const p = conversionPreview(books);
+    put(nj('2026-11-30', [['debit', a.supp, 700], ['credit', a.cash, 700]], { source: 'manual' }));
+    try {
+      switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(LedgerRefused);
+      expect((err as LedgerRefused).reason).toBe('plan_changed');
+    }
+    expect(bookVersion(books)).toBe('1');
+    expect(ledgerRows()).toBe(0);
+  });
+
+  it('runs the other parts’ steps inside it, and rolls everything back when the written book differs', () => {
+    const { a, nj, put } = setup();
+    decide(a);
+    put(nj('2026-04-01', [['debit', a.supp, 4_000], ['credit', a.adv, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:accrual' }));
+    put(nj('2026-04-10', [['debit', a.adv, 4_000], ['credit', a.bank, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:payment' }));
+    // A step that forgets the claim's refund: the bank's balance differs from 4/10, so nothing is kept.
+    const forgetful: SwitchStep = { key: 'claims', owner: 'A', label: '立替精算の移し替え（試験）', run: () => {} };
+    const p1 = conversionPreview(books, [forgetful]);
+    expect(p1.blockers).toEqual([]);
+    try {
+      switchToLedger(books, { planHash: p1.planHash, reason: '試験', actor: ACTOR, now: NOW }, [forgetful]);
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConversionCheckFailed);
+      expect((err as ConversionCheckFailed).problems.join('\n')).toContain('2026-04-10');
+    }
+    expect(bookVersion(books)).toBe('1');
+    expect(ledgerRows()).toBe(0);
+
+    // The step that moves the claim (A-3's shape: an owed item, then its refund).
+    const moving: SwitchStep = {
+      key: 'claims',
+      owner: 'A',
+      label: '立替精算の移し替え（試験）',
+      run: ({ ledger, opts }) => {
+        const item = openItem(ledger, { kind: 'payable', owner: 'claim', ownerRef: 'cl_0000000000000001', accrualDate: '2026-04-01', dueDate: null, amountYen: 4_000, categoryId: a.supp, counterparty: '', memo: '', department: '' }, opts);
+        settleItems(ledger, [{ itemId: item.id, expectedVersion: item.version, sourceRef: 'cl_0000000000000001:payment' }], { date: '2026-04-10', accountId: a.bank }, { ...opts, by: 'claim' });
+      },
+    };
+    const p2 = conversionPreview(books, [moving]);
+    expect(p2.planHash).toBe(p1.planHash);
+    expect(switchToLedger(books, { planHash: p2.planHash, reason: '試験', actor: ACTOR, now: NOW }, [moving]).steps).toEqual(['claims']);
+    expect(bookVersion(books)).toBe('2');
+    expect(LedgerStore.of(books).txBySource('claim', 'cl_0000000000000001:payment')).toMatchObject({ amountYen: 4_000, date: '2026-04-10' });
+  });
+});
+
+describe('the way back on the day', () => {
+  it('goes back to version 1 with the single-entry book empty, and the same switch can run again', () => {
+    const { a } = setup();
+    decide(a);
+    const p = conversionPreview(books);
+    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    expect(ledgerRows()).toBeGreaterThan(0);
+    expect(revertSwitch(books, { reason: '当日の戻し（試験）', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' }).removed).toBeGreaterThan(0);
+    expect(bookVersion(books)).toBe('1');
+    expect(ledgerRows()).toBe(0);
+    expect(books.meta('ledger.switchedAt')).toBeNull();
+    expect(() => revertSwitch(books, { reason: '二度目', actor: ACTOR, now: NOW })).toThrow(LedgerRefused);
+    // The old journals take writes again; the decisions are kept; the same plan switches again.
+    const again = conversionPreview(books);
+    expect(again.planHash).toBe(p.planHash);
+    expect(again.blockers).toEqual([]);
+    switchToLedger(books, { planHash: again.planHash, reason: '試験（二度目）', actor: ACTOR, now: '2026-12-04T12:00:00.000Z' });
+    expect(bookVersion(books)).toBe('2');
+  });
+
+  it('refuses to go back once something new was written to the single-entry book', () => {
+    const { a } = setup();
+    decide(a);
+    switchToLedger(books, { planHash: conversionPreview(books).planHash, reason: '試験', actor: ACTOR, now: NOW });
+    createTx(LedgerStore.of(books), { kind: 'expense', date: '2026-12-04', accrualDate: '2026-12-04', amountYen: 500, accountId: a.cash, toAccountId: null, categoryId: a.supp, toCategoryId: null, counterparty: '', memo: '', department: '', source: 'manual', sourceRef: null }, { actor: ACTOR, now: '2026-12-04T10:30:00.000Z', by: 'manual' });
+    try {
+      revertSwitch(books, { reason: '戻したい', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' });
+      expect.unreachable();
+    } catch (err) {
+      expect((err as LedgerRefused).reason).toBe('ledger_has_new');
+    }
+    expect(bookVersion(books)).toBe('2');
+  });
+});
+
+describe('over HTTP (the demo)', () => {
+  const ORIGIN = `http://${TEST_HOST}`;
+
+  it('shows the preview to 会計の確定 only while the part is on, and keeps the decisions', async () => {
+    const seed = await seedState();
+    const demo = openDemoBooks(path.join(dir, 'demo'), seed.users, T0);
+    expect(demo).not.toBeNull();
+    let tick = 0;
+    const app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
+    const call = async (persona: string, method: 'GET' | 'PUT', url: string, body?: unknown) => {
+      const res = await app.inject({
+        method,
+        url,
+        headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=${persona}`, ...(method !== 'GET' ? { origin: ORIGIN, 'x-smm-csrf': '1' } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+        ...(body !== undefined ? { payload: JSON.stringify(body) } : {}),
+      });
+      let json: unknown = null;
+      try {
+        json = res.json();
+      } catch {
+        // not JSON
+      }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return { status: res.statusCode, json: json as any };
+    };
+    try {
+      expect((await call('u-editor-c', 'GET', '/api/books/conversion')).status).toBe(404);
+      const features = await call('u-editor-c', 'GET', '/api/books/features');
+      expect(features.json.features.map((f: { key: string }) => f.key)).toContain('ledger-switch');
+      expect((await call('u-editor-c', 'PUT', '/api/books/features', { expectedVersion: features.json.version, key: 'ledger-switch', enabled: true })).status).toBe(200);
+      expect((await call('u-viewer-b', 'GET', '/api/books/conversion')).status).toBe(403);
+      const preview = await call('u-editor-c', 'GET', '/api/books/conversion');
+      expect(preview.status).toBe(200);
+      expect(preview.json).toMatchObject({ version: '1', ledgerRows: 0, decisions: { version: 0, decisions: [] } });
+      expect(Array.isArray(preview.json.blockers)).toBe(true);
+      expect((await call('u-viewer-b', 'PUT', '/api/books/conversion/decisions', { expectedVersion: 0, decisions: [] })).status).toBe(403);
+      expect((await call('u-editor-c', 'PUT', '/api/books/conversion/decisions', { expectedVersion: 0, decisions: [{ kind: 'nope' }] })).status).toBe(422);
+      const saved = await call('u-editor-c', 'PUT', '/api/books/conversion/decisions', { expectedVersion: 0, decisions: [] });
+      expect(saved.status).toBe(200);
+      expect(saved.json.version).toBe(1);
+      expect((await call('u-editor-c', 'PUT', '/api/books/conversion/decisions', { expectedVersion: 0, decisions: [] })).status).toBe(409);
+      // There is no switch over HTTP: it runs on the server (switch-cli.ts).
+      expect((await app.inject({ method: 'POST', url: '/api/books/conversion/switch', headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=u-editor-c`, origin: ORIGIN, 'x-smm-csrf': '1' } })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+function setupJournal(a: { cash: string; supp: string }): NewJournal {
+  return {
+    date: '2026-12-01',
+    fiscalYear: 2026,
+    form: 'compound',
+    entry: null,
+    counterparty: '',
+    memo: '',
+    department: '',
+    source: 'manual',
+    sourceRef: null,
+    claimId: null,
+    yayoiNo: '',
+    yayoiKey: null,
+    sticky: 0,
+    lines: [
+      { side: 'debit', accountId: a.supp, amountYen: 100, taxClass: '対象外', department: '', partner: '' },
+      { side: 'credit', accountId: a.cash, amountYen: 100, taxClass: '対象外', department: '', partner: '' },
+    ],
+  };
+}
