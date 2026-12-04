@@ -3,6 +3,8 @@ import { ACCOUNTING_PERMISSION_LABELS, ACCOUNTING_PERMISSIONS, type AccountingAc
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
+import { TermsHelp } from '../Help';
+import { ACCOUNTING_TERM_TEXT, termsOf } from '../settingsHelp';
 import { failureOf } from './common';
 import './payments.css';
 
@@ -131,6 +133,7 @@ export function AccountingAccessPanel({ onAvailable }: { onAvailable?: (availabl
       )}
       {data && (
         <>
+          <TermsHelp terms={termsOf(ACCOUNTING_PERMISSIONS.map((p) => [p, ACCOUNTING_PERMISSION_LABELS[p]] as const), ACCOUNTING_TERM_TEXT)} />
           <h4>部局ごと（その部局のロールを持つ委員全員）</h4>
           {data.departments.length === 0 ? (
             <p className="hint">部局のロールを持つ委員がまだいません。</p>

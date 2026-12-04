@@ -19,6 +19,11 @@ export interface ApprovalNotice {
   targets: User[];
   mailboxName: string;
   authorName: string;
+  /**
+   * The mail's subject, for the push notification only (2026-12-04: the kind and the subject on the lock screen, as the
+   * chair chose). The Discord text below never carries it.
+   */
+  subject: string;
 }
 
 export type ApprovalNotifier = (notice: ApprovalNotice) => void;

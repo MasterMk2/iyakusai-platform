@@ -163,9 +163,64 @@ export interface SiteEditorVersion {
   live: boolean;
 }
 
-/** The editor opened on one post. */
-export function siteEditorPostHref(id: string): string {
-  return `${SITE_EDITOR_PREFIX}/editor/index.html#p=${encodeURIComponent(id)}`;
+/** The editor opened on one post (or page), of the edition whose paths start at $base (siteEditorBase). */
+export function siteEditorPostHref(id: string, base: string = SITE_EDITOR_PREFIX): string {
+  return `${base}/editor/index.html#p=${encodeURIComponent(id)}`;
+}
+
+/**
+ * One edition of the site (2026-12-04, WebGenEngine's editions.md §1): a whole site the editor's server keeps (pages,
+ * header and footer, data, pictures, its look). One is live, at the site's root; next year's is prepared beside it at a
+ * place search engines are told to leave alone; one switched out is kept in a folder of the site, to read only.
+ */
+export interface SiteEditorEdition {
+  /** Lower-case letters, digits and hyphens (2027). */
+  id: string;
+  /** What the screens call it (2027 年のサイト). */
+  label: string;
+  state: 'live' | 'preparing' | 'past';
+  /** Where it is seen: the site, the place it is prepared at, or its folder of the site; null when there is none. */
+  url: string | null;
+}
+
+/** GET /site-editor/api/editions (WebGenEngine's editions.md §6): 404 from a server that keeps none (one site, as before). */
+export interface SiteEditorEditionsResponse {
+  ok: boolean;
+  editions: SiteEditorEdition[];
+}
+
+export const SITE_EDITION_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/** Where an edition's paths are (its editor, lists, pictures): /site-editor/e/<id>; without one, the live site's, as before. */
+export function siteEditorBase(edition?: string | null): string {
+  return edition ? `${SITE_EDITOR_PREFIX}/e/${edition}` : SITE_EDITOR_PREFIX;
+}
+
+const EDITION_ORDER = { live: 0, preparing: 1, past: 2 } as const;
+
+/**
+ * The editions the tab offers, from the editor's server's answer: those it can name (an id of the right form, a label, a
+ * known state), the live one first, then the ones being prepared, then the past ones, each as the server listed them.
+ * None (an empty list) when the answer has no live one: the tab then works on the live site as before.
+ */
+export function siteEditionsOf(answer: unknown): SiteEditorEdition[] {
+  const list = answer && typeof answer === 'object' && Array.isArray((answer as { editions?: unknown }).editions) ? (answer as { editions: unknown[] }).editions : [];
+  const editions: SiteEditorEdition[] = [];
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue;
+    const { id, label, state, url } = e as Record<string, unknown>;
+    if (typeof id !== 'string' || !SITE_EDITION_ID_PATTERN.test(id) || editions.some((x) => x.id === id)) continue;
+    if (state !== 'live' && state !== 'preparing' && state !== 'past') continue;
+    const name = typeof label === 'string' && label.trim() ? label.trim() : id;
+    editions.push({ id, label: name, state, url: typeof url === 'string' && /^https?:\/\//.test(url) ? url : null });
+  }
+  if (editions.filter((e) => e.state === 'live').length !== 1) return [];
+  return editions.map((e, i) => [e, i] as const).sort(([a, i], [b, j]) => EDITION_ORDER[a.state] - EDITION_ORDER[b.state] || i - j).map(([e]) => e);
+}
+
+/** An edition's state as the tab says it. */
+export function siteEditionStateName(state: SiteEditorEdition['state']): string {
+  return state === 'live' ? '公開中' : state === 'preparing' ? '準備中' : '過去';
 }
 
 /** One row of the site's pages on the tab: a page and the translations of it. */

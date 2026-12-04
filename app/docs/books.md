@@ -13,12 +13,15 @@
 - 単式の帳簿の表・書き込み口と、帳簿の版（`'1'`＝仕訳・`'2'`＝単式。版 `'2'` では仕訳は読むだけ）は [books-p0b.md](books-p0b.md)
 - 版 `'2'` の帳簿と記帳の画面（取引の一覧・記帳・直す・取り消す・科目を直す）は [books-p1tx.md](books-p1tx.md)
 - 版 `'2'` の残高と予算・出納帳・未収未払・貸借対照表・期首と締めの画面と API は [books-p1-reports.md](books-p1-reports.md)
+- 版 `'2'` の弥生との往復（取引を発生と決済の半分に分けて書き出す・古い仕訳から「弥生にもうあるか」を引く・つなぎの科目・書き出しの API `/api/books/ledger/yayoi/…`）は [books-p1y.md](books-p1y.md)
 
 会計の機能ごとの置き場所と、新しい機能の足し方（経路・画面の区画・表・機能の切り替え・デモ・バックアップの件数・本人以外の確認）は [books-p0a.md](books-p0a.md)（2026-12-03 から。立替精算は `app/src/server/books/claims/`）。
 
 立替精算の返金先（暗号化）と総合振込のファイル（機能の切り替え `claims-refund`）は [books-a.md](books-a.md)。
 
 証憑（領収書・請求書を先に入れて、あとで帳簿に添付する。freee会計 のファイルボックスに寄せた。機能の切り替え `filebox`）は [books-filebox.md](books-filebox.md)。
+
+現金出納帳・金庫（版 `'2'` の現金の出し入れ・10 万円以上の 2 人目の確認・実査。機能の切り替え `cash`）は [books-cash.md](books-cash.md)。
 
 ## 1. できること
 

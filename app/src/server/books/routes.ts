@@ -50,6 +50,7 @@ import { committeeMember } from '../contacts/routes.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
+import { registerCashRoutes } from './cash/routes.js';
 import { registerClaimRefundRoutes } from './claims/refund-routes.js';
 import { registerConversionRoutes } from './ledger/switch-routes.js';
 import { registerLedgerTxRoutes } from './ledger-screens/tx-routes.js';
@@ -59,6 +60,7 @@ import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } fro
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
 import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
+import { fileboxIngestActorName } from './filebox/ingest-config.js';
 import { canReadFileboxReceipt, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
 import { bookMode } from './ledger/mode.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
@@ -67,6 +69,7 @@ import { SHEETS_FAILURE_LABELS } from './sheets.js';
 import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
 import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv } from './yayoi.js';
+import { registerYayoiLedgerRoutes } from './yayoi-ledger/routes.js';
 
 // Books (会計の帳簿, 2026-11-05), at /api/books in the committee mailbox's app (its people and sign-in). Permissions,
 // checked on the server for every request:
@@ -92,6 +95,8 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerFileboxRoutes, // 証憑 (filebox/, 担当 UI)
   registerLedgerReportRoutes, // 版 '2' の残高と予算・出納帳・期首 (ledger-screens/report-routes.ts, 担当 P1-5)
   registerLedgerDepositRoutes, // 版 '2' の入金から記帳 (ledger-screens/deposit-routes.ts, 担当 P1-6)
+  registerCashRoutes, // 現金出納帳・金庫 (cash/, 担当 B)
+  registerYayoiLedgerRoutes, // 版 '2' の弥生への書き出し (yayoi-ledger/routes.ts, 担当 P1y)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
@@ -150,7 +155,8 @@ const note = z.string().max(BOOKS_LIMITS.note * 2).optional();
 const SHEET_FAILURE = SHEETS_FAILURE_LABELS as Record<string, string>;
 
 export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | null, deps: BooksRouteDeps): void {
-  const nameOf = (userId: string) => deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
+  // The 証憑 intake records its calls as 自動取り込み（<key>） (filebox/ingest-config.ts).
+  const nameOf = (userId: string) => fileboxIngestActorName(userId) ?? deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
   const member = (request: FastifyRequest): User => {
     try {
       return committeeMember(deps, request);

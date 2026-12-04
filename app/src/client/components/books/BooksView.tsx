@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { AccountingView } from '../payments/AccountingView';
+import { CashSection } from './cash/CashSection';
 import { ClaimsSection } from './ClaimsSection';
 import { FileboxSection } from './filebox/FileboxSection';
 import { CurrentYearContext } from './common';
@@ -14,6 +15,7 @@ import { LedgerSection } from './LedgerSection';
 import { TxSection } from './ledger/TxSection';
 import { LedgerReportSection } from './ledger/ReportSection';
 import { DepositsLedgerSection } from './ledger/DepositsLedgerSection';
+import { YayoiLedgerSection } from './ledger/YayoiLedgerSection';
 import { ReportsSection } from './ReportsSection';
 import { BooksSettingsSection } from './SettingsSection';
 import { YayoiSection } from './YayoiSection';
@@ -76,6 +78,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   { key: 'reports', label: '残高と予算', mode: 'journals', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   { key: 'reports', label: '残高と予算', mode: 'ledger', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'deposits', label: '入金から記帳', mode: 'ledger', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に入れる入金', render: (p) => <DepositsLedgerSection me={p.me} onChanged={p.onChanged} /> },
+  { key: 'cash', label: '現金', mode: 'ledger', feature: 'cash', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', render: (p) => <CashSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
     key: 'payments',
     label: '入金確認',
@@ -83,6 +86,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     render: (p) => p.payments && <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />,
   },
   { key: 'yayoi', label: '弥生', mode: 'journals', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'yayoi', label: '弥生', mode: 'ledger', visible: (me) => me.canEdit, count: (s) => s.sectionCounts.yayoi ?? 0, countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの', render: (p) => <YayoiLedgerSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'conversion', label: '切り替えの下見', mode: 'journals', feature: 'ledger-switch', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
   {
     key: 'settings',
@@ -105,11 +109,19 @@ export function parseBooksSection(value: string | undefined): BooksSection | nul
 const switchedOn = (me: BooksMe, feature: string) => (me.features as Record<string, boolean> | undefined)?.[feature] === true;
 
 export function BooksView({ section, onSection }: { section: BooksSection | null; onSection: (section: BooksSection) => void }) {
-  const loadMe = useCallback((signal: AbortSignal) => api<BooksMe>('GET', '/api/books/me', undefined, signal), []);
+  const [refresh, setRefresh] = useState(0);
+  // After a write the summary and BooksMe are read again: a part switched on or off (機能の切り替え) shows or hides its
+  // section at once, without opening 会計 again (the last BooksMe stays on screen while it is read).
+  const loadMe = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      return api<BooksMe>('GET', '/api/books/me', undefined, signal);
+    },
+    [refresh],
+  );
   const me = useLoader(loadMe);
   const [payments, setPayments] = useState<PaymentsMe | null>(null);
   const [year, setYear] = useState<number | null>(null);
-  const [refresh, setRefresh] = useState(0);
   const changed = useCallback(() => setRefresh((n) => n + 1), []);
   const canView = me.data?.canView === true;
 

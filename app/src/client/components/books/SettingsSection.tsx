@@ -112,20 +112,29 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
               </dl>
             )}
           </section>
-          <section className="books-report" aria-labelledby="openings-head">
-            <div className="books-report-head">
-              <h3 id="openings-head">期首残高</h3>
-              <div className="actions">
-                <YearSelect year={year} onChange={onYear} />
-                {me.canEdit && pane !== 'openings' && (
-                  <button type="button" className="secondary" onClick={() => open('openings')} data-testid="openings-edit">
-                    直す
-                  </button>
-                )}
+          {me.bookMode === 'ledger' ? (
+            <section className="books-report" aria-labelledby="openings-head" data-testid="openings-ledger-note">
+              <div className="books-report-head">
+                <h3 id="openings-head">期首残高</h3>
               </div>
-            </div>
-            <Openings key={`${year}:${refresh}`} year={year} accounts={data.accounts} editing={pane === 'openings'} onCancel={() => setPane('none')} onSaved={() => reload(`${year}年度の期首残高を保存しました。`)} />
-          </section>
+              <p className="hint">単式の帳簿に切り替えたので、口座の期首（起点）と締めの日は「残高と予算」の「期首と締め」で見て直します。ここにある前の帳簿の期首残高は使いません。</p>
+            </section>
+          ) : (
+            <section className="books-report" aria-labelledby="openings-head">
+              <div className="books-report-head">
+                <h3 id="openings-head">期首残高</h3>
+                <div className="actions">
+                  <YearSelect year={year} onChange={onYear} />
+                  {me.canEdit && pane !== 'openings' && (
+                    <button type="button" className="secondary" onClick={() => open('openings')} data-testid="openings-edit">
+                      直す
+                    </button>
+                  )}
+                </div>
+              </div>
+              <Openings key={`${year}:${refresh}`} year={year} accounts={data.accounts} editing={pane === 'openings'} onCancel={() => setPane('none')} onSaved={() => reload(`${year}年度の期首残高を保存しました。`)} />
+            </section>
+          )}
           <section className="books-report" aria-labelledby="accounts-head">
             <div className="books-report-head">
               <h3 id="accounts-head">科目（{data.accounts.length}）</h3>

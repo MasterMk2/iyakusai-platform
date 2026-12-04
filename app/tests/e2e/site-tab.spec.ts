@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { SiteEditorAccessResponse, SiteEditorDeletedPage, SiteEditorMetaResponse, SiteEditorPagesResponse } from '../../src/shared/site-editor.js';
+import type { SiteEditorAccessResponse, SiteEditorDeletedPage, SiteEditorEditionsResponse, SiteEditorMetaResponse, SiteEditorPagesResponse } from '../../src/shared/site-editor.js';
 import { expect, openTab, test } from './fixtures.js';
 
 // The Webサイト tab (2026-11-23; before, a part of the settings). The server is a stand-in (page.route): the Discord
@@ -27,7 +27,31 @@ const SITE: SiteEditorPagesResponse = {
   ],
 };
 
-async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string } = {}) {
+// The site's editions (2026-12-04, WebGenEngine's editions.md): this year's live, next year's being prepared, and a
+// past one; each edition's own lists under /site-editor/e/<id>/.
+const EDITIONS: SiteEditorEditionsResponse = {
+  ok: true,
+  editions: [
+    { id: '2025', label: '合成 2025 年のサイト', state: 'past', url: 'https://site.example.invalid/2025/' },
+    { id: '2026', label: '合成 2026 年のサイト', state: 'live', url: 'https://site.example.invalid/' },
+    { id: '2027', label: '合成 2027 年のサイト', state: 'preparing', url: 'https://preview.example.invalid/2027/' },
+  ],
+};
+const NEXT_YEAR: SiteEditorPagesResponse = {
+  ok: true,
+  pages: [{ id: '20270101-a1b2', title: '合成の見本の記事', date: '2027-01-01', published: false, savedAt: 1 }],
+  sitePages: [{ id: 'top', title: '合成の来年のトップ', date: null, published: true, savedAt: 1, path: 'index.html', livePath: 'index.html', lang: 'ja' }],
+};
+const PAST_YEAR: SiteEditorPagesResponse = {
+  ok: true,
+  pages: [{ id: '20251001-c3d4', title: '合成の過去の下書き', date: '2025-10-01', published: false, savedAt: 1 }],
+  sitePages: [{ id: 'top', title: '合成の過去のトップ', date: null, published: true, savedAt: 1, path: 'index.html', livePath: 'index.html', lang: 'ja' }],
+};
+
+async function open(
+  page: Page,
+  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean } } = {},
+) {
   const calls: string[] = [];
   // Deleting and restoring change these, as the editor's server does: only a post that is not published is deleted.
   const posts = o.pages === 'down' ? null : structuredClone(o.pages ?? POSTS);
@@ -38,7 +62,17 @@ async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled
     const respond = (json: unknown, status = 200) => route.fulfill({ status, json });
     calls.push(`${request.method()} ${path}`);
     const admin = o.admin ?? false;
-    const change = /^POST \/site-editor\/api\/pages\/([a-z0-9-]+)\/(delete|restore)$/.exec(`${request.method()} ${path}`);
+    // An edition's own lists (2026-12-04): this year's are the live site's below; next year's and a past one's here.
+    const edition = /^GET \/site-editor\/e\/([a-z0-9-]+)\/api\/(pages|deleted-pages)$/.exec(`${request.method()} ${path}`);
+    if (edition && o.editions) {
+      const [, id, list] = edition;
+      if (list === 'deleted-pages') return respond({ wge: 1, ok: true, pages: id === '2026' ? deleted : [] });
+      return respond(id === '2027' ? NEXT_YEAR : id === '2025' ? PAST_YEAR : posts);
+    }
+    if (`${request.method()} ${path}` === 'GET /site-editor/api/editions' && o.editions) {
+      return o.editions === 'down' ? respond({ wge: 1, ok: false, reason: 'unavailable', message: 'Webサイトの編集サーバーにつながりません。' }, 502) : respond(o.editions);
+    }
+    const change = /^POST \/site-editor(?:\/e\/2026)?\/api\/pages\/([a-z0-9-]+)\/(delete|restore)$/.exec(`${request.method()} ${path}`);
     if (change && posts) {
       const [, id, action] = change;
       if (request.headers()['x-wge-request'] !== '1') return respond({ wge: 1, ok: false, reason: 'forbidden' }, 403);
@@ -76,6 +110,8 @@ async function open(page: Page, o: { canEdit?: boolean; admin?: boolean; enabled
           canAdminister: admin,
           editorUrl: canEdit || admin ? '/site-editor/editor/posts.html' : null,
           siteUrl: canEdit || admin ? 'https://blog.example.invalid/blog/' : null,
+          // The editing split by kind of thing (2026-11-30): what this person writes.
+          ...(o.scoped ? { canEditPosts: o.scoped.posts, canEditPages: o.scoped.pages } : {}),
         } satisfies SiteEditorMetaResponse);
       }
       case 'GET /site-editor/api/pages':
@@ -239,7 +275,9 @@ test('an access administrator chooses who may write and publish under the posts'
   await expect(page.getByText('あなたは書くことと公開（非公開に戻すことも）ができます。')).toBeVisible();
   const access = page.getByTestId('site-access');
   await expect(access).toBeVisible();
-  await expect(access.getByRole('heading', { name: '書ける人・公開できる人' })).toBeVisible();
+  await expect(access.getByRole('heading', { name: '書ける人・公開できる人' })).toHaveText('書ける人・公開できる人');
+  // Without editions, nothing about the years (2026-12-04).
+  await expect(page.getByTestId('site-access-common')).toHaveCount(0);
   await expect(access.getByLabel('役員会')).toBeVisible();
 });
 
@@ -366,3 +404,128 @@ for (const width of [375, 320]) {
     expect((await page.getByTestId('site-open').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   });
 }
+
+test('without editions the tab is as before: the live site\'s paths, no choice of site (2026-12-04)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { calls } = await open(page);
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  // Asked once; the 404 of a server that keeps none leaves the tab as it was.
+  expect(calls.filter((c) => c === 'GET /site-editor/api/editions')).toHaveLength(1);
+  await expect(page.getByTestId('site-editions')).toHaveCount(0);
+  await expect(page.getByTestId('site-edition-note')).toHaveCount(0);
+  await expect(page.getByTestId('site-new')).toHaveAttribute('href', '/site-editor/editor/posts.html');
+  await expect(page.getByTestId('site-post').first().getByRole('link')).toHaveAttribute('href', /^\/site-editor\/editor\/index\.html#p=/);
+  expect(calls.some((c) => c.includes('/site-editor/e/'))).toBe(false);
+});
+
+test('with editions a writer chooses next year\'s site, sees its own lists, and opens its editor and its place to try (2026-12-04)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // A new browser context: nothing chosen before.
+  const { calls } = await open(page, { pages: SITE, editions: EDITIONS });
+  // The live one first and chosen; its paths are its own (/e/2026), its address the site's.
+  const choice = page.getByTestId('site-editions');
+  await expect(choice.getByRole('button')).toHaveText(['合成 2026 年のサイト（公開中）', '合成 2027 年のサイト（準備中）', '合成 2025 年のサイト（過去）']);
+  await expect(page.getByTestId('site-edition-2026')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  await expect(page.getByTestId('site-new')).toHaveAttribute('href', '/site-editor/e/2026/editor/posts.html');
+  await expect(page.getByTestId('site-view')).toHaveAttribute('href', 'https://site.example.invalid/');
+  await expect(page.getByTestId('site-page').first().getByRole('link', { name: '合成のトップ', exact: true })).toHaveAttribute('href', '/site-editor/e/2026/editor/index.html#p=top');
+  await expect(page.getByTestId('site-page-translation').first()).toHaveAttribute('href', '/site-editor/e/2026/editor/index.html#p=en-top');
+  expect(calls).toContain('GET /site-editor/e/2026/api/pages');
+  expect(calls).not.toContain('GET /site-editor/api/pages');
+
+  // Next year's: its own pages and posts, its place to try, the editor (no 新しい記事を書く: the blog runs on).
+  await page.getByTestId('site-edition-2027').click();
+  await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-edition-note')).toContainText('準備中です');
+  await expect(page.getByTestId('site-edition-note')).toContainText('検索には出ません');
+  // One word about posts: they are written on the live site (nothing about writing them in the editor here).
+  await expect(page.getByTestId('site-preparing-hint')).toHaveText('ページはエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまで試しの場所には出ません。記事は「合成 2026 年のサイト」（公開中のサイト）で書きます。');
+  await expect(page.getByTestId('site-panel')).not.toContainText('記事もページもエディタ');
+  await expect(page.getByTestId('site-panel')).not.toContainText('読む人に届ける記事');
+  await expect(page.getByTestId('site-page')).toHaveCount(1);
+  await expect(page.getByTestId('site-page').getByRole('link')).toHaveText('合成の来年のトップ');
+  await expect(page.getByTestId('site-page').getByRole('link')).toHaveAttribute('href', '/site-editor/e/2027/editor/index.html#p=top');
+  await expect(page.getByTestId('site-post')).toHaveCount(1);
+  await expect(page.getByTestId('site-new')).toHaveCount(0);
+  await expect(page.getByTestId('site-open')).toHaveAttribute('href', '/site-editor/e/2027/editor/posts.html');
+  await expect(page.getByTestId('site-open')).toHaveClass(/^button$/);
+  await expect(page.getByTestId('site-view')).toHaveAttribute('href', 'https://preview.example.invalid/2027/');
+  expect(calls).toContain('GET /site-editor/e/2027/api/pages');
+  // Kept in this browser: opening the tab again comes back to next year's.
+  await page.reload();
+  await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-page').getByRole('link')).toHaveText('合成の来年のトップ');
+});
+
+test('a past edition is read only: no editor to open, no delete, and says so (2026-12-04)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => window.localStorage.setItem('smm.site.edition', '2025'));
+  await open(page, { pages: SITE, editions: EDITIONS, admin: true });
+  await expect(page.getByTestId('site-edition-2025')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-edition-note')).toContainText('過去のサイトです。読むだけ');
+  await expect(page.getByTestId('site-post')).toHaveCount(1);
+  await expect(page.getByTestId('site-post-delete')).toHaveCount(0);
+  await expect(page.getByTestId('site-open')).toHaveCount(0);
+  await expect(page.getByTestId('site-new')).toHaveCount(0);
+  await expect(page.getByTestId('site-view')).toHaveAttribute('href', 'https://site.example.invalid/2025/');
+  // Who may write and publish stays for the access administrators: one rule for every edition, said so.
+  await expect(page.getByTestId('site-access').getByRole('heading', { level: 3 })).toHaveText('書ける人・公開できる人（全部の年のサイトに共通）');
+  await expect(page.getByTestId('site-access-common')).toContainText('どの年のサイトにも同じように効きます');
+});
+
+test('an edition no longer kept falls back to the live one, and a list that cannot be read says so (2026-12-04)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => window.localStorage.setItem('smm.site.edition', '2024'));
+  await open(page, { pages: SITE, editions: EDITIONS });
+  await expect(page.getByTestId('site-edition-2026')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+
+  // The same address again (only the hash): read afresh.
+  await open(page, { pages: SITE, editions: 'down' });
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('サイトの版の一覧を読み込めませんでした');
+  await expect(page.getByTestId('site-post')).toHaveCount(0);
+});
+
+test('the choice of site fits a phone (2026-12-04)', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await open(page, { pages: SITE, editions: EDITIONS });
+  await page.getByTestId('site-edition-2027').click();
+  await expect(page.getByTestId('site-page').getByRole('link')).toHaveText('合成の来年のトップ');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  for (const id of ['2026', '2027', '2025']) {
+    const box = await page.getByTestId(`site-edition-${id}`).boundingBox();
+    expect(box!.height, id).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("a person who writes posts only is told once, on next year's site, that posts are written on the live site (2026-12-04)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => window.localStorage.setItem('smm.site.edition', '2027'));
+  await open(page, { pages: SITE, editions: EDITIONS, scoped: { posts: true, pages: false } });
+  await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-preparing-hint')).toHaveText('記事は「合成 2026 年のサイト」（公開中のサイト）で書きます。');
+  await expect(page.getByTestId('site-new')).toHaveCount(0);
+  const panel = page.getByTestId('site-panel');
+  await expect(panel).not.toContainText('記事はエディタ（別のタブ）で書きます');
+  await expect(panel).not.toContainText('読む人に届ける記事');
+  await expect(panel.getByText('記事は「合成 2026 年のサイト」')).toHaveCount(1);
+  // The live site, the same person: writes posts there as before.
+  await page.getByTestId('site-edition-2026').click();
+  await expect(page.getByTestId('site-new')).toBeVisible();
+  await expect(page.getByTestId('site-preparing-hint')).toHaveCount(0);
+  await expect(panel).toContainText('記事はエディタ（別のタブ）で書きます。');
+});
+
+test("an access administrator on next year's site sees who may write and publish as common to every year (2026-12-04)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => window.localStorage.setItem('smm.site.edition', '2027'));
+  await open(page, { pages: SITE, editions: EDITIONS, admin: true });
+  await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  const access = page.getByTestId('site-access');
+  await expect(access.getByRole('heading', { level: 3 })).toHaveText('書ける人・公開できる人（全部の年のサイトに共通）');
+  await expect(page.getByTestId('site-access-common')).toHaveText('ここで選ぶ人と範囲ごとの分け方は、上で選んだ年だけでなく、どの年のサイトにも同じように効きます。');
+  await expect(access.getByLabel('役員会')).toBeVisible();
+});

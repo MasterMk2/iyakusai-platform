@@ -6,6 +6,7 @@ import { api, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { AccessManagersPanel } from './AccessManagersPanel';
 import { AdminPanel } from './AdminPanel';
+import { AssignmentsPanel } from './AssignmentsPanel';
 import { DiscordAccountPanel } from './DiscordAccountPanel';
 import { FeaturesPanel } from './FeaturesPanel';
 import { LoadStatus } from './LoadStatus';
@@ -22,15 +23,18 @@ import { BankPanel } from './bank/BankPanel';
 import { Facts } from './books/common';
 import { DayOfSettingsPanel } from './dayof/DayOfSettingsPanel';
 import { SystemStatusPanel } from './SystemStatusPanel';
+import { PushPanel } from './PushPanel';
 import { storeTheme, THEME_LABELS, useTheme, type ThemeChoice } from '../theme';
 import './payments/payments.css';
+import { HelpText, useHelp } from './Help';
+import { partHelp } from './settingsHelp';
 
 /**
  * The parts of the settings (2026-11-06), in the order of the list. One part is shown at a time, beside the list on a
  * PC and in place of it on a phone (../docs/ui-guidelines.md §6): before, every part was on one page, some 20,000px
  * long for an access administrator, with five lists of every member one after another.
  */
-export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'dayof', 'loginmail', 'login', 'system', 'bank', 'rollover', 'directory'] as const;
+export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'assignments', 'dayof', 'loginmail', 'login', 'system', 'bank', 'rollover', 'directory'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function parseSettingsSection(value: string | undefined): SettingsSection | null {
@@ -125,6 +129,8 @@ export function SettingsView({
     // The card login messages and the card writer say 「設定 → 委員カード」: the same name here.
     ...(discord ? [{ key: 'card', group: 'self', label: '委員カード', body: <CardSettingsPanel admin={admin} onChanged={onChanged} /> } as Part] : []),
     { key: 'theme', group: 'self', label: '画面の色', body: <ThemeSection /> },
+    // Push notifications (2026-12-04): listed once the server says they are on for this person (push.json).
+    ...(discord ? [{ key: 'notifications', group: 'self', label: '通知', body: <PushPanel onAvailable={report('notifications')} />, listedWhenKnown: true } as Part] : []),
     // The mail and official LINE signature (2026-11-10): with the committee mailbox only (the panel answers 404 otherwise).
     ...(committeeMail ? [{ key: 'signature', group: 'self', label: '署名', body: <SignaturePanel onAvailable={report('signature')} /> } as Part] : []),
     // Free/busy (2026-11-20): listed once the server says the feature is on (availability.json), so it never flashes.
@@ -145,6 +151,8 @@ export function SettingsView({
           { key: 'rental', group: 'grants', label: '物品の権限', body: <RentalAccessPanel onChanged={onChanged} onAvailable={report('rental')} /> },
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.
           { key: 'features', group: 'ops', label: '使う機能', body: <FeaturesPanel onChanged={onChanged} onAvailable={report('features')} /> },
+          // 部署の割り振り (2026-12-04): a server from before answers 404 and the part leaves the list.
+          { key: 'assignments', group: 'ops', label: '部署の割り振り', body: <AssignmentsPanel onAvailable={report('assignments')} />, listedWhenKnown: true },
           { key: 'dayof', group: 'ops', label: '当日の欄', body: <DayOfSettingsPanel onAvailable={report('dayof')} /> },
           // Login e-mail addresses (2026-11-30): a server from before answers 404 and the part leaves the list.
           ...(discord ? [{ key: 'loginmail', group: 'ops', label: 'ログイン用メール', body: <LoginEmailPanel onAvailable={report('loginmail')} /> } as Part] : []),
@@ -209,11 +217,7 @@ export function SettingsView({
                 </p>
                 <ul aria-labelledby={`settings-group-${group.key}`}>
                   {items.map((p) => (
-                    <li key={p.key}>
-                      <a href={`#/settings/${p.key}`} aria-current={p.key === current ? 'page' : undefined} onClick={select} data-part={p.key} data-testid={`settings-section-${p.key}`}>
-                        {p.label}
-                      </a>
-                    </li>
+                    <NavItem key={p.key} part={p} current={p.key === current} help={partHelp(p.key, { committeeMail })} onSelect={select} />
                   ))}
                 </ul>
               </div>
@@ -232,6 +236,36 @@ export function SettingsView({
         </div>
       </div>
     </main>
+  );
+}
+
+/**
+ * One item of the list, with a ? that opens what the part is for under it (2026-12-04), so a name like 当日の欄 or
+ * 権限設定者 can be understood before opening it (on a phone, opening and coming back is two taps and a change of
+ * screen). The ? and its text are beside the link, not in it: the link keeps its name.
+ */
+function NavItem({ part, current, help, onSelect }: { part: Part; current: boolean; help: string | undefined; onSelect: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+  const { open, id, button } = useHelp(part.label);
+  const item = useRef<HTMLLIElement>(null);
+  // An item low in a long list opens its text below the screen (on a PC the list stays on the screen and scrolls by
+  // itself): the text is brought just into view, the list moving as little as it can.
+  useEffect(() => {
+    if (open) item.current?.querySelector('.help-text')?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
+  return (
+    <li ref={item} className={help ? 'has-help' : undefined}>
+      <a href={`#/settings/${part.key}`} aria-current={current ? 'page' : undefined} onClick={onSelect} data-part={part.key} data-testid={`settings-section-${part.key}`}>
+        {part.label}
+      </a>
+      {help && (
+        <>
+          {button}
+          <HelpText id={id} open={open}>
+            <p>{help}</p>
+          </HelpText>
+        </>
+      )}
+    </li>
   );
 }
 

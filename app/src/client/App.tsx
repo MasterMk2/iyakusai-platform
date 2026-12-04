@@ -43,6 +43,7 @@ import { ThreadDetail } from './components/ThreadDetail';
 import { ThreadList, type InboxFilter } from './components/ThreadList';
 import { MailIcon } from './components/MailIcons';
 import { useLoader } from './useLoader';
+import { checkThisDevice } from './push';
 import { BooksView, parseBooksSection, type BooksSection } from './components/books/BooksView';
 
 const PROXY_ERRORS = new Set(['untrusted_proxy', 'unauthenticated', 'invalid_identity', 'unknown_identity']);
@@ -554,6 +555,11 @@ function AppScreens() {
   useEffect(() => {
     if (user && discordSession && route.view === 'mail' && landing) navigate({ ...EMPTY_ROUTE, view: 'home' });
   }, [user, discordSession, landing, route.view, navigate]);
+  // Push notifications (2026-12-04): once a member signs in, a subscription someone else turned on on this device stops.
+  const memberId = discordSession && user ? user.id : null;
+  useEffect(() => {
+    if (memberId) void checkThisDevice();
+  }, [memberId]);
   // Tabs are never hidden (a tab that comes and goes is confusing): an inbox that cannot be used says why.
   const inboxProblem =
     !discordSession || !inboxKnown

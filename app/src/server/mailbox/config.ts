@@ -4,12 +4,14 @@ import { ConfigError } from '../auth.js';
 import { loadBankConfig, type BankConfig } from '../bank/config.js';
 import { loadAvailabilityConfig, type AvailabilityConfig } from '../availability/config.js';
 import { loadBooksRefundConfig, type BooksRefundConfig } from '../books/claims/refund-config.js';
+import { loadFileboxIngestConfig, type FileboxIngestConfig } from '../books/filebox/ingest-config.js';
 import { loadBooksSheetsConfig, type BooksSheetsConfig } from '../books/sheets-config.js';
 import { loadLineConfig, type LineOaConfig } from '../line/oa-config.js';
 import { loadMinutesConfig, type MinutesConfig } from '../minutes/config.js';
 import { parseKeyMaterial } from '../tasks/signing.js';
 import { loadSiteEditorConfig, type SiteEditorConfig } from '../site-editor/config.js';
 import { loadVaultConfig, type VaultConfig } from '../vault/config.js';
+import { loadPushConfig, type PushConfig } from '../push/config.js';
 import type { SmtpSettings } from './smtp.js';
 
 // The committee mailbox (SMM_MAIL_DIR + SMM_MAIL_CONFIG, Discord login only). The configuration is an
@@ -71,6 +73,10 @@ export interface MailboxConfig {
   siteEditor?: SiteEditorConfig | null;
   /** The key of the members' refund accounts (books-refund.json next to this file, 2026-12-03); absent or null when off. */
   booksRefund?: BooksRefundConfig | null;
+  /** The keys of the 証憑 intake (books-filebox-ingest.json next to this file, 2026-12-04); absent or null when off. */
+  booksFileboxIngest?: FileboxIngestConfig | null;
+  /** Push notifications (push.json next to this file, 2026-12-04); absent or null when they are off. */
+  push?: PushConfig | null;
 }
 
 /**
@@ -254,7 +260,35 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
   const vault = vaultOrOff(file, [key, ...(bank ? [bank.tokenKey] : [])]);
   const siteEditor = siteEditorOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : [])]);
   const booksRefund = booksRefundOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : [])]);
-  return { ...validateMailboxConfig(raw, resolve(dir), key, password), line: lineOrOff(file, resolve(dir)), minutes: minutesOrOff(file, resolve(dir)), booksSheets: booksSheetsOrOff(file), bank, availability: availabilityOrOff(file), vault, siteEditor, booksRefund };
+  const booksFileboxIngest = fileboxIngestOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : []), ...(booksRefund ? [booksRefund.key] : [])]);
+  return { ...validateMailboxConfig(raw, resolve(dir), key, password), line: lineOrOff(file, resolve(dir)), minutes: minutesOrOff(file, resolve(dir)), booksSheets: booksSheetsOrOff(file), bank, availability: availabilityOrOff(file), vault, siteEditor, booksRefund, booksFileboxIngest, push: pushOrOff(file) };
+}
+
+/** A push.json that cannot be used turns off push notifications only (no secret named). */
+function pushOrOff(file: string): PushConfig | null {
+  try {
+    return loadPushConfig(file);
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    console.error(`通知（プッシュ）は無効のまま起動しました: ${err.message}`);
+    return null;
+  }
+}
+
+/**
+ * A books-filebox-ingest.json that cannot be used turns off the 証憑 intake only (no secret named). Its keys must differ
+ * from each other and from the other keys of the mail configuration.
+ */
+function fileboxIngestOrOff(file: string, otherKeys: Buffer[]): FileboxIngestConfig | null {
+  try {
+    const config = loadFileboxIngestConfig(file);
+    if (config && config.keys.some((k) => otherKeys.some((o) => o.equals(k.key)))) throw new ConfigError('証憑の取り込みの鍵が、メールの設定のほかの鍵（取り込み・銀行・パスワード帳・Webサイトの編集・返金先）のどれかと同じです。別のランダム値のファイルにしてください。');
+    return config;
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    console.error(`証憑の取り込みは無効のまま起動しました: ${err.message}`);
+    return null;
+  }
 }
 
 /**

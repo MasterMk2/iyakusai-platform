@@ -4,6 +4,7 @@ import type { Fetch } from './messaging-api.js';
 import { applyEventBatch } from './ingest.js';
 import type { LineEventEnvelope } from './normalize.js';
 import type { LineStore } from './store.js';
+import type { LineMessage } from './types.js';
 
 // Receiving (2026-10-28): the app reads the existing receiver's /export feed, the same one the Drive import
 // reads. The receiver verifies LINE's signature and keeps every event as one record; /export returns them in
@@ -121,6 +122,8 @@ export const feedCursorKey = (accountId: string) => `receiver:${accountId}`;
 
 export class LineFeed {
   readonly status: FeedStatus = { lastPollAt: null, lastSuccessAt: null, lastError: null, imported: 0 };
+  /** Told about the received messages each pass imported, once they are saved (push notifications, 2026-12-04). */
+  onImported: ((messages: LineMessage[]) => void) | null = null;
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
   private stopped = false;
@@ -211,16 +214,27 @@ export class LineFeed {
         if (cursor !== after) {
           const at = new Date(this.now()).toISOString();
           let report: LineIngestReport | null;
+          let added: LineMessage[] = [];
           try {
             report = store.transact((s) => {
+              const before = s.messages.length;
               const r = envelopes.length > 0 ? applyEventBatch(s, `feed-${cursor.slice(3, 27)}`, envelopes, at) : null;
               s.feed.cursors[feedCursorKey(account.id)] = cursor;
+              // The ingest appends the messages it imports.
+              added = s.messages.slice(before).filter((m) => m.direction === 'inbound');
               return r;
             });
           } catch {
             throw new FeedError('受け取った記録を保存できなかったため、その手前で取り込みを止めています');
           }
           this.status.imported += report?.imported ?? 0;
+          if (added.length > 0 && this.onImported) {
+            try {
+              this.onImported(added);
+            } catch {
+              // A listener (the notifications) never stops the feed.
+            }
+          }
         }
         if (unplaceable) throw new FeedError('受け口の記録の形が想定と違うため、その記録の手前で取り込みを止めています');
         if (held || records.length < PAGE) break;

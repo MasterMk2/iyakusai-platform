@@ -712,6 +712,33 @@ button.quiet.minutes-fix { min-height: 28px; padding: 0 6px; font-size: 13px; }
 .rental-access-history li { padding: 7px 0; }
 .rental-access-history li strong, .rental-access-history li span { display: block; }
 .access-managers-confirm { grid-column: 1 / -1; margin: 0; }
+/* 部署の割り振り (2026-12-04): units and people in the rows of the access screens. */
+.assignments .rental-access-people .rental-access-person { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.assignments-unit.sub .rental-access-person-name { padding-left: 1.2em; }
+.assignments-unit.retired { opacity: 0.6; }
+.assignments-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
+.assignments .rental-access-people .assignments-person { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.assignments-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.assignments .assignments-chips > li { display: flex; flex-direction: row; flex-wrap: nowrap; gap: 6px; align-items: center; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.assignments .assignments-chips select { width: auto; }
+.assignments-add, .assignments-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 12px; }
+.assignments-add label, .assignments-filters label { display: grid; gap: 4px; font-size: 13px; }
+.assignments-import { margin: 12px 0; }
+.assignments-chip-group { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.assignments-chip-label { font-size: 13px; font-weight: 700; min-width: 3em; }
+.assignments .assignments-chips > li.assignments-chip-empty { border: none; padding: 4px 0; }
+.assignments .assignments-chip-group select { width: auto; }
+.assignments-presets { margin: 12px 0; }
+.assignments-presets p { margin: 4px 0 8px; }
+.assignments-confirm { margin-top: 10px; }
+.assignments-confirm p { margin: 0 0 8px; }
+.assignments-unit .assignments-actions select { width: auto; max-width: 12em; }
+.assignments-import p { margin: 0 0 8px; }
+.assignments-roster { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
+.assignments-roster summary { cursor: pointer; }
+.assignments-roster h5 { margin: 12px 0 4px; font-size: 14px; }
+.assignments-roster p { margin: 0; }
+.assignments-roster .sub { padding-left: 1.2em; }
 .access-managers-confirm p { margin: 0 0 8px; }
 /* Login e-mail addresses (2026-11-30): the roster box, the check, and one row per member. */
 .login-emails-import { max-width: 680px; }
