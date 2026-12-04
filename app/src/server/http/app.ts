@@ -9,6 +9,8 @@ import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mai
 import { installAccount, type AccountRuntime } from '../account/http.js';
 import { installDiscordAuth, type DiscordAuthRuntime } from '../discord-auth/http.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
+import { registerAssignmentsRoutes } from '../assignments/routes.js';
+import type { AssignmentsStore } from '../assignments/store.js';
 import { registerBulletinRoutes } from '../bulletin/routes.js';
 import type { BulletinStore } from '../bulletin/store.js';
 import { registerVaultRoutes, type VaultRuntime } from '../vault/routes.js';
@@ -101,6 +103,8 @@ export interface AppOptions {
   demoBooks?: DemoBooks | null;
   /** The notice board (bulletin.sqlite3). Absent: the board is off (its meta route answers enabled: false). */
   bulletin?: BulletinStore | null;
+  /** 部署の割り振り (assignments.sqlite3). Absent: its routes do not exist (404) and the settings part is not listed. */
+  assignments?: AssignmentsStore | null;
   /**
    * パスワード帳 (vault.sqlite3 and the key of vault.json). Absent: off (its meta route answers enabled: false). Used with
    * the Discord login (the sign-in's password time) or the demo, whose persona has always just typed the password unless
@@ -594,6 +598,26 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       (discordApi ? discordApi.listUsers() : store.current.users)
         .filter((u) => isBoardMember(u) && (!discordApi || discordApi.discordUserIdOf(u.id) !== null))
         .map((u) => ({ id: u.id, departments: departmentsOfLabel(u.roleLabel) })),
+    nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
+    clock,
+    parse,
+  });
+  // 部署の割り振り (2026-12-04): the master administrators (マスター管理者) only keep which 部・課 each member is in; the
+  // other access administrators are answered 404 like everyone else. Without the Discord login there are no masters,
+  // and the demo's administrator stands in. The members listed are the notice board's. The roles are not changed.
+  registerAssignmentsRoutes(app, options.assignments ?? null, {
+    requireUser,
+    isManager: (user, request) => {
+      if (!user.canManageAccess || !isBoardMember(user)) return false;
+      if (!discordApi) return true;
+      const session = discordApi.currentSession(request);
+      if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return false;
+      return options.discord!.service.isMasterAccount(session.discordUserId);
+    },
+    members: () =>
+      (discordApi ? discordApi.listUsers() : store.current.users)
+        .filter((u) => isBoardMember(u) && (!discordApi || discordApi.discordUserIdOf(u.id) !== null))
+        .map((u) => ({ id: u.id, name: u.displayName, departments: departmentsOfLabel(u.roleLabel) })),
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     clock,
     parse,

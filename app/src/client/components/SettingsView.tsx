@@ -6,6 +6,7 @@ import { api, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { AccessManagersPanel } from './AccessManagersPanel';
 import { AdminPanel } from './AdminPanel';
+import { AssignmentsPanel } from './AssignmentsPanel';
 import { DiscordAccountPanel } from './DiscordAccountPanel';
 import { FeaturesPanel } from './FeaturesPanel';
 import { LoadStatus } from './LoadStatus';
@@ -30,7 +31,7 @@ import './payments/payments.css';
  * PC and in place of it on a phone (../docs/ui-guidelines.md §6): before, every part was on one page, some 20,000px
  * long for an access administrator, with five lists of every member one after another.
  */
-export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'dayof', 'loginmail', 'login', 'system', 'bank', 'rollover', 'directory'] as const;
+export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'assignments', 'dayof', 'loginmail', 'login', 'system', 'bank', 'rollover', 'directory'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function parseSettingsSection(value: string | undefined): SettingsSection | null {
@@ -145,6 +146,8 @@ export function SettingsView({
           { key: 'rental', group: 'grants', label: '物品の権限', body: <RentalAccessPanel onChanged={onChanged} onAvailable={report('rental')} /> },
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.
           { key: 'features', group: 'ops', label: '使う機能', body: <FeaturesPanel onChanged={onChanged} onAvailable={report('features')} /> },
+          // 部署の割り振り (2026-12-04): a server from before answers 404 and the part leaves the list.
+          { key: 'assignments', group: 'ops', label: '部署の割り振り', body: <AssignmentsPanel onAvailable={report('assignments')} />, listedWhenKnown: true },
           { key: 'dayof', group: 'ops', label: '当日の欄', body: <DayOfSettingsPanel onAvailable={report('dayof')} /> },
           // Login e-mail addresses (2026-11-30): a server from before answers 404 and the part leaves the list.
           ...(discord ? [{ key: 'loginmail', group: 'ops', label: 'ログイン用メール', body: <LoginEmailPanel onAvailable={report('loginmail')} /> } as Part] : []),

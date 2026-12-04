@@ -47,6 +47,7 @@ import type { MailboxRuntime } from './mailbox/routes.js';
 import { MailboxStore } from './mailbox/store.js';
 import { smtpTransport } from './mailbox/smtp.js';
 import { BulletinStore } from './bulletin/store.js';
+import { AssignmentsStore } from './assignments/store.js';
 import { seedBulletinDemo } from './bulletin/seed.js';
 import { VaultCipher } from './vault/cipher.js';
 import type { VaultRuntime } from './vault/routes.js';
@@ -406,6 +407,18 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     if (bulletin && config.auth.mode === 'demo') seedBulletinDemo(bulletin, initial.users.find((u) => u.canManageAccess)?.id ?? initial.users[0]?.id ?? 'system', now);
   }
 
+  // 部署の割り振り (2026-12-04): assignments.sqlite3 beside the notice board (the mail folder in production, so its backup
+  // carries it; the demo's data folder, empty until 「Discord のロールから取り込む」). A file that cannot be opened turns
+  // this part off only.
+  let assignments: AssignmentsStore | null = null;
+  if (decisionsDir) {
+    try {
+      assignments = new AssignmentsStore(decisionsDir);
+    } catch {
+      console.error('部署の割り振りの保存ファイル（assignments.sqlite3）を開けないか、形式が正しくないため、部署の割り振りだけを止めました。ファイルは変更していません。ほかの機能は動きます。');
+    }
+  }
+
   // パスワード帳 (2026-11-23): vault.sqlite3 beside the decision register (the mail folder in production, so the app's
   // backup carries the sealed entries; the key stays in the configuration folder). On with vault.json next to the mail
   // configuration (its key file), or in the demo (synthetic entries, a fixed public demo key). Off otherwise. A file that
@@ -512,6 +525,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     demoBooks,
     dayof,
     bulletin,
+    assignments,
     vault,
     // The website editor (2026-11-23): on with site-editor.json next to the mail configuration (site-editor/config.ts).
     // Who may write and publish, as the access administrators chose: site-editor-access.json in the mail folder.
@@ -527,6 +541,10 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
   if (bulletin) {
     const opened = bulletin;
+    app.addHook('onClose', async () => opened.close());
+  }
+  if (assignments) {
+    const opened = assignments;
     app.addHook('onClose', async () => opened.close());
   }
   if (vault) {
