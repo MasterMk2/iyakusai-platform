@@ -6,8 +6,10 @@
 .books-layout { grid-template-columns: minmax(0, 1fr); }
 .books-layout .main { grid-column: 1 / -1; padding: 16px 20px 48px; }
 /* The row of screens (2026-12-05): links shown as tabs, the groups split by a short line, each count with its word on
-   §4's yellow (something waits for someone). One line; on a narrow screen it scrolls sideways instead of wrapping. */
-.books-tabs { display: flex; align-items: stretch; margin: 0 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+   §4's yellow (something waits for someone). One line; on a narrow screen it scrolls sideways instead of wrapping.
+   position: relative keeps the counts' hidden words (.sr-only, absolute) inside the row's own scroll: without it they
+   sit at the row's far end in the page and the whole page scrolls sideways on a phone. */
+.books-tabs { position: relative; display: flex; align-items: stretch; margin: 0 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .books-tabs-group { list-style: none; display: flex; flex: none; margin: 0; padding: 0; }
 .books-tabs-group + .books-tabs-group::before { content: ''; flex: none; align-self: center; width: 1px; height: 24px; margin: 0 8px; background: var(--line); }
 .books-tabs a { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 700; text-decoration: none; white-space: nowrap; }
