@@ -60,13 +60,17 @@ describe('the list of editions as the managing part reads it', () => {
     expect(s.editions[0]).toEqual({ id: '2026', label: '合成 2026', state: 'live', url: 'https://site.example.invalid/', createdAt: 1_780_000_000_000, switchedAt: 1_790_000_000_000, archivePath: null });
     expect(s.editions[2]!.archivePath).toBe('2025');
     expect(s.switching).toBe(false);
+    expect(s.manageable).toBe(true);
     expect(s.lastSwitch).toEqual({ n: 3, from: '2025', to: '2026', archivePath: '2025', at: 1_790_000_000_000, undone: false, undoneAt: null });
   });
 
-  it('reads an older answer without the new items as none', () => {
+  it('reads an older answer without the new items as none, from an editor’s server that cannot be managed from here', () => {
+    // WebGenEngine before the ways of managing (8043c0d): its list has no `switching`.
     const s = siteEditionsStateOf({ ok: true, editions: [{ id: '2026', label: 'x', state: 'live', url: null }] });
-    expect(s).toEqual({ editions: [{ id: '2026', label: 'x', state: 'live', url: null, createdAt: null, switchedAt: null, archivePath: null }], switching: false, lastSwitch: null });
-    expect(siteEditionsStateOf(null)).toEqual({ editions: [], switching: false, lastSwitch: null });
+    expect(s).toEqual({ editions: [{ id: '2026', label: 'x', state: 'live', url: null, createdAt: null, switchedAt: null, archivePath: null }], manageable: false, switching: false, lastSwitch: null });
+    expect(siteEditionsStateOf(null)).toEqual({ editions: [], manageable: false, switching: false, lastSwitch: null });
+    expect(siteEditionsStateOf({ ok: true, editions: [], switching: 'no' }).manageable).toBe(false);
+    expect(siteEditionsStateOf({ ok: true, editions: [], switching: true, lastSwitch: null }).manageable).toBe(true);
     expect(siteEditionsStateOf({ ...LIST, lastSwitch: { n: 'x', from: '2025', to: '2026' } }).lastSwitch).toBeNull();
   });
 });
