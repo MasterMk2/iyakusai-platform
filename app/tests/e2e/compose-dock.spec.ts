@@ -229,6 +229,43 @@ test('破棄 removes the mail and its draft at once, with 元に戻す; opening 
   await expect(list.getByText('一つ目', { exact: true })).toBeVisible();
 });
 
+test('a draft sent or discarded elsewhere is kept again as a new draft with a new send token', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const { drafts, sent } = await mailbox(page);
+  await page.goto('/#/all');
+  await page.getByRole('button', { name: 'メールを送信' }).click();
+  const compose = page.getByRole('region', { name: '新しいメール' });
+  await compose.getByLabel('宛先', { exact: true }).fill('取引先 1 様 <sender1@partner.example>');
+  await compose.getByLabel('件名').fill('二つの画面');
+  await expect(page.getByTestId('compose-dock-state')).toHaveText(/^下書き保存/);
+  const first = drafts.drafts.get('md_0000000000000001')!.content.clientToken;
+  // Another tab sent it (its draft went with the send).
+  drafts.drafts.delete('md_0000000000000001');
+  await compose.getByLabel('件名').fill('二つの画面（続き）');
+  await expect(page.getByTestId('compose-dock-renewed')).toContainText('新しい下書きとして残しました');
+  await expect.poll(() => drafts.calls).toEqual(['POST', 'PUT md_0000000000000001 v1', 'POST']);
+  const second = drafts.drafts.get('md_0000000000000002')!.content.clientToken;
+  expect(second).not.toBe(first);
+  // Sent from here: a new mail, with the new token.
+  await compose.getByRole('button', { name: '送信内容を確認' }).click();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByRole('button', { name: '送信する' }).click();
+  await expect(page.getByTestId('dock-notice')).toContainText('送信しました。');
+  expect(sent[0]!.clientToken).toBe(second);
+});
+
+test('a window opened to someone and closed untouched keeps no draft; the keyboard goes back to メールを送信', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const { drafts } = await mailbox(page);
+  await page.goto('/#/all');
+  await page.getByRole('button', { name: 'メールを送信' }).click();
+  await expect(page.getByRole('region', { name: '新しいメール' }).getByLabel('宛先', { exact: true })).toBeFocused();
+  await page.getByTestId('compose-dock-close').click();
+  await expect(page.getByTestId('compose-dock')).toHaveCount(0);
+  await expect(page.getByTestId('compose-new')).toBeFocused();
+  expect(drafts.calls).toEqual([]);
+});
+
 test('a draft saved elsewhere first says so, and can be saved over on purpose', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   const { drafts } = await mailbox(page);

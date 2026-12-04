@@ -693,14 +693,17 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
       if (message === undefined) throw new DomainError('validation', '送信データ（message）がありません。');
       return { message, files };
     };
-    const approvalDeps: ApprovalRouteDeps | null = approvals ? { approvals, reader, parse: deps.parse, now, readForm } : null;
-    if (approvalDeps) registerApprovalRoutes(app, approvalDeps);
     // Drafts (2026-12-04): their own file beside mail.sqlite3; without it the compose window keeps the text in memory.
     const drafts = openMailDrafts(rt.config.dataDir);
     if (drafts) {
       app.addHook('onClose', async () => drafts.close());
       registerMailDraftRoutes(app, { drafts, reader, fromChoices, mailboxName: (id) => rt.addresses.mailboxes.find((m) => m.id === id)?.name ?? null, parse: deps.parse, clock: deps.clock });
     }
+    // A mail sent or asked for takes its draft (the same send token) with it: a draft left after a send could be
+    // changed and "sent" again with that token, which only answers the first send.
+    const sentDraft = (user: User, clientToken: string) => drafts?.deleteByToken(user.id, clientToken);
+    const approvalDeps: ApprovalRouteDeps | null = approvals ? { approvals, reader, parse: deps.parse, now, readForm, onAsked: sentDraft } : null;
+    if (approvalDeps) registerApprovalRoutes(app, approvalDeps);
     void app.register(async (scope) => {
       await scope.register(multipart, {
         limits: { fileSize: sendConfig.maxAttachmentBytes, files: MAIL_ATTACHMENTS_MAX, fields: 1, fieldSize: 512 * 1024, parts: MAIL_ATTACHMENTS_MAX + 1 },
@@ -709,7 +712,10 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
       scope.post('/api/mail/send', { bodyLimit }, async (request) => {
         const user = reader(request, true);
         const { message, files } = await readForm(request);
-        return sender.sendMail(user, deps.parse(sendBody, message), files, new Date(now()));
+        const body = deps.parse(sendBody, message);
+        const result = await sender.sendMail(user, body, files, new Date(now()));
+        sentDraft(user, body.clientToken);
+        return result;
       });
       if (approvalDeps) registerApprovalFormRoutes(scope, approvalDeps, bodyLimit);
     });

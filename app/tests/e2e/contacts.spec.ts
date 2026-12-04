@@ -150,9 +150,10 @@ test('from home: search, open a contact, call and write mail to it', async ({ pa
   await expect(page).toHaveURL(/#\/contacts\?c=/);
   const compose = page.getByRole('region', { name: '新しいメール' });
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('合成 一郎 <ichiro@partner.example>');
-  // Closing keeps it as a draft; the next new mail starts empty.
+  // Closed without writing anything: nothing is kept as a draft, and the next new mail starts empty.
   await page.getByTestId('compose-dock-close').click();
-  await expect(page.getByTestId('dock-notice')).toContainText('下書きに保存しました。');
+  await expect(page.getByTestId('compose-dock')).toHaveCount(0);
+  await expect(page.getByTestId('dock-notice')).toHaveCount(0);
   await page.goto('/#/all');
   await page.getByTestId('compose-new-list').click();
   await expect(page.getByRole('region', { name: '新しいメール' }).getByLabel('宛先', { exact: true })).toHaveValue('');

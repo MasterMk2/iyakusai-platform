@@ -23,9 +23,10 @@ import { COLLECTOR, DOMAIN, OUTSIDE, testMailboxConfig } from './helpers.js';
 const ARCHIVE = `archive@${DOMAIN}`;
 const SEND = { smtpHost: 'smtp.example.invalid', smtpPort: 465, smtpUser: COLLECTOR, smtpPasswordFile: '/not/read/in/tests', fromName: '合成 医学薬学祭実行委員会', mailboxes: ['contact', 'sponsorship'] };
 const ORIGIN = `http://${TEST_HOST}`;
-const noTransport: MailTransport = {
-  async send() {
-    throw new Error('drafts never send');
+const sent: Buffer[] = [];
+const recording: MailTransport = {
+  async send(_envelope, raw) {
+    sent.push(raw);
   },
 };
 
@@ -47,7 +48,7 @@ async function build(changes: Record<string, unknown> = {}) {
     clock: () => new Date(ctx.clock.now).toISOString(),
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), publicOrigin: null, publicHost: null, trustedProxies: new Set() },
-    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: noTransport },
+    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording },
   });
 }
 
@@ -55,6 +56,7 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-mail-drafts-'));
   writeFileSync(path.join(dir, 'names.json'), JSON.stringify({ version: 1, names: { [CHAIR]: '合成 委員長', [MEMBER]: '合成 太郎', [OTHER]: '合成 花子' } }));
   ctx = setup();
+  sent.length = 0;
 });
 afterEach(async () => {
   await app?.close();
@@ -118,8 +120,40 @@ async function people() {
   return { chair, member, other };
 }
 
+/** multipart/form-data as the browser's FormData sends it (no files). */
+function form(message: unknown): { payload: Buffer; contentType: string } {
+  const boundary = `----form${randomBytes(8).toString('hex')}`;
+  const text = `--${boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n${JSON.stringify(message)}\r\n--${boundary}--\r\n`;
+  return { payload: Buffer.from(text, 'utf8'), contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+async function post(url: string, cookie: string, message: unknown) {
+  const { payload, contentType } = form(message);
+  const res = await app.inject({ method: 'POST', url, headers: { host: TEST_HOST, origin: ORIGIN, 'x-smm-csrf': '1', 'content-type': contentType, cookie }, payload });
+  return { status: res.statusCode, json: res.json() as Record<string, unknown> };
+}
+
 describe('mail drafts', () => {
   beforeEach(() => build());
+
+  it('a mail sent or asked for takes its draft (the same send token) with it, and only that one', async () => {
+    const { chair, member } = await people();
+    // The chair reviews contact@: the member (no send grant there) writes mail from it that waits for an approval.
+    expect((await call('PUT', '/api/mail/admin/access', { cookie: chair.cookie, body: { userId: chair.id, mailboxId: 'contact', review: true } })).status).toBe(200);
+    const keep = await call('POST', '/api/mail/drafts', { cookie: member.cookie, body: { content: content({ subject: '残る下書き' }) } });
+    const toSend = content({ subject: '送る下書き' });
+    await call('POST', '/api/mail/drafts', { cookie: member.cookie, body: { content: toSend } });
+    const toAsk = content({ mailboxId: 'contact', subject: '依頼する下書き' });
+    expect((await call('POST', '/api/mail/drafts', { cookie: member.cookie, body: { content: toAsk } })).status).toBe(201);
+
+    const message = (c: MailDraftContent) => ({ clientToken: c.clientToken, mailboxId: c.mailboxId, to: [c.to], cc: [], bcc: [], subject: c.subject, body: c.body, replyToReceiptId: null, markThreadDone: false });
+    const sendRes = await post('/api/mail/send', member.cookie, message(toSend));
+    expect(sendRes.json).toMatchObject({ status: 'sent' });
+    expect(sent).toHaveLength(1);
+    expect((await call('GET', '/api/mail/drafts', { cookie: member.cookie })).json.drafts.map((d: { subject: string }) => d.subject).sort()).toEqual(['依頼する下書き', '残る下書き']);
+    expect((await post('/api/mail/approvals', member.cookie, { ...message(toAsk), note: '' })).status).toBe(201);
+    expect((await call('GET', '/api/mail/drafts', { cookie: member.cookie })).json.drafts.map((d: { id: string }) => d.id)).toEqual([keep.json.id]);
+  });
 
   it('keeps a draft for its author: create, list, read, save with the version, delete', async () => {
     const { chair: me } = await people();

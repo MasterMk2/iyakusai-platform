@@ -18,6 +18,8 @@ export interface ApprovalRouteDeps {
   now: () => number;
   /** The "message" part and the files of a multipart send form (routes.ts). */
   readForm: (request: FastifyRequest) => Promise<{ message: unknown; files: OutgoingAttachment[] }>;
+  /** A request was made or made again with this send token (its draft goes, 2026-12-04). */
+  onAsked?: (user: User, clientToken: string) => void;
 }
 
 const requestParams = z.strictObject({ id: z.string().regex(/^ar_[0-9a-f]{16}$/) });
@@ -99,13 +101,19 @@ export function registerApprovalFormRoutes(scope: FastifyInstance, deps: Approva
   scope.post('/api/mail/approvals', { bodyLimit }, async (request, reply) => {
     const user = reader(request, true);
     const { message, files } = await deps.readForm(request);
-    return reply.code(201).send(approvals.submit(user, parse(submitBody, message), files, new Date(deps.now())));
+    const body = parse(submitBody, message);
+    const detail = approvals.submit(user, body, files, new Date(deps.now()));
+    deps.onAsked?.(user, body.clientToken);
+    return reply.code(201).send(detail);
   });
 
   scope.put('/api/mail/approvals/:id', { bodyLimit }, async (request) => {
     const user = reader(request, true);
     const { id } = parse(requestParams, request.params);
     const { message, files } = await deps.readForm(request);
-    return approvals.resubmit(user, id, parse(submitBody, message), files, new Date(deps.now()));
+    const body = parse(submitBody, message);
+    const detail = approvals.resubmit(user, id, body, files, new Date(deps.now()));
+    deps.onAsked?.(user, body.clientToken);
+    return detail;
   });
 }

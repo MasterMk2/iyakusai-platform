@@ -117,6 +117,14 @@ export class MailDraftStore {
     }
   }
 
+  /** The author's drafts with this send token (the mail was sent or an approval asked for). */
+  deleteByToken(authorId: string, clientToken: string): number {
+    const rows = this.db.prepare('SELECT id, content_json FROM drafts WHERE author_id=?').all(authorId) as { id: string; content_json: string }[];
+    const ids = rows.filter((r) => (JSON.parse(r.content_json) as MailDraftContent).clientToken === clientToken).map((r) => r.id);
+    for (const id of ids) this.db.prepare('DELETE FROM drafts WHERE id=? AND author_id=?').run(id, authorId);
+    return ids.length;
+  }
+
   delete(authorId: string, id: string): boolean {
     return Number(this.db.prepare('DELETE FROM drafts WHERE id=? AND author_id=?').run(id, authorId).changes) > 0;
   }

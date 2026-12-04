@@ -1928,7 +1928,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .compose-dock-title { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-start; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--navy); font-size: 15px; font-weight: 700; text-align: left; }
 .compose-dock-title:hover:not(:disabled) { background: transparent; color: var(--navy); border: 0; }
 .compose-dock-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compose-dock-state { flex: none; font-size: 13px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.compose-dock-state { flex: none; font-size: 13px; font-weight: 400; color: var(--ink); white-space: nowrap; }
 .compose-dock-icon { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--navy); }
 .compose-dock-icon:hover:not(:disabled) { background: var(--hover-strong); color: var(--navy); border: 0; }
 .compose-dock-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 16px; }
@@ -1951,7 +1951,8 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
    about 410px or more of the mail still beside the window (470px at 1920px); narrower, the window sits over the list
    column instead (at the bottom right it would hide the mail being answered). The list comes back by folding it. */
 @media (min-width: 1200px) and (max-width: 1859px) {
-  .app:has(> .mail-ui) ~ .compose-dock:not(.is-max) { right: auto; left: 264px; width: 480px; }
+  /* The layout is at most 1680px wide and centred: the list column starts 264px into it. */
+  .app:has(> .mail-ui) ~ .compose-dock:not(.is-max) { right: auto; left: max(264px, calc((100% - 1680px) / 2 + 264px)); width: 480px; }
 }
 @media (min-width: 901px) and (max-width: 1199px) {
   .app:has(> .mail-ui) ~ .compose-dock:not(.is-max) { right: auto; left: 12px; width: 420px; }

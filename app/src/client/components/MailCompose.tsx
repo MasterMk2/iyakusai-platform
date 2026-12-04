@@ -174,6 +174,10 @@ export function MailCompose({
   const ccInput = useRef<HTMLTextAreaElement>(null);
   // One token per message: a second press after a lost answer gets the first result.
   const token = useRef(clientToken ?? crypto.randomUUID().replace(/-/g, ''));
+  // The compose window gives a new token when its draft was sent or discarded elsewhere (2026-12-04).
+  useEffect(() => {
+    if (clientToken) token.current = clientToken;
+  }, [clientToken]);
   const sending = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   // The compose window keeps what is written as a draft: it hears of every change (its callback is stable).

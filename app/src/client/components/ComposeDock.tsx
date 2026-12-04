@@ -61,6 +61,8 @@ interface Session {
   note: string | undefined;
   /** The files attached when the draft was saved (not kept): said so they can be attached again. */
   savedFiles: { filename: string; size: number }[];
+  /** Kept as a draft even before it is changed (元に戻す after 破棄); otherwise an untouched window keeps nothing. */
+  keepAsIs?: boolean;
 }
 
 type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'error'; text: string } | { kind: 'conflict'; version: number } | { kind: 'off' };
@@ -77,7 +79,7 @@ const newToken = () => crypto.randomUUID().replace(/-/g, '');
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
-function contentOf(snap: ComposeSnapshot, s: Session): MailDraftContent {
+function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftContent {
   return {
     mailboxId: snap.draft.mailboxId,
     to: snap.draft.to,
@@ -89,7 +91,7 @@ function contentOf(snap: ComposeSnapshot, s: Session): MailDraftContent {
     replyDue: snap.replyDue,
     dueSentence: snap.dueSentence,
     note: snap.note,
-    clientToken: s.token,
+    clientToken: token,
     // Until a file is attached again, the names saved before stay as the reminder.
     attachments: (snap.files.length > 0 ? snap.files : s.savedFiles).slice(0, 10),
   };
@@ -112,6 +114,16 @@ function fromContent(options: MailSendOptions, c: MailDraftContent): Omit<Sessio
   return { initial, token: c.clientToken, botDraft: true, resubmit: null, replyDue: c.replyDue, dueSentence: c.dueSentence, note: c.note, savedFiles: c.attachments };
 }
 
+/** After the window closes, the keyboard goes back to the 「メールを送信」 it came from, when it is on the screen. */
+function focusComposeButton(): void {
+  window.requestAnimationFrame(() => {
+    const buttons = document.querySelectorAll<HTMLElement>('[data-testid="compose-new"], [data-testid="compose-new-list"]');
+    Array.from(buttons)
+      .find((b) => b.offsetParent !== null)
+      ?.focus();
+  });
+}
+
 /** Nothing written yet: only the signature the form starts with. */
 function isEmpty(snap: ComposeSnapshot | null, s: Session): boolean {
   if (!snap) return true;
@@ -132,6 +144,10 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [draftsTick, setDraftsTick] = useState(0);
   const [draftId, setDraftId] = useState<string | null>(null);
+  // The send token of the mail being written: a new one when its draft was sent or discarded elsewhere.
+  const [token, setToken] = useState('');
+  const tokenRef = useRef('');
+  const [renewed, setRenewed] = useState(false);
   const keyRef = useRef(0);
   const snapshot = useRef<ComposeSnapshot | null>(null);
   // What the form held when it opened (its first report): a returned request left unchanged needs no question.
@@ -174,6 +190,9 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     sessionRef.current = s;
     snapshot.current = null;
     startJson.current = null;
+    tokenRef.current = s.token;
+    setToken(s.token);
+    setRenewed(false);
     savedJson.current = saved?.json ?? null;
     setDraft(saved?.id ?? null, saved?.version ?? null);
     setSave(saved ? { kind: 'idle' } : supported.current === false && !s.resubmit ? { kind: 'off' } : { kind: 'idle' });
@@ -207,10 +226,10 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     const snap = snapshot.current;
     if (!s || !snap || s.resubmit) return false;
     if (supported.current === false) return false;
-    const content = contentOf(snap, s);
-    const json = JSON.stringify(content);
+    let content = contentOf(snap, s, tokenRef.current);
+    let json = JSON.stringify(content);
     if (json === savedJson.current) return true;
-    if (!draftIdRef.current && isEmpty(snap, s)) return true;
+    if (!draftIdRef.current && (isEmpty(snap, s) || (json === startJson.current && !s.keepAsIs))) return true;
     const run = (async () => {
       setSave({ kind: 'saving' });
       const firstSave = !draftIdRef.current;
@@ -220,8 +239,14 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
           try {
             saved = await api<MailDraftView>('PUT', `/api/mail/drafts/${draftIdRef.current}`, { expectedVersion: version.current, content });
           } catch (err) {
-            // Deleted elsewhere (another tab): kept again as a new draft.
             if (!(err instanceof ApiFailure && err.status === 404)) throw err;
+            // Sent or discarded elsewhere (another tab or device): kept again as a new draft with a new send token,
+            // so sending it is a new mail (the old token only answers the first send).
+            tokenRef.current = newToken();
+            setToken(tokenRef.current);
+            setRenewed(true);
+            content = contentOf(snap, s, tokenRef.current);
+            json = JSON.stringify(content);
             saved = await api<MailDraftView>('POST', '/api/mail/drafts', { content });
           }
         } else {
@@ -261,12 +286,12 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const onSnapshot = useCallback(
     (snap: ComposeSnapshot) => {
       snapshot.current = snap;
-      if (startJson.current === null && sessionRef.current) startJson.current = JSON.stringify(contentOf(snap, sessionRef.current));
+      if (startJson.current === null && sessionRef.current) startJson.current = JSON.stringify(contentOf(snap, sessionRef.current, tokenRef.current));
       setSubject(snap.draft.subject);
       setHasFiles(snap.files.length > 0);
       const s = sessionRef.current;
       if (!s || s.resubmit || supported.current === false) return;
-      if (JSON.stringify(contentOf(snap, s)) === savedJson.current) return;
+      if (JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current) return;
       stopTimer();
       timer.current = window.setTimeout(() => void saveNow(), SAVE_AFTER_MS);
     },
@@ -280,8 +305,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const makeRoom = useCallback(async (): Promise<boolean> => {
     const s = sessionRef.current;
     if (!s) return true;
-    const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s)) === startJson.current;
-    if ((!draftIdRef.current && isEmpty(snapshot.current, s)) || (s.resubmit && unchanged)) {
+    const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s, tokenRef.current)) === startJson.current;
+    if ((!draftIdRef.current && (isEmpty(snapshot.current, s) || (unchanged && !s.keepAsIs))) || (s.resubmit && unchanged)) {
       end();
       return true;
     }
@@ -364,20 +389,26 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     if (!s) return;
     if (s.resubmit) {
       end();
+      focusComposeButton();
       return;
     }
-    if (!draftIdRef.current && isEmpty(snapshot.current, s)) {
+    // Nothing written, or opened (to a contact, from a Bot draft) and left as it was: nothing is kept.
+    const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s, tokenRef.current)) === startJson.current;
+    if (!draftIdRef.current && (isEmpty(snapshot.current, s) || (unchanged && !s.keepAsIs))) {
       end();
+      focusComposeButton();
       return;
     }
     if (await saveNow()) {
       const files = snapshot.current?.files.length ?? 0;
       end();
+      focusComposeButton();
       notify({ text: `下書きに保存しました。${files > 0 ? '添付ファイルは下書きに残りません。' : ''}` });
       return;
     }
     if (!window.confirm('下書きを保存できませんでした。閉じると、書いた内容は消えます。閉じますか？')) return;
     end();
+    focusComposeButton();
   }, [end, notify, saveNow]);
 
   /** 元に戻す after 破棄: the mail opens again with what it held (kept as a new draft; files are attached again). */
@@ -388,7 +419,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
         if (!options) return;
         if (!(await makeRoom())) return;
         keyRef.current += 1;
-        begin({ key: keyRef.current, ...fromContent(options, content) }, null);
+        begin({ key: keyRef.current, ...fromContent(options, content), keepAsIs: true }, null);
       })();
     },
     [begin, makeRoom],
@@ -407,7 +438,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     const id = draftIdRef.current;
     const snap = snapshot.current;
     const written = !!id || !isEmpty(snap, s);
-    const content = snap ? contentOf(snap, s) : null;
+    const content = snap ? contentOf(snap, s, tokenRef.current) : null;
     if (id) {
       try {
         await api('DELETE', `/api/mail/drafts/${id}`);
@@ -421,6 +452,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       setDraftsTick((n) => n + 1);
     }
     end();
+    focusComposeButton();
     if (written && content) notify({ text: 'メールを破棄しました。', action: { label: '元に戻す', run: () => reopen(content) } });
   }, [end, notify, reopen]);
 
@@ -431,6 +463,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       while (inflight.current) await inflight.current;
       const id = draftIdRef.current;
       end();
+      focusComposeButton();
       let left = false;
       if (id) {
         try {
@@ -470,7 +503,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       const s = sessionRef.current;
       const snap = snapshot.current;
       if (!s || isEmpty(snap, s)) return;
-      const kept = !s.resubmit && supported.current !== false && !inflight.current && timer.current === null && snap && JSON.stringify(contentOf(snap, s)) === savedJson.current;
+      const kept = !s.resubmit && supported.current !== false && !inflight.current && timer.current === null && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current;
       if (kept) return;
       event.preventDefault();
       event.returnValue = '';
@@ -555,6 +588,11 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
                 </button>
               </p>
             )}
+            {renewed && (
+              <p className="status info" role="status" data-testid="compose-dock-renewed">
+                この下書きは、別の画面か端末で送信されたか破棄されたため、新しい下書きとして残しました。送ると新しいメールとして送られます。
+              </p>
+            )}
             {save.kind === 'off' && (
               <p className="status warning" role="status" data-testid="compose-dock-off">
                 このサーバーでは下書きを保存できません。閉じると、書いた内容は消えます。
@@ -572,7 +610,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               options={options}
               initial={session.initial}
               mode={session.resubmit ? session.resubmit.mode : 'new'}
-              clientToken={session.token}
+              clientToken={token || session.token}
               initialReplyDue={session.replyDue}
               {...(session.dueSentence !== undefined ? { initialDueSentence: session.dueSentence } : {})}
               {...(session.note !== undefined ? { initialNote: session.note } : {})}
