@@ -333,6 +333,31 @@ async function main(): Promise<void> {
     manifest.files['mailbox/bulletin.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
   }
 
+  // 部署の割り振り (2026-12-04): assignments.sqlite3 next to bulletin.sqlite3 (the units, each member's place and
+  // position, and their history).
+  const assignmentsDb = path.join(data, 'mailbox', 'assignments.sqlite3');
+  if (existsSync(assignmentsDb)) {
+    const dest = path.join(target, 'mailbox', 'assignments.sqlite3');
+    mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const source = new DatabaseSync(assignmentsDb, { readOnly: true });
+    try {
+      await backup(source, dest);
+    } finally {
+      source.close();
+    }
+    const copy = new DatabaseSync(dest, { readOnly: true });
+    try {
+      const check = copy.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
+      if (check.integrity_check !== 'ok') throw new Error('部署の割り振りの複製の整合性を確認できませんでした。');
+      for (const table of ['units', 'members', 'positions', 'holders', 'history']) {
+        manifest.counts[`assignments.${table}`] = Number((copy.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
+      }
+    } finally {
+      copy.close();
+    }
+    manifest.files['mailbox/assignments.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
+  }
+
   // パスワード帳 (2026-11-23): vault.sqlite3 next to mail.sqlite3 — the sealed entries, who opens each section and the
   // record. Copied as it is: the entries stay encrypted, and the key (vault.json's key file, in the configuration
   // folder) is never part of this backup.
