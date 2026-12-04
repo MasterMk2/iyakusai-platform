@@ -59,3 +59,6 @@ export {
   type YearCheck,
   type YearMoneyRow,
 } from './read.js';
+// The conversion of old journals (P1): the switch and 弥生's import (P1y) plan with these; they read and write nothing.
+export { compareCategoryTotals, compareDailyBalances, dayBefore, newMoneyChanges, oldMoneyChanges, planConversion, subsetSum, summarizePlan } from './convert.js';
+export { conversionSourceOf, type ConversionSource } from './convert-source.js';
