@@ -455,7 +455,7 @@ def _rental_line(i: dict) -> str:
 # ---------------------------------------------------------------------------
 # 受信箱
 
-MAIL_STATUS_LABELS = {"unhandled": "未対応", "in_progress": "対応中", "on_hold": "保留", "done": "完了"}
+MAIL_STATUS_LABELS = {"unhandled": "未対応", "in_progress": "対応中", "on_hold": "保留", "done": "完了", "not_needed": "対応不要"}
 
 
 def render_mailbox(mailbox: dict, generated_at: str, now: datetime, interval_min: int,
