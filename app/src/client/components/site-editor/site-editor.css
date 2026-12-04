@@ -6,6 +6,10 @@
 .site-title { margin: 0; font-size: 20px; }
 .site-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .site-head-actions .button { min-height: 44px; display: inline-flex; align-items: center; }
+/* Which edition of the site the tab works on (2026-12-04): this year's, next year's being prepared, a past one. */
+.site-editions .filter-chip { min-height: 44px; padding: 4px 14px; }
+.site-editions .filter-chip[aria-pressed='true'] .option-count { color: var(--on-fill-muted); }
+.site-edition-note { margin: 0; }
 
 .site-posts h3 { margin: 4px 0 6px; display: flex; align-items: baseline; gap: 10px; }
 .site-count { color: var(--muted); font-size: 14px; font-weight: 400; }
