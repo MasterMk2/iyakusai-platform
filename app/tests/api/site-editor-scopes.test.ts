@@ -49,6 +49,8 @@ const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => 
     if (listFails) return json({ wge: 1, ok: false }, 500);
     return json(p === '/api/pages' ? pagesList : deletedList);
   }
+  // Next year's edition (2026-12-04): its own list, where "about" is a post.
+  if (p === '/e/2027/api/pages') return json({ wge: 1, ok: true, pages: [{ id: 'about', kind: 'post', date: '2027-01-10' }], sitePages: [{ id: 'top', kind: 'page', path: '' }], parts: [] });
   return json({ wge: 1, ok: true });
 }) as typeof fetch;
 
@@ -240,6 +242,18 @@ describe('posts and the site\'s pages', () => {
     expect(res.status).toBe(502);
     expect(res.json).toMatchObject({ wge: 1, ok: false, reason: 'unavailable' });
     expect(seen.map((s) => s.path)).toEqual(['/api/pages']);
+  });
+
+  it("asks the page's own edition's list (2026-12-04): a page of next year's site by next year's list", async () => {
+    // In the live site "about" is a site's page; in the edition 2027 it is a post.
+    expect((await post(PLANNER, '/site-editor/e/2027/api/pages/about/draft')).status).toBe(403);
+    expect((await post(WRITER, '/site-editor/e/2027/api/pages/about/draft')).status).toBe(200);
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(['GET /e/2027/api/pages', 'GET /e/2027/api/pages', 'POST /e/2027/api/pages/about/draft']);
+    // The same rule as the live site's: the site's pages' own publishers publish next year's pages too.
+    seen = [];
+    expect((await post(PLANNER, '/site-editor/e/2027/api/pages/top/publish')).status).toBe(200);
+    expect((await post(WRITER, '/site-editor/e/2027/api/pages/top/publish')).status).toBe(403);
+    expect(seen.map((s) => s.path)).toEqual(['/e/2027/api/pages/top/publish']);
   });
 
   it('tells posts from pages in the other forms of the editor\'s server too', async () => {

@@ -33,6 +33,9 @@ import { canEditAnything, candidateScopes, kindInList, kindOfNew, ruleRights, sc
 // Who may write and publish is chosen by the access administrators (GET/PUT /api/site-editor/access, access.ts), for the
 // whole site and, since 2026-11-30, for some kinds of things of their own (scopes.ts): a page's paths then need the
 // right in its kind; the other paths (the editor's files, the lists, pictures) need the writing right somewhere.
+// Editions (2026-12-04, WebGenEngine's editions.md): every path above may also be under /e/<id>, the same path of one
+// edition of the site (next year's beside this year's), signed with it; the rights are the same in every edition.
+// GET /site-editor/api/editions lists them for the tab.
 
 export interface SiteEditorRuntime {
   config: SiteEditorConfig;
@@ -62,6 +65,10 @@ export interface SiteEditorRouteDeps {
 type Kind = 'page' | 'file' | 'api';
 
 const PAGE_ID = '[a-z0-9][a-z0-9-]{0,63}';
+// An edition of the site (2026-12-04, WebGenEngine's editions.md §1, §6): a whole site the editor's server keeps beside
+// the live one (next year's). Its paths are the same under /e/<id>; without it they are the live edition's, as before.
+const EDITION_ID = '[a-z0-9][a-z0-9-]{0,63}';
+const E = `(?:/e/${EDITION_ID})?`;
 // A plugin's id, as WebGenEngine's Plugins::ID.
 const PLUGIN_ID = '[a-z][a-z0-9-]{0,31}';
 const FILE = '(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.(?:html|mjs|js|css|json|txt|svg)';
@@ -69,21 +76,26 @@ const P = SITE_EDITOR_PREFIX;
 // The first match wins: the editor's pages before the files. Every path needs the writing right; `need` adds the
 // publishing right, or being an access administrator. A path with a page's id (`page`) needs them in the page's kind.
 const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'publish' | 'manage'; page?: true }[] = [
-  { method: 'GET', pattern: new RegExp(`^${P}/editor/(?:index\\.html|posts\\.html)?$`), kind: 'page' },
-  { method: 'GET', pattern: new RegExp(`^${P}/(?:editor|source)/${FILE}$`), kind: 'file' },
+  { method: 'GET', pattern: new RegExp(`^${P}${E}/editor/(?:index\\.html|posts\\.html)?$`), kind: 'page' },
+  { method: 'GET', pattern: new RegExp(`^${P}${E}/(?:editor|source)/${FILE}$`), kind: 'file' },
   // The pictures of the pages, for the editor's preview (WebGenEngine's blog.md): images only, never SVG.
-  { method: 'GET', pattern: new RegExp(`^${P}/media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)$`), kind: 'file' },
-  { method: 'GET', pattern: new RegExp(`^${P}/api/(?:ping|pages|deleted-pages)$`), kind: 'api' },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:load|draft|meta|delete|restore)$`), kind: 'api', page: true },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/media$`), kind: 'api' },
-  { method: 'GET', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/versions(?:/\\d{1,9})?$`), kind: 'api', page: true },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/pages/${PAGE_ID}/(?:publish|undo-publish)$`), kind: 'api', need: 'publish', page: true },
+  { method: 'GET', pattern: new RegExp(`^${P}${E}/media/[0-9a-f]{16}\\.(?:jpg|png|gif|webp)$`), kind: 'file' },
+  { method: 'GET', pattern: new RegExp(`^${P}${E}/api/(?:ping|pages|deleted-pages)$`), kind: 'api' },
+  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/pages/${PAGE_ID}/(?:load|draft|meta|delete|restore)$`), kind: 'api', page: true },
+  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/media$`), kind: 'api' },
+  { method: 'GET', pattern: new RegExp(`^${P}${E}/api/pages/${PAGE_ID}/versions(?:/\\d{1,9})?$`), kind: 'api', page: true },
+  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/pages/${PAGE_ID}/(?:publish|undo-publish)$`), kind: 'api', need: 'publish', page: true },
   // The site's plugins (WebGenEngine's plugins.md §3.1): the list, and turning one on or off.
-  { method: 'GET', pattern: new RegExp(`^${P}/api/plugins$`), kind: 'api', need: 'manage' },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/plugins/${PLUGIN_ID}/(?:enable|disable)$`), kind: 'api', need: 'manage' },
+  { method: 'GET', pattern: new RegExp(`^${P}${E}/api/plugins$`), kind: 'api', need: 'manage' },
+  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/plugins/${PLUGIN_ID}/(?:enable|disable)$`), kind: 'api', need: 'manage' },
+  // The editions (WebGenEngine's editions.md §6): which there are, for the tab to choose one. The editor's server's, never
+  // an edition's (no /e/<id>); 404 from a server without them.
+  { method: 'GET', pattern: new RegExp(`^${P}/api/editions$`), kind: 'api' },
 ];
-// The page and what is done to it, on a path the table above let through with `page`.
-const PAGE_PATH = new RegExp(`^${P}/api/pages/(${PAGE_ID})/([a-z-]+)`);
+// The edition (its /e/<id>, or none), the page and what is done to it, on a path the table above let through with `page`.
+const PAGE_PATH = new RegExp(`^${P}((?:/e/${EDITION_ID})?)/api/pages/(${PAGE_ID})/([a-z-]+)`);
+// An edition's own first address: its editor's list, as /site-editor/ is the live one's.
+const EDITION_HOME = new RegExp(`^${P}/e/(${EDITION_ID})/?$`);
 
 const TYPES = new Map([
   ['text/html', 'text/html; charset=utf-8'],
@@ -245,9 +257,10 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
   /**
    * A post or a site's page, asked of the editor's server: its list of pages (of the deleted pages, to restore one),
    * else, for a page made now, what it is made with. Null when neither tells; 'unavailable' when the list cannot be read.
+   * The list is the page's own edition's ($edition: its /e/<id>, or "" for the live one).
    */
-  const kindOf = async (pageId: string, action: string, body: unknown, actor: string): Promise<'posts' | 'pages' | null | 'unavailable'> => {
-    const path = action === 'restore' ? '/api/deleted-pages' : '/api/pages';
+  const kindOf = async (edition: string, pageId: string, action: string, body: unknown, actor: string): Promise<'posts' | 'pages' | null | 'unavailable'> => {
+    const path = `${edition}${action === 'restore' ? '/api/deleted-pages' : '/api/pages'}`;
     let list: unknown;
     try {
       const res = await send(`${config.upstream}${path}`, {
@@ -281,6 +294,8 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
       handler: async (request, reply) => {
         const raw = request.raw.url ?? '';
         if (request.method === 'GET' && raw === `${P}/`) return reply.redirect(`${P}/editor/posts.html`, 302);
+        const home = request.method === 'GET' ? EDITION_HOME.exec(raw) : null;
+        if (home) return reply.redirect(`${P}/e/${home[1]}/editor/posts.html`, 302);
         const route = ROUTES.find((r) => r.method === request.method && r.pattern.test(raw));
         if (!route) return refuse(reply, raw.startsWith(`${P}/api/`) ? 'api' : 'file', 404, 'not-found', SAID.notFound);
 
@@ -297,10 +312,11 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
         if (page) {
           // In the page's kind (scopes.ts). The kinds a page may be: when they disagree for this person, the editor's
           // list tells which it is (once); when it cannot tell, the person must be let in every one of them.
-          const [, pageId, action] = page as unknown as [string, string, string];
+          // The same rule in every edition (2026-12-04: who may publish next year's site is who may publish this one's).
+          const [, edition, pageId, action] = page as unknown as [string, string, string, string];
           let verdicts = candidateScopes(pageId).map((scope) => verdictIn(access, viewer, scope, route.need === 'publish' ? 'publish' : 'edit'));
           if (verdicts.length > 1 && !settled(verdicts)) {
-            const kind = await kindOf(pageId, action, request.body, viewer.user.id);
+            const kind = await kindOf(edition, pageId, action, request.body, viewer.user.id);
             if (kind === 'unavailable') return refuse(reply, route.kind, 502, 'unavailable', SAID.unavailable);
             if (kind) verdicts = verdicts.filter((v) => v.scope === kind);
           }
