@@ -42,13 +42,16 @@ export function refOfKey(key: string): string {
   return `kh:${createHash('sha256').update(key).digest('hex').slice(0, 32)}`;
 }
 
-function keptOf(r: Record<string, unknown>): KeptKey {
-  let refs: KeyRefs = {};
+function refsOf(json: unknown): KeyRefs {
   try {
-    refs = JSON.parse(String(r.refs_json)) as KeyRefs;
+    return JSON.parse(String(json)) as KeyRefs;
   } catch {
-    refs = {};
+    return {};
   }
+}
+
+function keptOf(r: Record<string, unknown>): KeptKey {
+  const refs = refsOf(r.refs_json);
   return {
     key: String(r.key),
     ref: String(r.ref),
