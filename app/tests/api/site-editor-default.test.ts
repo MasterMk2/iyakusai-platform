@@ -50,6 +50,13 @@ const PATHS: [string, string][] = [
   ['GET', '/site-editor/api/plugins'],
   ['POST', '/site-editor/api/plugins/collection-filter/enable'],
   ['POST', '/site-editor/api/plugins/collection-filter/disable'],
+  // Managing the years' sites and their design (2026-12-05): access administrators only, as the plugins.
+  ['POST', '/site-editor/api/editions'],
+  ['GET', '/site-editor/api/editions/2027/theme'],
+  ['POST', '/site-editor/api/editions/2027/switch'],
+  ['POST', '/site-editor/api/editions/undo-switch'],
+  ['GET', '/site-editor/api/design'],
+  ['POST', '/site-editor/api/design/publish'],
   ['GET', '/site-editor/api/pages/top/load'],
   ['POST', '/site-editor/api/ping'],
   ['GET', '/site-editor/editor/Api.php'],
@@ -146,18 +153,18 @@ describe('the relay without kinds of their own (2026-11-30)', () => {
         expect(row.upstream, where).toEqual([]);
         continue;
       }
-      const publish = /\/(publish|undo-publish)$/.test(row.url);
-      const plugins = row.url.includes('/api/plugins');
+      const manage = /\/api\/(?:plugins|editions|design)/.test(row.url);
+      const publish = !manage && /\/(publish|undo-publish)$/.test(row.url);
       const expected =
-        row.who === '(nobody)' ? 401 : row.who === ADMIN ? 200 : row.who === OUTSIDER || row.who === TEMP ? 403 : plugins ? 403 : publish && row.who === WRITER ? 403 : 200;
+        row.who === '(nobody)' ? 401 : row.who === ADMIN ? 200 : row.who === OUTSIDER || row.who === TEMP ? 403 : manage ? 403 : publish && row.who === WRITER ? 403 : 200;
       expect(row.status, where).toBe(expected);
       // Let through: exactly the request itself, signed with the person. Refused: nothing at all.
       expect(row.upstream, where).toEqual(expected === 200 ? [`${row.method} ${row.url.replace('/site-editor', '')} actor=${row.who}`] : []);
       if (expected === 403 && row.url.includes('/api/')) {
         const said = JSON.parse(row.body).message as string;
         expect(said, where).toBe(
-          plugins && (row.who === WRITER || row.who === PUBLISHER)
-            ? 'プラグインの一覧を開いて有効・無効を切り替えられるのは、権限管理者だけです。必要なときは権限管理者に頼んでください。'
+          manage && (row.who === WRITER || row.who === PUBLISHER)
+            ? '年のサイトの管理（作る・設定・入れ替えなど）、書体のデザイン、プラグインを使えるのは、権限管理者だけです。必要なときは権限管理者に頼んでください。'
             : publish && row.who === WRITER
               ? '公開する権限がありません。公開は、公開の権限を持つ人か権限管理者に頼んでください。書いた内容は下書きとして保存されています。'
               : 'Webサイトを編集する権限がありません。権限管理者に依頼してください。',
