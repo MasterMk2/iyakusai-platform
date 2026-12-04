@@ -39,7 +39,7 @@ function OpenTable({ kind, rows, totalYen, date }: { kind: 'receivable' | 'payab
       {rows.length === 0 ? (
         <p className="hint">{`${date} の終わりの${label}はありません。`}</p>
       ) : (
-        <table className="books-table ledger-rep-stack" data-testid={`ledger-rep-open-${kind}`}>
+        <table className="books-table ledger-rep-stack ledger-rep-open-table" data-testid={`ledger-rep-open-${kind}`}>
           <caption className="sr-only">{`${date} の終わりの${label}`}</caption>
           <thead>
             <tr>
@@ -104,7 +104,7 @@ export function ReportOpenItems({ year }: { year: number }) {
             <section className="books-report" aria-labelledby="rep-prepaid-head">
               <h3 id="rep-prepaid-head">{`前払・前受（${o.prepaid.length} 件）`}</h3>
               <Words kinds={['prepaid', 'deferred']} />
-              <table className="books-table ledger-rep-stack" data-testid="ledger-rep-prepaid">
+              <table className="books-table ledger-rep-stack ledger-rep-open-table" data-testid="ledger-rep-prepaid">
                 <caption className="sr-only">{`${o.date} の終わりの前払・前受`}</caption>
                 <thead>
                   <tr>
@@ -153,12 +153,12 @@ export function ReportBalanceSheet({ year }: { year: number }) {
   );
   const loader = useLoader(load);
   const s = loader.data;
-  const line = (label: string, yen: number, opts: { indent?: boolean; strong?: boolean; testId?: string } = {}) => (
+  const line = (label: string, yen: number, opts: { indent?: true | 2; strong?: boolean; testId?: string } = {}) => (
     <tr key={label} data-testid={opts.testId}>
-      <th scope="row" className={opts.indent ? 'ledger-rep-indent' : ''}>
+      <th scope="row" className={opts.indent === 2 ? 'ledger-rep-indent-2' : opts.indent ? 'ledger-rep-indent' : ''}>
         {opts.strong ? <strong>{label}</strong> : label}
       </th>
-      <Num label="金額" className={opts.indent ? 'ledger-rep-indent' : ''}>
+      <Num label="金額">
         {opts.strong ? <strong>{money(yen)}</strong> : money(yen)}
       </Num>
     </tr>
@@ -175,7 +175,7 @@ export function ReportBalanceSheet({ year }: { year: number }) {
         <>
           <section className="books-report" aria-labelledby="rep-sheet-head">
             <h3 id="rep-sheet-head">{`貸借対照表（${s.date} の終わり）`}</h3>
-            <table className="books-table ledger-rep-stack" data-testid="ledger-rep-sheet-table">
+            <table className="books-table" data-testid="ledger-rep-sheet-table">
               <caption className="sr-only">{`${s.date} の終わりの資産・負債・正味財産`}</caption>
               <thead>
                 <tr>
@@ -186,13 +186,23 @@ export function ReportBalanceSheet({ year }: { year: number }) {
                 </tr>
               </thead>
               <tbody>
-                {line('口座の残高', s.moneyYen)}
-                {s.byAccount.map((a) => line(a.title, a.balanceYen, { indent: true }))}
-                {line('未収', s.receivableYen)}
-                {line('前払', s.prepaidYen)}
+                <tr className="ledger-rep-group">
+                  <th scope="rowgroup" colSpan={2}>
+                    資産
+                  </th>
+                </tr>
+                {line('口座の残高', s.moneyYen, { indent: true })}
+                {s.byAccount.map((a) => line(a.title, a.balanceYen, { indent: 2 }))}
+                {line('未収', s.receivableYen, { indent: true })}
+                {line('前払', s.prepaidYen, { indent: true })}
                 {line('資産の合計', s.assetsYen, { strong: true, testId: 'ledger-rep-assets' })}
-                {line('未払', s.payableYen)}
-                {line('前受', s.deferredYen)}
+                <tr className="ledger-rep-group">
+                  <th scope="rowgroup" colSpan={2}>
+                    負債
+                  </th>
+                </tr>
+                {line('未払', s.payableYen, { indent: true })}
+                {line('前受', s.deferredYen, { indent: true })}
                 {line('負債の合計', s.liabilitiesYen, { strong: true, testId: 'ledger-rep-liabilities' })}
                 {line('正味財産（資産 − 負債）', s.netYen, { strong: true, testId: 'ledger-rep-net' })}
               </tbody>

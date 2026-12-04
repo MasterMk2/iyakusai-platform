@@ -78,9 +78,10 @@ export function CashbookPane({ year }: { year: number }) {
             </thead>
             <tbody>
               <tr data-testid="ledger-rep-cashbook-opening">
-                <td className="cb-date" />
-                <td className="cb-what">
+                <td className="cb-date">
                   <strong>前の残高</strong>
+                </td>
+                <td className="cb-what">
                   <span className="ledger-rep-sub">{`${b.from} の前の日の終わり`}</span>
                 </td>
                 <td className="num cb-change" />

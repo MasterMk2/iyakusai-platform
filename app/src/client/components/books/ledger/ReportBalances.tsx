@@ -48,7 +48,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
             {r.balances.length === 0 ? (
               <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を足してください。</p>
             ) : (
-              <table className="books-table ledger-rep-stack" data-testid="ledger-rep-balances">
+              <table className="books-table" data-testid="ledger-rep-balances">
                 <caption className="sr-only">{`${r.asOf} の終わりの口座ごとの残高`}</caption>
                 <thead>
                   <tr>
@@ -147,7 +147,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
             <section className="books-report">
             <details data-testid="ledger-rep-categories">
               <summary>科目ごとの内訳（取引と、残っている未収・未払）</summary>
-              <table className="books-table ledger-rep-stack">
+              <table className="books-table ledger-rep-stack ledger-rep-cols">
                 <caption className="sr-only">{`${r.fiscalYear}年度の科目ごとの実績の内訳`}</caption>
                 <thead>
                   <tr>
@@ -185,7 +185,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
           <section className="books-report" aria-labelledby="rep-year-head">
             <h3 id="rep-year-head">{`${r.fiscalYear}年度の口座の出入り`}</h3>
             {r.yearMoney.length > 0 && (
-              <table className="books-table ledger-rep-stack" data-testid="ledger-rep-year-money">
+              <table className="books-table ledger-rep-stack ledger-rep-cols ledger-rep-cols-4" data-testid="ledger-rep-year-money">
                 <caption className="sr-only">{`${r.fiscalYear}年度の口座ごとの出入り`}</caption>
                 <thead>
                   <tr>
@@ -229,7 +229,7 @@ function BudgetTable({ kind, rows }: { kind: 'income' | 'expense'; rows: ReportB
   if (rows.length === 0) return null;
   const committed = rows.some((r) => r.committedYen !== 0);
   return (
-    <table className="books-table ledger-rep-stack" data-testid={`ledger-rep-budget-${kind}`}>
+    <table className={`books-table ledger-rep-stack ledger-rep-cols ${committed ? 'ledger-rep-cols-4' : ''}`} data-testid={`ledger-rep-budget-${kind}`}>
       <caption>{kind === 'income' ? '収入' : '支出'}</caption>
       <thead>
         <tr>
