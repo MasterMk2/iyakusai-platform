@@ -41,7 +41,7 @@ export const deadlineSchema = z.union(
   { message: '期限は YYYY-MM-DD 形式の日付か、未設定（null）で指定してください' },
 );
 
-export const statusSchema = z.enum(TASK_STATUSES, { message: '状態は未着手・進行中・保留・完了のいずれかです' });
+export const statusSchema = z.enum(TASK_STATUSES, { message: '状態は未確認・未着手・進行中・保留・完了のいずれかです' });
 export const roleSchema = z.enum(ROLES, { message: '役割は閲覧者・編集者・管理者のいずれかです' });
 
 const requirementShape = Object.fromEntries(REQUIREMENT_FIELDS.map((field) => [field, longTextSchema.optional()])) as Record<

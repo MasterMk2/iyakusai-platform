@@ -344,6 +344,7 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 
 /* Task states: a border of the state's own colour, and 進行中 on a deeper ground than --info-bg, which 未着手 and
    the selected row nearly match. The border replaces 1px of padding so the chip keeps its size. Meanings: ../docs/ui-guidelines.md §4 */
+.chip.task-status-unconfirmed { background: var(--surface); color: var(--amber); border: 1px dashed var(--amber-line); padding: 0 7px; }
 .chip.task-status-todo { background: var(--neutral-bg); color: var(--ink); border: 1px solid var(--field); padding: 0 7px; }
 .chip.task-status-in_progress { background: var(--progress-bg); color: var(--navy); border: 1px solid var(--blue); padding: 0 7px; }
 .chip.task-status-blocked { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-line); padding: 0 7px; }
@@ -1001,6 +1002,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .status-button:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); border-color: var(--field); }
 .status-button[aria-pressed='true'] { font-weight: 700; border-width: 2px; padding: 1px 9px; }
 .status-button.status-unhandled[aria-pressed='true'], .status-button.status-unhandled[aria-pressed='true']:hover { background: var(--red-bg); color: var(--red); border-color: var(--red); }
+.status-button.status-unconfirmed[aria-pressed='true'], .status-button.status-unconfirmed[aria-pressed='true']:hover { background: var(--surface); color: var(--amber); border-color: var(--amber-line); border-style: dashed; }
 .status-button.status-in_progress[aria-pressed='true'], .status-button.status-in_progress[aria-pressed='true']:hover { background: var(--progress-bg); color: var(--navy); border-color: var(--blue); }
 .status-button.status-on_hold[aria-pressed='true'], .status-button.status-on_hold[aria-pressed='true']:hover { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); }
 .status-button.status-done[aria-pressed='true'], .status-button.status-done[aria-pressed='true']:hover { background: var(--green-bg); color: var(--green); border-color: var(--green-line); }

@@ -34,9 +34,9 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .task_domain import (
-    DEPARTMENTS, REQUIREMENT_FIELDS, STATUS_ORDER, TASK_STATUSES, Actor, FieldChange, HistoryEntry, Scope,
+    CREATE_STATUSES, DEPARTMENTS, REQUIREMENT_FIELDS, STATUS_ORDER, TASK_STATUSES, Actor, FieldChange, HistoryEntry, Scope,
     Task, TaskError, TaskView, apply_changes, check_assignees, clean_assignee, clean_changes, clean_deadline,
-    clean_helpers, clean_operation_id, clean_parent, clean_status, clean_tags, clean_text, clean_title,
+    clean_helpers, clean_operation_id, clean_parent, clean_status, clean_tags, clean_text, clean_title, _invalid,
     creation_changes, department_filter, fingerprint, not_found, to_view, today_jst,
 )
 
@@ -198,7 +198,7 @@ CREATE TABLE tasks(
   description TEXT NOT NULL,
   assignee_id INTEGER,
   deadline TEXT,
-  status TEXT NOT NULL CHECK (status IN ('todo','in_progress','blocked','done')),
+  status TEXT NOT NULL CHECK (status IN ('unconfirmed','todo','in_progress','blocked','done')),
   purpose TEXT NOT NULL,
   deliverable TEXT NOT NULL,
   completion_criteria TEXT NOT NULL,
@@ -285,6 +285,18 @@ def _has_parent_column(con) -> bool:
 
 def _has_helpers_table(con) -> bool:
     return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_helpers'").fetchone() is not None
+
+
+_OLD_STATUS_CHECK = "CHECK (status IN ('todo','in_progress','blocked','done'))"
+_NEW_STATUS_CHECK = "CHECK (status IN ('unconfirmed','todo','in_progress','blocked','done'))"
+
+
+def _tasks_sql(con) -> str:
+    return con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone()[0]
+
+
+def _has_unconfirmed_status(con) -> bool:
+    return _NEW_STATUS_CHECK in _tasks_sql(con)
 
 
 def _row_to_task(row, tags=(), parent: int | None = None, helpers=()) -> Task:
@@ -427,6 +439,59 @@ def add_helpers_table(db_path: Path) -> bool:
         con.close()
 
 
+def allow_unconfirmed_status(db_path: Path) -> bool:
+    """既存 DB の tasks 表の状態の制約に「未確認」(unconfirmed)を足す(2026-12-04)。配置時に 1 回だけ明示的に行う。
+
+    SQLite は CHECK 制約を変えられないので、SQLite の手順どおり表を作り直す(新しい表へ全行を写し、
+    古い表を消して名前を付け替え、索引を作り直す)。行の中身・id・版は変えない。旧コードは列を明示して
+    読み書きするので、足したあとも旧コードはそのまま動く(未確認のタスクが無いあいだは)。
+    すでに足してあれば何もしない(戻り値 False)。1 トランザクションで、外部キーを確かめてから COMMIT する。
+    失敗したら何も変えない。
+    """
+    con = sqlite3.connect(f"{db_path.as_uri()}?mode=rw", uri=True, timeout=BUSY_TIMEOUT_SEC, isolation_level=None)
+    try:
+        con.execute(f"PRAGMA busy_timeout = {int(BUSY_TIMEOUT_SEC * 1000)}")
+        con.execute("PRAGMA foreign_keys = OFF")   # 作り直しのあいだだけ。トランザクションの外で切り替える
+        con.execute("PRAGMA synchronous = FULL")
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            if con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() != (SCHEMA_VERSION,):
+                raise TaskStoreUnavailable("schema_version")
+            if not (_has_parent_column(con) and _has_helpers_table(con)):
+                raise TaskStoreUnavailable("parent_column")
+            sql = _tasks_sql(con)
+            if _NEW_STATUS_CHECK in sql:
+                con.execute("ROLLBACK")
+                return False
+            if sql.count(_OLD_STATUS_CHECK) != 1:
+                raise TaskStoreUnavailable("status_check")
+            indexes = [r[0] for r in con.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='tasks' AND sql IS NOT NULL")]
+            columns = ", ".join(r[1] for r in con.execute("PRAGMA table_info(tasks)"))
+            before = con.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+            new_sql = sql.replace(_OLD_STATUS_CHECK, _NEW_STATUS_CHECK).replace("CREATE TABLE tasks", "CREATE TABLE tasks_new", 1)
+            con.execute(new_sql)
+            con.execute(f"INSERT INTO tasks_new({columns}) SELECT {columns} FROM tasks")
+            con.execute("DROP TABLE tasks")
+            con.execute("ALTER TABLE tasks_new RENAME TO tasks")
+            for index in indexes:
+                con.execute(index)
+            if con.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] != before:
+                raise TaskStoreUnavailable("row_count")
+            if con.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise TaskStoreUnavailable("foreign_key")
+            if not _has_unconfirmed_status(con):
+                raise TaskStoreUnavailable("status_check")
+            con.execute("COMMIT")
+        except BaseException:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+        return True
+    finally:
+        con.close()
+
+
 ANY = object()  # 一覧の担当者絞り込みなし
 
 
@@ -528,6 +593,9 @@ class TaskStore:
             # 副担当の表も add_helpers_table で足してから開く
             if not _has_helpers_table(con):
                 raise TaskStoreUnavailable("helpers_table")
+            # 状態「未確認」も allow_unconfirmed_status で足してから開く(2026-12-04)
+            if not _has_unconfirmed_status(con):
+                raise TaskStoreUnavailable("unconfirmed_status")
         except sqlite3.Error as error:
             raise TaskStoreUnavailable(type(error).__name__) from None
         finally:
@@ -771,9 +839,9 @@ class TaskStore:
     def create(self, actor: Actor, scope: Scope, *, title: str, description: str = "",
                assignee_id: int | None = None, deadline: str | None = None,
                requirements: dict[str, str] | None = None, tags=None, parent: int | None = None,
-               helpers=(), budget: Budget | None = None) -> Mutation:
+               helpers=(), status: str = "todo", budget: Budget | None = None) -> Mutation:
         """タスクを作る。番号はギルドの通し番号、tags(部局)は 1 つ以上必須。parent は親タスクの番号(任意)。
-        helpers は副担当のユーザー ID(任意。主担当がいるときだけ)。"""
+        helpers は副担当のユーザー ID(任意。主担当がいるときだけ)。status は未着手(既定)か未確認(自動起票)。"""
         reqs = {f: clean_text((requirements or {}).get(f, "")) for f in REQUIREMENT_FIELDS}
         payload = {"title": clean_title(title), "description": clean_text(description),
                    "assignee_id": clean_assignee(assignee_id),
@@ -786,13 +854,18 @@ class TaskStore:
         check_assignees(payload["assignee_id"], helper_ids)
         if helper_ids:
             payload["helpers"] = list(helper_ids)
+        # 未着手の作成は従来と同じ指紋にする
+        if clean_status(status) not in CREATE_STATUSES:
+            raise _invalid("作成時の状態は未着手か未確認です")
+        if status != "todo":
+            payload["status"] = status
 
         def apply(con, now: str) -> int:
             parent_id = None if parent is None else self._parent_id(con, scope, None, payload["parent"])
             number = con.execute("SELECT COALESCE(MAX(number), 0) + 1 FROM tasks WHERE guild_id=?",
                                  (scope.guild_id,)).fetchone()[0]
             task = Task(number=number, title=payload["title"], description=payload["description"],
-                        assignee_id=payload["assignee_id"], deadline=payload["deadline"], status="todo",
+                        assignee_id=payload["assignee_id"], deadline=payload["deadline"], status=status,
                         requirements=dict(reqs), version=1, created_at=now, created_by=actor.user_id,
                         updated_at=now, updated_by=actor.user_id, tags=tuple(payload["tags"]),
                         parent=payload.get("parent"), helpers=helper_ids)

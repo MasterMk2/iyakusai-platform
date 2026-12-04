@@ -14,9 +14,13 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-TASK_STATUSES = ("todo", "in_progress", "blocked", "done")
-STATUS_LABELS = {"todo": "未着手", "in_progress": "進行中", "blocked": "保留", "done": "完了"}
-STATUS_ORDER = {"in_progress": 0, "blocked": 1, "todo": 2, "done": 3}
+# 未確認(unconfirmed, 2026-12-04 委員長決定): AI が起票し、まだ人が中身を確かめていないタスク。
+# 未着手などと同じ「状態」の 1 つで、未完了として数える。人が確かめたら未着手などに変える。
+TASK_STATUSES = ("unconfirmed", "todo", "in_progress", "blocked", "done")
+STATUS_LABELS = {"unconfirmed": "未確認", "todo": "未着手", "in_progress": "進行中", "blocked": "保留", "done": "完了"}
+STATUS_ORDER = {"in_progress": 0, "blocked": 1, "todo": 2, "unconfirmed": 3, "done": 4}
+# 作成時に選べる状態(既定は未着手。自動起票は未確認で作る)
+CREATE_STATUSES = ("todo", "unconfirmed")
 
 REQUIREMENT_FIELDS = ("purpose", "deliverable", "completion_criteria", "open_questions")
 REQUIREMENT_LABELS = {
@@ -154,7 +158,7 @@ def clean_deadline(value: object) -> str | None:
 
 def clean_status(value: object) -> str:
     if value not in TASK_STATUSES:
-        raise _invalid("状態は未着手・進行中・保留・完了のいずれかです")
+        raise _invalid("状態は未確認・未着手・進行中・保留・完了のいずれかです")
     return value  # type: ignore[return-value]
 
 

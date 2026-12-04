@@ -41,7 +41,7 @@ log = logging.getLogger("iyakusai.screening")
 
 # 純テキスト生成なのでツールは全部止める。禁止リストは ai_provider.ONESHOT_DENIED_TOOLS の 1 か所(2026-11-03)。
 from .ai_provider import ONESHOT_DENIED_TOOLS as DENIED_TOOLS, STRICT_MCP_ARGS, child_env  # noqa: E402
-STATUS_LABELS = {"todo": "未着手", "in_progress": "進行中", "blocked": "保留", "done": "完了"}
+STATUS_LABELS = {"unconfirmed": "未確認", "todo": "未着手", "in_progress": "進行中", "blocked": "保留", "done": "完了"}
 STATE_LABELS = {"new": "未投稿", "publishing": "投稿中", "posted": "承認待ち", "creating": "起票中",
                 "created": "起票済み", "rejected": "不要", "returned": "差し戻し", "revised": "修正版あり",
                 "undoing": "取消中", "undone": "誤起票", "failed": "失敗"}
