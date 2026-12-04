@@ -26,6 +26,8 @@ import { SystemStatusPanel } from './SystemStatusPanel';
 import { PushPanel } from './PushPanel';
 import { storeTheme, THEME_LABELS, useTheme, type ThemeChoice } from '../theme';
 import './payments/payments.css';
+import { HelpText, useHelp } from './Help';
+import { partHelp } from './settingsHelp';
 
 /**
  * The parts of the settings (2026-11-06), in the order of the list. One part is shown at a time, beside the list on a
@@ -215,11 +217,7 @@ export function SettingsView({
                 </p>
                 <ul aria-labelledby={`settings-group-${group.key}`}>
                   {items.map((p) => (
-                    <li key={p.key}>
-                      <a href={`#/settings/${p.key}`} aria-current={p.key === current ? 'page' : undefined} onClick={select} data-part={p.key} data-testid={`settings-section-${p.key}`}>
-                        {p.label}
-                      </a>
-                    </li>
+                    <NavItem key={p.key} part={p} current={p.key === current} help={partHelp(p.key, { committeeMail })} onSelect={select} />
                   ))}
                 </ul>
               </div>
@@ -238,6 +236,36 @@ export function SettingsView({
         </div>
       </div>
     </main>
+  );
+}
+
+/**
+ * One item of the list, with a ? that opens what the part is for under it (2026-12-04), so a name like 当日の欄 or
+ * 権限設定者 can be understood before opening it (on a phone, opening and coming back is two taps and a change of
+ * screen). The ? and its text are beside the link, not in it: the link keeps its name.
+ */
+function NavItem({ part, current, help, onSelect }: { part: Part; current: boolean; help: string | undefined; onSelect: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+  const { open, id, button } = useHelp(part.label);
+  const item = useRef<HTMLLIElement>(null);
+  // An item low in a long list opens its text below the screen (on a PC the list stays on the screen and scrolls by
+  // itself): the text is brought just into view, the list moving as little as it can.
+  useEffect(() => {
+    if (open) item.current?.querySelector('.help-text')?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
+  return (
+    <li ref={item} className={help ? 'has-help' : undefined}>
+      <a href={`#/settings/${part.key}`} aria-current={current ? 'page' : undefined} onClick={onSelect} data-part={part.key} data-testid={`settings-section-${part.key}`}>
+        {part.label}
+      </a>
+      {help && (
+        <>
+          {button}
+          <HelpText id={id} open={open}>
+            <p>{help}</p>
+          </HelpText>
+        </>
+      )}
+    </li>
   );
 }
 

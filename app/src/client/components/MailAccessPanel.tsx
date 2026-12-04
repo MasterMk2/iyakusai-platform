@@ -3,6 +3,8 @@ import { departmentsOfLabel, type MailAccessResponse, type MailApprovalMark, typ
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
+import { TermsHelp } from './Help';
+import { LINE_TERM_TEXT, MAIL_TERM_TEXT, termsOf, VIA_DEPARTMENT_NOTE } from './settingsHelp';
 
 type Kind = 'edit' | 'send' | 'review' | 'approval';
 const KIND_LABELS: Record<Kind, string> = { edit: '編集', send: '送信', review: '校閲', approval: '承認必須' };
@@ -127,6 +129,12 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
   const scope = sendable ? bulkScope : 'all';
   const allShownPicked = people.length > 0 && people.every((p) => picked.has(p.id));
   const hiddenPicked = [...picked].filter((id) => !people.some((p) => p.id === id)).length;
+  // The meaning of the ticks this list shows (2026-12-04): 送信 where the server sends, 校閲・承認必須 where approval exists.
+  const shownKinds: Kind[] = ['edit', ...(data?.sendable === null ? [] : ['send' as const]), ...(approvalOn ? (['review', 'approval'] as const) : [])];
+  const terms = termsOf(
+    shownKinds.map((k) => [k, KIND_LABELS[k]] as const),
+    variant === 'line' ? LINE_TERM_TEXT : MAIL_TERM_TEXT,
+  );
 
   function pick(ids: string[], on: boolean) {
     setPicked((now) => {
@@ -254,6 +262,7 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
               {message.text}
             </p>
           )}
+          <TermsHelp terms={terms} note={departments.length > 0 ? VIA_DEPARTMENT_NOTE : undefined} />
           {departments.length > 0 && (
             <section className="grant-section" aria-labelledby={tid('grant-departments-title')}>
               <h4 id={tid('grant-departments-title')}>部局ごと</h4>
