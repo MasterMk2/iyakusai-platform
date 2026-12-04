@@ -40,6 +40,7 @@ import { approvalNoticeText, type ApprovalNotifier } from '../mailbox/approval-n
 import { registerMailboxRoutes, type MailboxRuntime } from '../mailbox/routes.js';
 import { attachRentalDriveSync, SYNC_ACK_PATH } from '../rental/drive-sync.js';
 import { registerRentalRoutes, type RentalRuntime } from '../rental/routes.js';
+import { registerPwaRoutes } from '../pwa/routes.js';
 import { registerTaskRoutes, type TaskRuntime } from '../tasks/routes.js';
 import { AssistantServiceError } from '../assistant/client.js';
 import { registerAssistantRoutes, type AssistantRuntime } from '../assistant/routes.js';
@@ -571,6 +572,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     parse,
   });
 
+  // The app's one service worker (2026-12-04), for the common app and the rental screen alike: before the rental routes,
+  // and whether or not the rental screen is configured.
+  registerPwaRoutes(app, { staticDir: options.staticDir ?? null });
   await registerRentalRoutes(app, { rental: options.rental ?? null, requireUser, lookupUser: (userId) => (discordApi ? discordApi.lookupUser(userId) : findUser(store.current, userId)), listUsers: () => discordApi ? discordApi.listUsers() : store.current.users.filter((u) => !u.disabled) });
   // Decision register (2026-11-03): committee members only. Temporary staff and a Discord-less account are refused, reads too.
   registerDecisionRoutes(app, options.decisions ?? null, {

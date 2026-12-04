@@ -1,12 +1,14 @@
 # 統合アプリの公開デモ（GitHub Pages）を組み立てて公開する。
 # 合成データのサーバーから応答を録った静的なページ（app/scripts/pages-demo/）。本物のデータ・鍵は使わない。
-# PR では組み立てと確認だけを行い、成果物は Actions のアーティファクトに置く。
+# PR では、組み立ての仕組み（app/scripts/pages-demo/・vite の設定・このファイル）を変えたときだけ組み立てと確認を行い、
+# 成果物は Actions のアーティファクトに置く。組み立てに約 12 分かかり、画面の変更は main への push の組み立てで拾うため。
 # 公開は main への push・毎日・手動のときで、リポジトリ変数 PAGES_DEMO_ENABLED が true のときだけ。
+# main の必須のチェックには入れない（PR で走らないことがあるので、入れるとマージできなくなる）。
 name: 公開デモ
 
 on:
   pull_request:
-    paths: ['app/**', '.github/workflows/pages-demo.yml']
+    paths: ['app/scripts/pages-demo/**', 'app/vite.config.ts', '.github/workflows/pages-demo.yml']
   push:
     branches: [main]
     paths: ['app/**', '.github/workflows/pages-demo.yml']
@@ -31,8 +33,8 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm

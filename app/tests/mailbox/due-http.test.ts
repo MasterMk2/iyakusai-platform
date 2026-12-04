@@ -323,6 +323,32 @@ describe('the home screen and the lists', () => {
     expect((await firstThread(later, '?due=overdue')).map((t) => t.due.replyWait?.dueOn)).toEqual(['2026-11-05']);
   });
 
+  it('drops a response due from the lists once the thread is 対応不要, as it does for 完了', async () => {
+    const chair = await signIn(CHAIR, '21000001');
+    const member = await signIn(MEMBER, '21000002');
+    await call('PUT', '/api/mail/admin/access', { cookie: chair.cookie, body: { userId: member.id, mailboxId: 'contact', edit: true } });
+    await put(rawMail({ messageId: 'q3@partner.example', from: OUTSIDE, to: CONTACT, subject: 'ご案内のみ' }), { id: 'g-q3' });
+    const threadId = (await firstThread(member, '?mailboxId=contact'))[0]!.threadId;
+    const receipt = await receiptOf(member, threadId);
+    expect((await call('PATCH', `/api/receipts/${receipt}/due`, { cookie: member.cookie, body: { expectedVersion: 1, responseDue: '2026-11-06' } })).status).toBe(200);
+
+    ctx.clock.now = Date.parse('2026-11-08T01:00:00.000Z');
+    const later = await again(member);
+    expect((await call('GET', '/api/mail/due', { cookie: later.cookie })).json).toMatchObject({ counts: { responseDue: 1 } });
+    expect((await firstThread(later, '?due=overdue')).map((t) => t.threadId)).toEqual([threadId]);
+
+    const set = await call('PATCH', `/api/threads/${threadId}/status`, { cookie: later.cookie, body: { status: 'not_needed' } });
+    expect(set.status).toBe(200);
+    expect(set.json).toMatchObject({ threadId, statuses: ['not_needed'] });
+    expect((await call('GET', '/api/mail/due', { cookie: later.cookie })).json).toMatchObject({ counts: { responseDue: 0 } });
+    expect(await firstThread(later, '?due=overdue')).toEqual([]);
+    expect((await call('GET', `/api/receipts/${receipt}`, { cookie: later.cookie })).json.due).toMatchObject({ responseDue: '2026-11-06', responseOverdue: false });
+    // The status filter finds it, and the history names it in words.
+    expect((await firstThread(later, '?status=not_needed')).map((t) => t.threadId)).toEqual([threadId]);
+    const history = (await call('GET', `/api/receipts/${receipt}`, { cookie: later.cookie })).json.history as { action: string; to: string }[];
+    expect(history.filter((h) => h.action === 'status').map((h) => h.to)).toEqual(['対応不要']);
+  });
+
   it('answers the lists without a deadline with nothing, and refuses an unknown filter', async () => {
     const member = await signIn(MEMBER, '21000002');
     expect((await call('GET', '/api/mail/due', { cookie: member.cookie })).json).toMatchObject({ counts: { replyOverdue: 0, responseDue: 0 } });

@@ -875,7 +875,8 @@ async function init() {
   window.addEventListener('beforeunload', (e) => { if (state.photoBusy || state.commitBusy || state.localDraftUnsaved) { e.preventDefault(); e.returnValue = ''; } });
   // Header and tabs lead to the other modules. Unsent registrations stay on the device but are sent only while this screen is open, so say so before leaving.
   document.querySelectorAll('a[data-leave]').forEach((a) => a.addEventListener('click', (e) => { if (state.localDraftUnsaved) { e.preventDefault(); message('写真をまだ端末に保存できていません。画面を移動せず、写真の保存または登録を再試行してください。', true); return; } const unsent = state.staff ? state.queue.filter((o) => !o.acknowledged && o.status !== 'archived_conflict').length : 0; if (!unsent && !state.photoBusy && !state.commitBusy) return; if (!confirm(`未送信の登録が ${unsent} 件あります。この画面を離れると送信が止まります（端末には残り、物品貸出を開き直すと続きから送ります）。\n\n移動しますか？`)) e.preventDefault(); }));
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/rental-sw.js', { scope: '/' }).catch(() => {});
+  // The app's one worker (2026-12-04, src/pwa/sw.js): the common app registers the same file, so neither replaces the other.
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   try { await activateSession(await request('/api/me')); } catch (e) { showLogin(); connection(); if (e.status !== 401) message('サーバーに接続できません。接続先と通信を確認してください。', true); }
 }
 function itemEditorValues() {
