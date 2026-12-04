@@ -5,7 +5,7 @@ import type { MailSendOptions, MailSendRequest } from '../../src/shared/mailbox.
 import { draftsFake } from './drafts-fake.js';
 import { expect, test } from './fixtures.js';
 
-// The compose window and the drafts (2026-12-04, docs/ui-guidelines.md §11) on the production UI with synthetic
+// The compose window and the drafts (2026-12-04, docs/ui-guidelines.md §12) on the production UI with synthetic
 // responses: new mail is written at the bottom right while other mail is read, it is kept as a draft, and a phone
 // shows it full screen with a bar to fold it into. The server's drafts are tested in tests/mailbox/drafts.test.ts.
 

@@ -130,7 +130,7 @@ node scripts/pages-demo/serve.mjs   # http://127.0.0.1:5207/iyakusai-platform/ �
 - 録ったものに合成データ以外が混じっていないかを最後に調べます（`screen.mjs`）。予約ドメイン（`.example` など）以外のメールアドレスや URL、プライベートの IP アドレス、個人のフォルダのパスがあれば失敗で終わります。
 - 画面を足したときは、`record.mjs` の巡回の起点（`SEED_ROUTES`）と、応答の ID から開く画面（`ID_ROUTES`）を足します。公開デモで「この表示のデータが入っていません」と出た要求は、ブラウザのコンソールで `window.__iyakusaiPagesDemo.misses` に残ります。
 
-公開は `.github/workflows/pages-demo.yml` が行います。PR では組み立てと確認だけで、成果物は Actions のアーティファクトに置きます。main への push・毎日 3 時・手動で動かしたときに、次の 2 つがそろっていれば GitHub Pages に出します。
+公開は `.github/workflows/pages-demo.yml` が行います。組み立てには約 12 分かかるので、PR で組み立てと確認をするのは、組み立ての仕組み（`app/scripts/pages-demo/`・`app/vite.config.ts`・このワークフロー）を変えたときだけです。成果物は Actions のアーティファクトに置きます。画面だけを変えた PR は、マージしたあとの main の組み立てで確かめます（録画が薄い・合成データ以外が混じったときはそこで失敗し、公開中のデモは前のままです）。main への push・毎日 3 時・手動で動かしたときに、次の 2 つがそろっていれば GitHub Pages に出します。
 
 1. リポジトリの Settings › Pages の Source が「GitHub Actions」
 2. リポジトリ変数 `PAGES_DEMO_ENABLED` が `true`

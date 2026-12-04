@@ -1,5 +1,7 @@
 # main への PR と main への push で、統合アプリ・Bot・タスク API・収集の試験と、アプリのイメージのビルドを回す。
 # 統合アプリの vitest には既知の失敗がある（app/tests/known-failures.json）。表に無い失敗が出たときだけ止める。
+# main の保護で、この 4 ジョブを必須のチェックにしている。ジョブの name を変えるときは、保護の設定も同時に直す。
+# on に paths を付けない。付けると、走らなかった PR の必須のチェックが待ちのままになり、マージできなくなる。
 name: CI
 
 on:
@@ -10,9 +12,10 @@ on:
 permissions:
   contents: read
 
+# PR は新しい push で古い実行を取り消す。main はコミットごとに組を分けて取り消さない（反映に使うコミットに結果を必ず残す）
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   app:
@@ -23,8 +26,8 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           # 運用のイメージ（app/deploy/unified/Dockerfile）と同じ系列
           node-version: 24
@@ -45,7 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: docker build
         working-directory: app
         run: docker build -f deploy/unified/Dockerfile --build-arg GIT_COMMIT=${{ github.sha }} -t iyakusai-app:ci .
@@ -69,8 +72,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -96,8 +99,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: LINE の転送（作業用の写しで流す）

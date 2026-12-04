@@ -6,7 +6,7 @@ import { api, ApiFailure, toFailure } from '../api';
 import { MailCompose, newDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeSnapshot } from './MailCompose';
 import { MailIcon } from './MailIcons';
 
-// The compose window (2026-12-04, docs/ui-guidelines.md §11): new mail is written in a window at the bottom right, like
+// The compose window (2026-12-04, docs/ui-guidelines.md §12): new mail is written in a window at the bottom right, like
 // Gmail, so the mail being answered or looked up stays readable beside it; it stays open while the person opens other
 // mail or other tabs (it lives above every screen of the app). On a phone it fills the screen and folds into a bar.
 // What is written is kept as a draft on the server (shared/mailDrafts.ts) a moment after each change, and when the

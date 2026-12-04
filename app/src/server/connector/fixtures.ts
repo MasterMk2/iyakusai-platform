@@ -1,3 +1,4 @@
+import type { HandlingStatus } from '../../shared/api.js';
 import type { RawInboundMessage } from './types.js';
 import type { Grant, Mailbox, User } from '../domain/types.js';
 
@@ -219,7 +220,7 @@ export const SAMPLE_TRIAGE: {
   sourceKey: string;
   providerMessageId: string;
   actorId: string;
-  status?: 'unhandled' | 'in_progress' | 'on_hold' | 'done';
+  status?: HandlingStatus;
   assigneeId?: string;
   labels?: string[];
   note?: string;

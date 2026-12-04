@@ -289,3 +289,37 @@ describe('LINE persistence and configuration', () => {
     }
   });
 });
+
+describe('LINE list: a send from this app is the latest text (2026-12-04)', () => {
+  const sendTo = (s: ReturnType<typeof seed>, conversationId: string, body: string, createdAt: string, status: 'pending' | 'accepted' | 'failed' = 'accepted') => {
+    const conv = s.conversations.find((c) => c.id === conversationId)!;
+    s.outbox.push({
+      id: `lo_test_${s.outbox.length}`, operationId: uuid(970 + s.outbox.length), actorId: EDITOR_C.id, accountId: conv.accountId, conversationId,
+      target: { ...conv.target } as never, targetFingerprint: 'x', body, bodyHash: 'x', method: 'push', connector: 'mock', retryKey: 'x',
+      createdAt, billableRecipients: 1, status, statusReason: null, retryNotBefore: null, attempts: [],
+    });
+  };
+  const row = (s: ReturnType<typeof seed>, q?: string) => collectLineItems(s, names, EDITOR_C, { q }).find((i) => i.conversationId === CONV.l1)!;
+
+  it('shows the newest send as the snippet and moves the time to it', () => {
+    const s = seed();
+    const before = row(s);
+    sendTo(s, CONV.l1, '配送は明日の予定です（合成）', '2099-01-01T00:00:00.000Z');
+    expect(row(s)).toMatchObject({ snippet: '配送は明日の予定です（合成）', latestAt: '2099-01-01T00:00:00.000Z' });
+    expect(before.snippet).not.toContain('配送は明日');
+  });
+
+  it('leaves out a failed send and a send older than the newest message', () => {
+    const s = seed();
+    const before = row(s);
+    sendTo(s, CONV.l1, '届かなかった送信（合成）', '2099-01-01T00:00:00.000Z', 'failed');
+    sendTo(s, CONV.l1, '古い送信（合成）', '2000-01-01T00:00:00.000Z');
+    expect(row(s)).toMatchObject({ snippet: before.snippet, latestAt: before.latestAt });
+  });
+
+  it('when searching, shows the send only if it matches', () => {
+    const s = seed();
+    sendTo(s, CONV.l1, '別の話題の送信（合成）', '2099-01-01T00:00:00.000Z');
+    expect(row(s, '配送状況').snippet).toContain('配送状況');
+  });
+});
