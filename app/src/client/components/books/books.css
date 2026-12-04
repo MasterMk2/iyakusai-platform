@@ -5,9 +5,16 @@
 
 .books-layout { grid-template-columns: minmax(0, 1fr); }
 .books-layout .main { grid-column: 1 / -1; padding: 16px 20px 48px; }
-.books-sections { margin: 0 0 12px; }
-.books-sections .filter-chip { min-height: 44px; padding: 4px 14px; }
-.books-sections .filter-chip[aria-pressed='true'] .option-count { color: var(--on-fill-muted); }
+/* The row of screens (2026-12-05): links shown as tabs, the groups split by a short line, each count with its word on
+   §4's yellow (something waits for someone). One line; on a narrow screen it scrolls sideways instead of wrapping. */
+.books-tabs { display: flex; align-items: stretch; margin: 0 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.books-tabs-group { list-style: none; display: flex; flex: none; margin: 0; padding: 0; }
+.books-tabs-group + .books-tabs-group::before { content: ''; flex: none; align-self: center; width: 1px; height: 24px; margin: 0 8px; background: var(--line); }
+.books-tabs a { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 700; text-decoration: none; white-space: nowrap; }
+.books-tabs a:hover { color: var(--ink); background: var(--hover); }
+.books-tabs a[aria-current='page'] { color: var(--navy); border-bottom-color: var(--blue); }
+.books-tabs a:focus-visible { outline-offset: -5px; }
+.books-tab-count { display: inline-flex; align-items: center; padding: 0 8px; border-radius: 10px; background: var(--amber-bg); color: var(--amber); font-size: 14px; font-weight: 700; line-height: 1.6; font-variant-numeric: tabular-nums; }
 
 .books-totals { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0 0 8px; font-size: 14px; color: var(--muted); }
 .books-totals strong { color: var(--ink); }
@@ -124,6 +131,8 @@
 }
 @media (max-width: 680px) {
   .books-layout .main { padding: 12px 12px 40px; }
+  .books-tabs { margin: 0 -12px 12px; padding: 0 4px; }
+  .books-tabs a { min-height: 48px; padding: 0 10px; }
   .books-deposit-fields { padding-left: 4px; }
   .pay-form .books-budget-line { grid-template-columns: minmax(0, 1fr) 128px auto; }
   .books-lines th, .books-lines td, .books-table th, .books-table td { padding: 6px 4px; }
