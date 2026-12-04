@@ -91,7 +91,10 @@ function singleCookie(request: FastifyRequest, name: string): string | null {
   return found.length === 1 ? found[0]!.slice(name.length + 1) : null;
 }
 
-const isApi = (request: FastifyRequest) => (request.url.split('?')[0] ?? '').startsWith('/api/');
+// The matched route too (the router decodes percent-escapes), so an escaped path such as /%61pi/ gets the API checks.
+const routeStartsWith = (request: FastifyRequest, prefix: string) =>
+  (request.url.split('?')[0] ?? '').startsWith(prefix) || (request.routeOptions.url ?? '').startsWith(prefix);
+const isApi = (request: FastifyRequest) => routeStartsWith(request, '/api/');
 
 function sendError(reply: FastifyReply, err: unknown) {
   if (err instanceof CardAuthError) {
@@ -289,7 +292,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     } else if (isApi(request) && ((origins.length > 0 && !originOk) || !siteIs('same-origin', 'none'))) {
       return reply.code(403).send(fail('forbidden', '別オリジンからの API 要求は受け付けません。'));
     }
-    if (path.startsWith('/api/auth/') && request.url.includes('?')) return reply.code(400).send(fail('invalid_request', 'クエリ文字列は受け付けません。'));
+    if (routeStartsWith(request, '/api/auth/') && request.url.includes('?')) return reply.code(400).send(fail('invalid_request', 'クエリ文字列は受け付けません。'));
   });
 
   // ---- session resolution (server-side only)

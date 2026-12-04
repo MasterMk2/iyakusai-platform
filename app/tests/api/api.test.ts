@@ -7,14 +7,16 @@ import type { FetchResult, InboundConnector } from '../../src/server/connector/t
 import { isAllowedHost } from '../../src/server/http/app.js';
 import { ADMIN, EDITOR_A, EDITOR_C, makeApp, NOACCESS_D, R, TEST_HOST, VIEWER_B, type TestApp } from '../helpers.js';
 
-const ALL_USERS = [EDITOR_A, VIEWER_B, EDITOR_C, NOACCESS_D, ADMIN];
+// Every current committee member (the synthetic members A〜D) reads every approved shared mailbox; the grants
+// decide handling only (app/docs/requirements.md R13). The demo administrator is not a member: mail reads are refused.
+const MEMBERS = [EDITOR_A, VIEWER_B, EDITOR_C, NOACCESS_D];
 const ACCESS: Record<string, Record<string, 'read' | 'edit'>> = {
-  [EDITOR_A]: { 'mbx-support': 'edit', 'mbx-sales': 'edit' },
-  [VIEWER_B]: { 'mbx-support': 'read', 'mbx-billing': 'read' },
-  [EDITOR_C]: { 'mbx-billing': 'edit', 'mbx-sales': 'read' },
-  [NOACCESS_D]: {},
-  [ADMIN]: {},
+  [EDITOR_A]: { 'mbx-support': 'edit', 'mbx-sales': 'edit', 'mbx-billing': 'read' },
+  [VIEWER_B]: { 'mbx-support': 'read', 'mbx-sales': 'read', 'mbx-billing': 'read' },
+  [EDITOR_C]: { 'mbx-support': 'read', 'mbx-sales': 'read', 'mbx-billing': 'edit' },
+  [NOACCESS_D]: { 'mbx-support': 'read', 'mbx-sales': 'read', 'mbx-billing': 'read' },
 };
+const NOT_MEMBER = { error: 'forbidden', message: '現役委員であることを確認できません。' };
 const RECEIPT_MAILBOX: Record<string, string> = {
   [R.supportLogin]: 'mbx-support',
   [R.supportHtml]: 'mbx-support',
@@ -220,47 +222,72 @@ describe('sample reset and mock sync are serialized', () => {
 });
 
 describe('mailbox isolation across every endpoint', () => {
-  it('lists only permitted mailboxes with access level and counts', async () => {
-    for (const user of ALL_USERS) {
+  it('lists every shared mailbox to members with their access level; refuses non-members', async () => {
+    for (const user of MEMBERS) {
       const res = await t.call(user, 'GET', '/api/mailboxes');
-      expect(res.status).toBe(200);
+      expect(res.status, user).toBe(200);
       const got = Object.fromEntries(res.json.map((m: { id: string; access: string }) => [m.id, m.access]));
       expect(got, user).toEqual(ACCESS[user]);
     }
+    const admin = await t.call(ADMIN, 'GET', '/api/mailboxes');
+    expect(admin.status).toBe(403);
+    expect(admin.json).toEqual(NOT_MEMBER);
   });
 
   it('enforces the ACL on direct receipt, thread, attachment, assignee, triage and note IDs', async () => {
-    for (const user of ALL_USERS) {
+    for (const user of MEMBERS) {
       for (const [receiptId, mailboxId] of Object.entries(RECEIPT_MAILBOX)) {
         const level = ACCESS[user]![mailboxId];
         const label = `${user} ${mailboxId} ${receiptId}`;
         const receipt = await t.call(user, 'GET', `/api/receipts/${receiptId}`);
-        expect(receipt.status, label).toBe(level ? 200 : 404);
+        expect(receipt.status, label).toBe(200);
         const threadId = t.store.current.receipts.find((r) => r.id === receiptId)!.threadId;
-        expect((await t.call(user, 'GET', `/api/threads/${threadId}`)).status, label).toBe(level ? 200 : 404);
-        expect((await t.call(user, 'GET', `/api/receipts/${receiptId}/attachments/att1`)).status, label).toBe(
-          level && receiptId === R.supportAttachment ? 200 : 404,
-        );
-        expect((await t.call(user, 'GET', `/api/receipts/${receiptId}/assignees`)).status, label).toBe(level === 'edit' ? 200 : level ? 403 : 404);
+        expect((await t.call(user, 'GET', `/api/threads/${threadId}`)).status, label).toBe(200);
+        expect((await t.call(user, 'GET', `/api/receipts/${receiptId}/attachments/att1`)).status, label).toBe(receiptId === R.supportAttachment ? 200 : 404);
+        // Handling needs the edit grant; reading as a member does not give it.
+        expect((await t.call(user, 'GET', `/api/receipts/${receiptId}/assignees`)).status, label).toBe(level === 'edit' ? 200 : 403);
         const version = t.store.current.receipts.find((r) => r.id === receiptId)!.triage.version;
         const patch = await t.call(user, 'PATCH', `/api/receipts/${receiptId}/triage`, { expectedVersion: version, labels: ['ACL確認'] });
-        expect(patch.status, label).toBe(level === 'edit' ? 200 : level ? 403 : 404);
+        expect(patch.status, label).toBe(level === 'edit' ? 200 : 403);
         const note = await t.call(user, 'POST', `/api/receipts/${receiptId}/notes`, { body: 'ACL確認メモ' });
-        expect(note.status, label).toBe(level === 'edit' ? 201 : level ? 403 : 404);
+        expect(note.status, label).toBe(level === 'edit' ? 201 : 403);
       }
     }
+    // Without the member proof (the demo administrator) every receipt is like an unknown one and nothing changes.
+    const before = JSON.stringify(t.store.current.receipts);
+    for (const [receiptId, mailboxId] of Object.entries(RECEIPT_MAILBOX)) {
+      const label = `${ADMIN} ${mailboxId} ${receiptId}`;
+      expect((await t.call(ADMIN, 'GET', `/api/receipts/${receiptId}`)).status, label).toBe(404);
+      const threadId = t.store.current.receipts.find((r) => r.id === receiptId)!.threadId;
+      const thread = await t.call(ADMIN, 'GET', `/api/threads/${threadId}`);
+      expect(thread.status, label).toBe(403);
+      expect(thread.json, label).toEqual(NOT_MEMBER);
+      expect((await t.call(ADMIN, 'GET', `/api/receipts/${receiptId}/attachments/att1`)).status, label).toBe(404);
+      expect((await t.call(ADMIN, 'GET', `/api/receipts/${receiptId}/assignees`)).status, label).toBe(404);
+      expect((await t.call(ADMIN, 'PATCH', `/api/receipts/${receiptId}/triage`, { expectedVersion: 1, labels: ['ACL確認'] })).status, label).toBe(404);
+      expect((await t.call(ADMIN, 'POST', `/api/receipts/${receiptId}/notes`, { body: 'ACL確認メモ' })).status, label).toBe(404);
+    }
+    expect(JSON.stringify(t.store.current.receipts)).toBe(before);
   });
 
-  it('returns the same 404 body for unknown and unauthorized IDs and mailbox scopes', async () => {
-    const unknown = await t.call(EDITOR_A, 'GET', '/api/receipts/rc_0000000000000000');
-    const forbidden = await t.call(EDITOR_A, 'GET', `/api/receipts/${R.billingLate}`);
-    expect(forbidden.status).toBe(404);
-    expect(forbidden.json).toEqual(unknown.json);
+  it('returns the same 404 body for unknown IDs and for receipts a non-member asks for; mailbox scopes the same way', async () => {
+    // A non-member cannot tell a real receipt from an unknown one.
+    const unknown = await t.call(ADMIN, 'GET', '/api/receipts/rc_0000000000000000');
+    const hidden = await t.call(ADMIN, 'GET', `/api/receipts/${R.billingLate}`);
+    expect(hidden.status).toBe(404);
+    expect(hidden.json).toEqual(unknown.json);
+    // Nor a real mailbox scope from an unknown one.
+    const realScope = await t.call(ADMIN, 'GET', '/api/threads?mailboxId=mbx-billing');
+    const fakeScope = await t.call(ADMIN, 'GET', '/api/threads?mailboxId=mbx-nothing');
+    expect(realScope.status).toBe(403);
+    expect(realScope.json).toEqual(fakeScope.json);
+    // A member reads the billing scope without a grant there; an unknown scope is 404 for them.
+    expect((await t.call(EDITOR_A, 'GET', '/api/threads?mailboxId=mbx-billing')).status).toBe(200);
+    expect((await t.call(EDITOR_A, 'GET', '/api/labels?mailboxId=mbx-billing')).status).toBe(200);
     const unknownScope = await t.call(EDITOR_A, 'GET', '/api/threads?mailboxId=mbx-nothing');
-    const forbiddenScope = await t.call(EDITOR_A, 'GET', '/api/threads?mailboxId=mbx-billing');
-    expect(forbiddenScope.status).toBe(404);
-    expect(forbiddenScope.json).toEqual(unknownScope.json);
-    expect((await t.call(EDITOR_A, 'GET', '/api/labels?mailboxId=mbx-billing')).status).toBe(404);
+    expect(unknownScope.status).toBe(404);
+    expect(unknownScope.json).toEqual(unknown.json);
+    expect((await t.call(EDITOR_A, 'GET', '/api/labels?mailboxId=mbx-nothing')).status).toBe(404);
   });
 
   it('never serializes hidden delivery metadata or shared message identifiers', async () => {
@@ -274,27 +301,34 @@ describe('mailbox isolation across every endpoint', () => {
     }
   });
 
-  it('scopes search results, snippets, counts, labels and paging to permitted receipts', async () => {
+  it('scopes search results, snippets, counts, labels and paging to the shared mailboxes, for members only', async () => {
     const keyword = encodeURIComponent('請求限定キーワード');
-    expect((await t.call(EDITOR_A, 'GET', `/api/threads?q=${keyword}`)).json).toMatchObject({ total: 0, items: [] });
-    const b = await t.call(VIEWER_B, 'GET', `/api/threads?q=${keyword}`);
-    expect(b.json.total).toBe(1);
-    expect(b.json.items[0].snippet).toContain('請求限定キーワード');
+    // A has no billing grant and still finds the billing-only keyword: members read every shared mailbox.
+    for (const user of [EDITOR_A, VIEWER_B]) {
+      const hit = await t.call(user, 'GET', `/api/threads?q=${keyword}`);
+      expect(hit.json.total, user).toBe(1);
+      expect(hit.json.items[0].snippet, user).toContain('請求限定キーワード');
+    }
+    const admin = await t.call(ADMIN, 'GET', `/api/threads?q=${keyword}`);
+    expect(admin.status).toBe(403);
+    expect(admin.raw).not.toContain('請求限定キーワード');
 
     const a = (await t.call(EDITOR_A, 'GET', '/api/threads?pageSize=50')).json;
-    expect(a.items.every((i: { mailbox: { id: string } }) => ['mbx-support', 'mbx-sales'].includes(i.mailbox.id))).toBe(true);
+    expect(new Set(a.items.map((i: { mailbox: { id: string } }) => i.mailbox.id))).toEqual(new Set(['mbx-support', 'mbx-sales', 'mbx-billing']));
     expect(a.total).toBe(a.items.length);
     const p2 = (await t.call(EDITOR_A, 'GET', '/api/threads?pageSize=3&page=2')).json;
     expect(p2.total).toBe(a.total);
     expect(p2.items.map((i: { threadId: string }) => i.threadId)).toEqual(a.items.slice(3, 6).map((i: { threadId: string }) => i.threadId));
 
     const labelsA = (await t.call(EDITOR_A, 'GET', '/api/labels')).json.map((l: { label: string }) => l.label);
-    expect(labelsA).toEqual(['契約', '要確認']);
-    expect((await t.call(EDITOR_A, 'GET', `/api/threads?label=${encodeURIComponent('請求限定ラベル')}`)).json.total).toBe(0);
+    expect([...labelsA].sort()).toEqual(['契約', '請求', '請求限定ラベル', '要確認'].sort());
+    expect((await t.call(EDITOR_A, 'GET', `/api/threads?label=${encodeURIComponent('請求限定ラベル')}`)).json.total).toBe(1);
+    expect((await t.call(ADMIN, 'GET', '/api/labels')).json).toEqual(NOT_MEMBER);
 
+    // The same contract mail reached sales and billing: one thread per mailbox, each with its own handling data.
     const contract = (await t.call(EDITOR_A, 'GET', `/api/threads?q=${encodeURIComponent('契約更新')}`)).json;
-    expect(contract.items).toHaveLength(1);
-    expect(contract.items[0]).toMatchObject({ receiptCount: 1, labels: ['契約'], statuses: ['unhandled'] });
+    expect(contract.items).toHaveLength(2);
+    expect(contract.items.find((i: { mailbox: { id: string } }) => i.mailbox.id === 'mbx-sales')).toMatchObject({ receiptCount: 1, labels: ['契約'], statuses: ['unhandled'] });
     const contractC = (await t.call(EDITOR_C, 'GET', `/api/threads?mailboxId=mbx-billing&q=${encodeURIComponent('契約更新')}`)).json;
     expect(contractC.items[0]).toMatchObject({ receiptCount: 2, labels: ['請求'] });
 
@@ -375,17 +409,30 @@ describe('demo administration: revocation and mock sync', () => {
     expect((await t.call(EDITOR_A, 'POST', '/api/admin/sync', {})).status).toBe(403);
     const matrix = (await t.call(ADMIN, 'GET', '/api/admin/access')).json;
     expect(matrix.users.map((u: { id: string }) => u.id)).not.toContain(ADMIN);
-    expect((await t.call(ADMIN, 'GET', '/api/threads')).json.total).toBe(0);
+    // The administrator manages access but is not a committee member: mail reads are refused.
+    const adminThreads = await t.call(ADMIN, 'GET', '/api/threads');
+    expect(adminThreads.status).toBe(403);
+    expect(adminThreads.json).toEqual(NOT_MEMBER);
 
+    const keyword = `/api/threads?q=${encodeURIComponent('請求限定キーワード')}`;
     const revoke = await t.call(ADMIN, 'PUT', '/api/admin/access', { userId: VIEWER_B, mailboxId: 'mbx-billing', level: 'none', expectedVersion: matrix.version });
     expect(revoke.status).toBe(200);
-    expect((await t.call(VIEWER_B, 'GET', `/api/receipts/${R.billingLate}`)).status).toBe(404);
-    expect((await t.call(VIEWER_B, 'GET', `/api/threads?q=${encodeURIComponent('請求限定キーワード')}`)).json.total).toBe(0);
+    // Grants govern handling only: B keeps reading billing as a current member.
+    expect((await t.call(VIEWER_B, 'GET', `/api/receipts/${R.billingLate}`)).status).toBe(200);
+    expect((await t.call(VIEWER_B, 'GET', keyword)).json.total).toBe(1);
     const stale = await t.call(ADMIN, 'PUT', '/api/admin/access', { userId: VIEWER_B, mailboxId: 'mbx-billing', level: 'read', expectedVersion: matrix.version });
     expect(stale.status).toBe(409);
     const audit = (await t.call(ADMIN, 'GET', '/api/admin/audit')).json;
     expect(audit[0]).toMatchObject({ action: 'grant_changed', actorName: 'デモ管理者' });
     expect(audit[0].detail).toContain('閲覧担当B');
+
+    // Reading ends with membership: dropped from the current members, or deactivated, the next request is refused.
+    t.store.current.committeeSharedMailReadPolicy!.syntheticCurrentMemberIds = [EDITOR_A, EDITOR_C, NOACCESS_D];
+    expect((await t.call(VIEWER_B, 'GET', `/api/receipts/${R.billingLate}`)).status).toBe(404);
+    expect((await t.call(VIEWER_B, 'GET', keyword)).json).toEqual(NOT_MEMBER);
+    t.store.current.users.find((u) => u.id === EDITOR_C)!.disabled = true;
+    expect((await t.call(EDITOR_C, 'GET', `/api/receipts/${R.billingLate}`)).status).toBe(404);
+    expect((await t.call(EDITOR_C, 'GET', '/api/mailboxes')).json).toEqual(NOT_MEMBER);
   });
 
   it('downgrading edit to read blocks further edits immediately', async () => {
@@ -420,7 +467,8 @@ describe('demo administration: revocation and mock sync', () => {
     const titles = (await t.call(VIEWER_B, 'GET', `/api/threads?mailboxId=mbx-support&q=${encodeURIComponent('パスワード再設定')}`)).json;
     expect(titles.total).toBe(1);
     expect((await t.call(EDITOR_A, 'GET', `/api/threads?q=${encodeURIComponent('パスワード再設定')}`)).json.total).toBe(1);
-    expect((await t.call(EDITOR_C, 'GET', `/api/threads?q=${encodeURIComponent('パスワード再設定')}`)).json.total).toBe(0);
+    // Every current member finds it (support is shared with all members, whatever their grants).
+    expect((await t.call(EDITOR_C, 'GET', `/api/threads?q=${encodeURIComponent('パスワード再設定')}`)).json.total).toBe(1);
   });
 });
 

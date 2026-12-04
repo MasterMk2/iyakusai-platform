@@ -53,6 +53,7 @@ import { HttpError } from '../http/http-error.js';
 import { registerCashRoutes } from './cash/routes.js';
 import { registerClaimRefundRoutes } from './claims/refund-routes.js';
 import { registerConversionRoutes } from './ledger/switch-routes.js';
+import { registerLedgerTxRoutes } from './ledger-screens/tx-routes.js';
 import { registerLedgerReportRoutes } from './ledger-screens/report-routes.js';
 import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } from './claims/routes.js';
 import { claimsStore } from './claims/store.js';
@@ -87,6 +88,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerClaimsRoutes, // 立替精算 (claims/)
   registerClaimRefundRoutes, // 立替精算の返金先と総合振込 (claims/refund-routes.ts, 担当 A)
   registerConversionRoutes, // 単式の帳簿への切り替えの下見 (ledger/switch-routes.ts, 担当 P1)
+  registerLedgerTxRoutes, // 版 '2' の帳簿と記帳 (ledger-screens/tx-routes.ts, 担当 P1-4)
   registerFileboxRoutes, // 証憑 (filebox/, 担当 UI)
   registerLedgerReportRoutes, // 版 '2' の残高と予算・出納帳・期首 (ledger-screens/report-routes.ts, 担当 P1-5)
   registerCashRoutes, // 現金出納帳・金庫 (cash/, 担当 B)

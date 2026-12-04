@@ -3,6 +3,7 @@ import { ACCOUNT_ID, BooksValidationError, fiscalYearOf, isCalendarDate } from '
 import { LEDGER_LIMITS, validateItemInput, validateTxInput, type ItemInput, type Tx, type TxInput } from '../../../shared/books-ledger.js';
 import type { ConversionBlocker, ConversionPreview, OldJournal, StoredDecisions } from '../../../shared/books-conversion.js';
 import type { PaymentsStore } from '../../payments/store.js';
+import { claimsSwitchStep } from '../claims/switch-step.js';
 import type { BooksStore } from '../store.js';
 import { conversionSourceOf } from './convert-source.js';
 import {
@@ -144,6 +145,7 @@ export interface SwitchStep {
 /** Each part adds its step here, one line (in the order they run). */
 export const BOOKS_SWITCH_STEPS: readonly SwitchStep[] = [
   paymentsLinksStep, // 入金確認との対応 (ledger/payments-links.ts, P1)
+  claimsSwitchStep, // A-3: 立替精算 (claims/switch-step.ts)
 ];
 
 /**

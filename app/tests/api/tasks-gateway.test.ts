@@ -84,11 +84,18 @@ describe('task context and identity bridge', () => {
     expect(forged.status).toBe(403);
   });
 
-  it('lets a task-only user work with tasks but not with any mailbox', async () => {
+  it('lets a user without mail grants work with tasks; tasks give no mail rights', async () => {
     expect((await call(NOACCESS_D, 'GET', '/api/tasks/workspaces/ws-planning/tasks')).status).toBe(200);
     const created = await call(NOACCESS_D, 'POST', '/api/tasks/workspaces/ws-planning/tasks', { operationId: 'op-only-0001', title: '会場の確認' });
     expect(created.status).toBe(201);
-    expect((await call(NOACCESS_D, 'GET', '/api/mailboxes')).json).toEqual([]);
+    // As a current committee member D reads the shared mail, read-only: tasks add no handling rights.
+    const boxes = (await call(NOACCESS_D, 'GET', '/api/mailboxes')).json;
+    expect(boxes.map((m: { access: string }) => m.access)).toEqual(['read', 'read', 'read']);
+    expect((await call(NOACCESS_D, 'PATCH', `/api/receipts/${R.supportLogin}/triage`, { expectedVersion: 1, status: 'done' })).status).toBe(403);
+    // No longer a current member: tasks keep working, mail is refused.
+    mail.current.committeeSharedMailReadPolicy!.syntheticCurrentMemberIds = [EDITOR_A, VIEWER_B, EDITOR_C];
+    expect((await call(NOACCESS_D, 'GET', '/api/tasks/workspaces/ws-planning/tasks')).status).toBe(200);
+    expect((await call(NOACCESS_D, 'GET', '/api/mailboxes')).json).toEqual({ error: 'forbidden', message: '現役委員であることを確認できません。' });
     expect((await call(NOACCESS_D, 'GET', `/api/receipts/${R.supportLogin}`)).status).toBe(404);
   });
 

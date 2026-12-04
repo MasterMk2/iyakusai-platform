@@ -153,6 +153,7 @@ Cookie は `HttpOnly; SameSite=Strict`。サーバーはループバック以外
 | 変更要求 | `Origin` があれば `Host` と一致 | 公開オリジンと完全一致する `Origin` が必須。`Sec-Fetch-Site` は `same-origin` のみ |
 | ペルソナ・リセット・障害注入 | デモ管理者だけ | ルート自体を登録しない（404） |
 | `/api/session` | `{ demoAuthentication: true, user }` | `{ demoAuthentication: false, authMode: 'trusted-proxy', user }` |
+| メール | 合成の現役委員（A〜D）は共有受信箱をすべて読む。編集は Grant。デモ管理者は読めない（403） | 読めない。利用者に現役委員であることの確認が付かないため、一覧・検索・ラベルは 403、受信の直接取得と変更は 404 |
 
 trusted-proxy モードの判定順（`checkProxyRequest`）：
 
@@ -206,10 +207,10 @@ trusted-proxy モードの判定順（`checkProxyRequest`）：
 | 種類 | 場所 | 主な確認内容 |
 | --- | --- | --- |
 | 設定 | `tests/unit/auth-config.test.ts`、`tests/api/startup.test.ts` | 認証モード・公開オリジン・プロキシアドレス・利用者対応表の検証、起動拒否時にデータを作成・上書きしないこと、読めない・不正な既存データでの起動拒否（バイト不変・待ち受けなし）、初回だけの合成データ保存、診断に識別子やパスが出ないこと。 |
-| プロキシ認証 | `tests/api/proxy-auth.test.ts` | 偽装ヘッダーの直接接続、転送系ヘッダー、欠落・重複・結合・未登録・無効な識別子、Cookie による成り済まし、Host、別オリジン・Origin なしの書き込み、デモ操作の 404、ACL、帰属、死活確認、エンコードされたパスとエラー応答の `no-store`、実ソケットでの重複ヘッダー。 |
+| プロキシ認証 | `tests/api/proxy-auth.test.ts` | 偽装ヘッダーの直接接続、転送系ヘッダー、欠落・重複・結合・未登録・無効な識別子、Cookie による成り済まし、Host・別サイトの読み取り・起動後の無効化（拒否は error と message まで照合し、メールに依らない `/api/session` で確かめる）、別オリジン・Origin なしの書き込み、デモ操作の 404、メールが読めないこと（一覧 403・受信の直接取得と変更 404）、管理者の操作の帰属、死活確認、エンコードされたパスとエラー応答の `no-store`、実ソケットでの重複ヘッダー。 |
 | ログイン準備 | `tests/unit/login-core.test.ts`、`tests/api/login-http.test.ts`、`tests/api/login-effective-membership.test.ts` | 合成の提供元を注入して、構築拒否、連携の未検証・不一致・別名、実効メンバーシップ（合成のグループ構成で直接・1〜2 段の入れ子・組織・外部を許可し、グループ／組織の項目・別グループ・別組織・非メンバー・不明・未解決・循環・上限・権限なし・停止・削除・鮮度・提供元障害を拒否、経路喪失でのセッション削除と経路変更での継続）、資格を得ても既存の受信箱・LINE の ACL が狭いままであること、宛先の安全性、公開応答の同一性、期限・回数・アカウント単位・対象・接続元・全体の上限、再送、別ブラウザ・再利用・同時提出、固定化、取消イベントと要求ごとの再確認、配送失敗と遅延応答、ハッシュだけの保存と監査、上限と再起動、Cookie・Host・Origin・CSRF・`no-store`、アプリ本体に未接続であること。Bot は記録用の合成関数で、Discord 連携ではない。 |
-| ドメイン | `tests/unit/` | 合成アドレスのみ、Message/Receipt 分離、宛先方針、同期の冪等性・失敗と再試行、ACL、取消、検索・件数・ページ、ラベル、履歴、競合、検証、無害化。 |
-| API | `tests/api/` | 全利用者 × 受信 × エンドポイントの ACL 表、404 の同一性、内部メタデータ非公開、入力検証、障害注入、永続化、ヘッダー、添付、Host 検証（DNS リバインディング）、デモ操作の管理者限定、同期中リセットの 409（遅延コネクター）。 |
+| ドメイン | `tests/unit/` | 合成アドレスのみ、Message/Receipt 分離、宛先方針、同期の冪等性・失敗と再試行、共有受信箱の閲覧（現役委員は全部・確認の無い人は拒否・会員資格の喪失と無効化で即時に拒否）と Grant による編集、検索・件数・ページ、ラベル、履歴、競合、検証、無害化。 |
+| API | `tests/api/` | 全利用者 × 受信 × エンドポイントの ACL 表（読みは現役委員全員、編集は Grant）、404 の同一性、内部メタデータ非公開、入力検証、障害注入、永続化、ヘッダー、添付、Host 検証（DNS リバインディング）、デモ操作の管理者限定、同期中リセットの 409（遅延コネクター）。 |
 | LINE | `tests/unit/line-domain.test.ts`、`tests/api/line.test.ts`、`tests/api/line-startup.test.ts`、`tests/e2e/line.spec.ts` | 正規化・重複・競合・順序・送信取消、旧履歴、送信先の条件、ACL・件数・検索の分離、確認の結び付けと期限、編集後の再確認、同時実行の 1 件成功、権限の取消・無効化、保存失敗、結果不明からの同じキーでの回復、24 時間の境界、429、再起動後の再実行、Host・Origin、trusted-proxy での無効・既定拒否、起動拒否、外部通信なし。画面は模擬の表示・確認内容・送信記録・閲覧者の拒否。 |
 | ブラウザ | `tests/e2e/` | 主要操作、閲覧のみ、直接 URL、検索・ラベルの分離、悪性 HTML、失敗・再試行・取消、競合、入力エラー、権限取消、同期。全テストで外部通信とダイアログが 0 件であることを確認。`proxy.spec.ts` はテスト専用の合成プロキシ経由で、認証済み利用者の表示、書き込み、デモ操作の非表示・404、識別できない利用者の拒否、セッション取得失敗時の中立表示を確認。 |
 | 統合（共通入口・タスク・アカウント認証） | `tests/api/tasks-gateway.test.ts`、`tests/api/account-http.test.ts`、`tests/api/account-startup.test.ts`、`tests/unit/login-password.test.ts`、`tests/e2e/account.spec.ts`、`tests/cross/integration.spec.ts` | Task ゲートウェイの署名・本人対応・元案件 ACL・重複防止と回復・Task サービス停止、DM コードからのパスワード設定・通常ログイン・復旧・失効・CSRF・本人偽装・会員喪失・永続ストアの改ざん検出・production 構成の起動拒否と模擬入口の不存在。`tests/cross/` は実 Task サービスと組み合わせたループバック統合（模擬 Discord 送信を含む）。設計は [統合設計](unified-integration.md)。 |

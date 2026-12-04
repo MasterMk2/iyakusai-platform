@@ -68,31 +68,38 @@ async function signIn(who: Persona): Promise<{ token: string; user: SessionUser 
   return { token, user: user! };
 }
 
-describe('effective-membership login does not widen content access', () => {
-  it('a two-level nested member without grants sees, counts, searches and changes nothing', async () => {
+describe('effective-membership login: shared mail for members, no widening of handling, LINE or administration', () => {
+  // Mail: by default every current committee member reads every shared mailbox, however they are admitted (direct,
+  // nested, organization, external guest). Exceptions (people who may not read) are to be added later. Handling,
+  // LINE and administration still follow the grants and are not widened.
+  it('a two-level nested member without grants reads the shared mail, but changes nothing and sees no LINE', async () => {
     const { user } = await signIn(P.noAccessD);
     expect(user).toMatchObject({ id: P.noAccessD.principalId, canManageAccess: false });
     const id = user.id;
-    expect((await content.call(id, 'GET', '/api/inbox?pageSize=50')).json).toMatchObject({ total: 0, items: [], counts: { email: 0, line: 0 } });
-    expect((await content.call(id, 'GET', `/api/inbox?q=${encodeURIComponent('契約')}`)).json).toMatchObject({ total: 0, counts: { email: 0, line: 0 } });
-    expect((await content.call(id, 'GET', '/api/mailboxes')).json).toEqual([]);
-    expect((await content.call(id, 'GET', '/api/inbox/labels')).json).toEqual([]);
+    const inbox = (await content.call(id, 'GET', '/api/inbox?pageSize=50')).json;
+    expect(inbox.counts).toEqual({ email: 9, line: 0 });
+    expect(new Set(inbox.items.map((i: { source: string }) => i.source))).toEqual(new Set(['email']));
+    expect((await content.call(id, 'GET', `/api/inbox?q=${encodeURIComponent('契約')}`)).json.counts.line).toBe(0);
+    const mailboxes = (await content.call(id, 'GET', '/api/mailboxes')).json;
+    expect(Object.fromEntries(mailboxes.map((m: { id: string; access: string }) => [m.id, m.access]))).toEqual({ 'mbx-support': 'read', 'mbx-sales': 'read', 'mbx-billing': 'read' });
+    expect((await content.call(id, 'GET', '/api/inbox/labels')).json.map((l: { label: string }) => l.label).sort()).toEqual(['契約', '請求', '請求限定ラベル', '要確認'].sort());
     for (const receipt of [R.supportLogin, R.salesQuote, R.billingInvoice]) {
-      expect((await content.call(id, 'GET', `/api/receipts/${receipt}`)).status, receipt).toBe(404);
-      expect((await content.call(id, 'PATCH', `/api/receipts/${receipt}/triage`, { expectedVersion: 1, status: 'done' })).status, receipt).toBe(404);
-      expect((await content.call(id, 'POST', `/api/receipts/${receipt}/notes`, { body: '資格だけのメモ' })).status, receipt).toBe(404);
+      expect((await content.call(id, 'GET', `/api/receipts/${receipt}`)).status, receipt).toBe(200);
+      expect((await content.call(id, 'PATCH', `/api/receipts/${receipt}/triage`, { expectedVersion: 1, status: 'done' })).status, receipt).toBe(403);
+      expect((await content.call(id, 'POST', `/api/receipts/${receipt}/notes`, { body: '資格だけのメモ' })).status, receipt).toBe(403);
     }
     expect((await content.call(id, 'GET', `/api/line/conversations/${CONV.l1}`)).status).toBe(404);
     expect((await content.call(id, 'POST', `/api/line/conversations/${CONV.l1}/notes`, { body: 'x' })).status).toBe(404);
     expect((await content.call(id, 'GET', '/api/admin/access')).status).toBe(403);
   });
 
-  it('an organization member keeps only their own read-only mailbox and LINE grants', async () => {
+  it('an organization member reads the shared mail and keeps only their own read-only mailbox and LINE grants', async () => {
     const { user } = await signIn(P.viewerB);
     const id = user.id;
     const inbox = await content.call(id, 'GET', '/api/inbox?source=email&pageSize=50');
-    expect(new Set(inbox.json.items.map((i: { mailbox: { id: string } }) => i.mailbox.id))).toEqual(new Set(['mbx-support', 'mbx-billing']));
-    expect((await content.call(id, 'GET', `/api/receipts/${R.salesQuote}`)).status).toBe(404);
+    expect(new Set(inbox.json.items.map((i: { mailbox: { id: string } }) => i.mailbox.id))).toEqual(new Set(['mbx-support', 'mbx-sales', 'mbx-billing']));
+    expect((await content.call(id, 'GET', `/api/receipts/${R.salesQuote}`)).status).toBe(200);
+    expect((await content.call(id, 'PATCH', `/api/receipts/${R.salesQuote}/triage`, { expectedVersion: 1, status: 'done' })).status).toBe(403);
     expect((await content.call(id, 'GET', `/api/receipts/${R.supportLogin}`)).status).toBe(200);
     expect((await content.call(id, 'PATCH', `/api/receipts/${R.supportLogin}/triage`, { expectedVersion: 1, status: 'done' })).status).toBe(403);
     expect((await content.call(id, 'GET', `/api/inbox?lineAccountId=${LINE_SHOP}`)).status).toBe(404);
@@ -107,16 +114,21 @@ describe('effective-membership login does not widen content access', () => {
     expect(user.canManageAccess).toBe(true);
     const id = user.id;
     expect((await content.call(id, 'GET', '/api/admin/access')).status).toBe(200);
-    expect((await content.call(id, 'GET', '/api/inbox?pageSize=50')).json).toMatchObject({ total: 0, counts: { email: 0, line: 0 } });
+    // The demo administrator is not a committee member: the inbox is refused (403), receipts are like unknown ones.
+    const inbox = await content.call(id, 'GET', '/api/inbox?pageSize=50');
+    expect(inbox.status).toBe(403);
+    expect(inbox.json).toEqual({ error: 'forbidden', message: '現役委員であることを確認できません。' });
     expect((await content.call(id, 'GET', `/api/receipts/${R.supportLogin}`)).status).toBe(404);
     expect((await content.call(id, 'GET', `/api/line/conversations/${CONV.l1}`)).status).toBe(404);
   });
 
-  it('a nested external member is assessed like anyone else and keeps the principal ACL', async () => {
+  it('a nested external member is assessed like anyone else: reads the shared mail, edits only by grant', async () => {
     const { user } = await signIn(P.externalC);
     expect(user).toMatchObject({ id: P.externalC.principalId, canManageAccess: false });
     const id = user.id;
-    expect((await content.call(id, 'GET', `/api/receipts/${R.supportLogin}`)).status).toBe(404);
+    // Default: everyone admitted reads every shared mailbox; exceptions (people who may not read) are to be added later.
+    expect((await content.call(id, 'GET', `/api/receipts/${R.supportLogin}`)).status).toBe(200);
+    expect((await content.call(id, 'PATCH', `/api/receipts/${R.supportLogin}/triage`, { expectedVersion: 1, status: 'done' })).status).toBe(403);
     expect((await content.call(id, 'GET', `/api/receipts/${R.salesQuote}`)).status).toBe(200);
     expect((await content.call(id, 'PATCH', `/api/receipts/${R.salesQuote}/triage`, { expectedVersion: 1, status: 'done' })).status).toBe(403);
     expect((await content.call(id, 'GET', '/api/admin/access')).status).toBe(403);
