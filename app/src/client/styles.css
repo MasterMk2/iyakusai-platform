@@ -1010,13 +1010,17 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .bowtie-scroll > .bowtie-heads, .bowtie-scroll > .bowtie-body { min-width: 640px; }
   .bowtie-heads { position: static; }
 }
+/* Wider lists: the status buttons sit on one line at the bottom right, beside the details. Five buttons since
+   未確認 (2026-12-04) take about 308px; wrapped to two lines they grew upwards over the deadline and the row
+   above (2026-12-05), so they do not wrap and the details keep 324px clear. A one-line detail is as tall as the
+   buttons (30px), centred beside them, so the buttons stay below the title line. */
 @container (min-width: 600px) {
-  .task-row.has-buttons > .row-open > :not(.row-line) { padding-right: 262px; }
-  .task-row.has-buttons > .status-buttons { position: absolute; right: 12px; bottom: 8px; padding: 0; max-width: 250px; }
-  .task-row.has-buttons > .status-buttons:has(.task-done-confirm, .status, .task-reopen) { position: static; max-width: none; padding: 0 12px 10px; }
-  .task-row.has-buttons:has(.task-reopen) > .row-open > :not(.row-line) { padding-right: 0; }
-  .task-row.has-buttons:has(> .task-row-error) > .status-buttons { position: static; max-width: none; padding: 0 12px 10px; }
-  .task-row.has-buttons:has(> .task-row-error) > .row-open > :not(.row-line) { padding-right: 0; }
+  .task-row.has-buttons > .row-open > :not(.row-line) { padding-right: 324px; min-height: 30px; align-content: center; }
+  .task-row.has-buttons > .status-buttons { position: absolute; right: 12px; bottom: 10px; padding: 0; flex-wrap: nowrap; }
+  .task-row.has-buttons > .status-buttons:has(.task-done-confirm, .status, .task-reopen) { position: static; flex-wrap: wrap; padding: 0 12px 10px; }
+  .task-row.has-buttons:has(.task-reopen) > .row-open > :not(.row-line) { padding-right: 0; min-height: 0; }
+  .task-row.has-buttons:has(> .task-row-error) > .status-buttons { position: static; flex-wrap: wrap; padding: 0 12px 10px; }
+  .task-row.has-buttons:has(> .task-row-error) > .row-open > :not(.row-line) { padding-right: 0; min-height: 0; }
   .row.task-child.has-buttons > .status-buttons { padding-left: 0; }
   .row.task-child.has-buttons > .status-buttons:has(.task-done-confirm, .status, .task-reopen) { padding-left: 36px; }
   .row.task-child.has-buttons:has(> .task-row-error) > .status-buttons { padding-left: 36px; }
@@ -1041,6 +1045,12 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .task-done-confirm { flex: 1 1 100%; margin-top: 4px; padding: 10px 12px; border-radius: 6px; background: var(--amber-bg); color: var(--ink); font-size: 14px; }
 .task-done-confirm p { margin: 0 0 8px; }
 .thread-status .status-buttons, .detail-section > .status-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+/* A task has five statuses (未確認 since 2026-12-04): one line of five, not four and one left alone. Narrow
+   side padding keeps a three-letter label on one line down to a 320px phone. */
+.detail-section > .task-status-buttons { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.detail-section > .task-status-buttons .status-button { padding-inline: 4px; white-space: nowrap; }
+.detail-section > .task-status-buttons .status-button[aria-pressed='true'] { padding-inline: 3px; }
+.detail-section > .task-status-buttons .task-reopen { padding-inline: 14px; }
 .thread-status .status-button, .detail-section .status-buttons .status-button { min-height: 40px; }
 .thread-status .status-buttons > *:not(.status-button), .detail-section .status-buttons > *:not(.status-button) { grid-column: 1 / -1; }
 .detail-section .status-buttons .task-reopen { grid-column: 1 / -1; justify-self: start; }
