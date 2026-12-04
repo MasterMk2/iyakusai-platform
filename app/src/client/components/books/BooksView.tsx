@@ -9,6 +9,7 @@ import { ClaimsSection } from './ClaimsSection';
 import { FileboxSection } from './filebox/FileboxSection';
 import { CurrentYearContext } from './common';
 import { FeatureSwitches } from './FeatureSwitches';
+import { ConversionSection } from './ledger/ConversionSection';
 import { LedgerSection } from './LedgerSection';
 import { TxSection } from './ledger/TxSection';
 import { LedgerReportSection } from './ledger/ReportSection';
@@ -80,6 +81,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     render: (p) => p.payments && <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />,
   },
   { key: 'yayoi', label: '弥生', mode: 'journals', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'conversion', label: '切り替えの下見', mode: 'journals', feature: 'ledger-switch', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
   {
     key: 'settings',
     label: '科目と設定',
