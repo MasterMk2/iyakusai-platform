@@ -29,6 +29,9 @@ export interface OldLine {
   department: string;
 }
 
+/** Where an old journal came from (journals.source). 立替精算's ('claim') are not in the plan: A moves them. */
+export type OldSource = 'manual' | 'deposit' | 'yayoi' | 'claim';
+
 /** An old journal that is not voided. `ref` is its number (J-000123), or 弥生's key for an import. */
 export interface OldJournal {
   ref: string;
@@ -37,6 +40,10 @@ export interface OldJournal {
   memo: string;
   department: string;
   lines: OldLine[];
+  /** Absent: 'manual'. A 'deposit' journal (入金から記帳) becomes the payments screen's transaction. */
+  source?: OldSource;
+  /** journals.source_ref: the deposit's id for a 'deposit' journal. */
+  sourceRef?: string | null;
 }
 
 export interface ConvAccount {
@@ -72,11 +79,15 @@ export interface ConversionInput {
 
 export type PlanTxKind = 'income' | 'expense' | 'move' | 'reclass';
 
-/** A transaction to write: the fields of the ledger's TxInput (source 'migration'), plus where it came from. */
+/** A transaction to write: the fields of the ledger's TxInput, plus where it came from. */
 export interface PlanTx {
-  /** The sourceRef: the journal's number, with #n for the n-th part when one journal or one settlement makes several. */
+  /** The journal's number, with #n for the n-th part when one journal or one settlement makes several. */
   ref: string;
   journalRef: string;
+  /** 'payments' for a journal booked from a deposit (入金から記帳: the payments screen changes it), else 'migration'. */
+  source: 'migration' | 'payments';
+  /** What the ledger keeps as the record it came from: `ref`, or the deposit's id (#n) for 'payments'. */
+  sourceRef: string;
   kind: PlanTxKind;
   date: string;
   accrualDate: string;
@@ -132,7 +143,8 @@ export type MismatchReason =
   | 'unpaired_settlement'
   | 'decision_invalid'
   | 'opening_category'
-  | 'opening_shape';
+  | 'opening_shape'
+  | 'before_opening';
 
 export interface Mismatch {
   ref: string;
@@ -230,8 +242,10 @@ export function planConversion(input: ConversionInput): ConversionPlan {
         miss(ref, 'opening_shape', '収入・支出の科目に期首残高があります。');
         continue;
       }
-      const d = decisions.find((x): x is Extract<ConversionDecision, { kind: 'openingItem' }> => x.kind === 'openingItem' && x.accountId === a.id);
-      if (!d) miss(ref, 'opening_category', '期首の残高を一覧の項目にするための科目を選んでください。');
+      const found = decisions.find((x): x is Extract<ConversionDecision, { kind: 'openingItem' }> => x.kind === 'openingItem' && x.accountId === a.id);
+      const d = found && isPl(found.categoryId) ? found : undefined;
+      if (found && !d) miss(ref, 'decision_invalid', '選んだ科目が収入・支出の科目ではありません。');
+      else if (!d) miss(ref, 'opening_category', '期首の残高を一覧の項目にするための科目を選んでください。');
       items.push({
         ref,
         kind: row.amountYen > 0 ? 'receivable' : 'payable',
@@ -264,9 +278,14 @@ export function planConversion(input: ConversionInput): ConversionPlan {
       miss(j.ref, 'unbalanced', '借方と貸方の合計が合いません。');
       continue;
     }
+    if (input.openings && j.date < input.openings.onDate) {
+      miss(j.ref, 'before_opening', `期首（${input.openings.onDate}）より前の日付の仕訳です。口座の起点より前の取引は書けません。`);
+      continue;
+    }
     const money = ls.filter((l) => isMoney(l.accountId));
     const pl = ls.filter((l) => isPl(l.accountId));
     const list = ls.filter((l) => !isMoney(l.accountId) && !isPl(l.accountId));
+    const fromDeposit = j.source === 'deposit' && typeof j.sourceRef === 'string' && j.sourceRef !== '';
     const base = {
       journalRef: j.ref,
       date: j.date,
@@ -276,7 +295,12 @@ export function planConversion(input: ConversionInput): ConversionPlan {
     };
     const who = (l: OldLine | undefined) => j.counterparty || l?.partner || '';
     const dept = (l: OldLine | undefined) => j.department || l?.department || '';
-    const refOf = (i: number, n: number) => (n === 1 ? j.ref : `${j.ref}#${i + 1}`);
+    // The ref (and the record kept in the ledger) of the i-th of n transactions made from this journal.
+    const refOf = (i: number, n: number) => {
+      const ref = n === 1 ? j.ref : `${j.ref}#${i + 1}`;
+      if (!fromDeposit) return { ref, source: 'migration' as const, sourceRef: ref };
+      return { ref, source: 'payments' as const, sourceRef: n === 1 ? j.sourceRef! : `${j.sourceRef!}#${i + 1}` };
+    };
 
     if (list.length > 0) {
       planList(j, money, pl, list);
@@ -289,7 +313,7 @@ export function planConversion(input: ConversionInput): ConversionPlan {
       pl.forEach((p, i) => {
         txs.push({
           ...base,
-          ref: refOf(i, pl.length),
+          ...refOf(i, pl.length),
           kind: p.side === 'credit' ? 'income' : 'expense',
           amountYen: p.amountYen,
           accountId: m.accountId,
@@ -321,7 +345,7 @@ export function planConversion(input: ConversionInput): ConversionPlan {
         const to = one.side === 'credit' ? l : one;
         txs.push({
           ...base,
-          ref: refOf(i, many.length),
+          ...refOf(i, many.length),
           kind: 'move',
           amountYen: l.amountYen,
           accountId: from.accountId,
@@ -341,7 +365,7 @@ export function planConversion(input: ConversionInput): ConversionPlan {
       money.forEach((m, i) => {
         txs.push({
           ...base,
-          ref: refOf(i, money.length),
+          ...refOf(i, money.length),
           kind: m.side === 'debit' ? 'income' : 'expense',
           amountYen: m.amountYen,
           accountId: m.accountId,
@@ -378,7 +402,7 @@ export function planConversion(input: ConversionInput): ConversionPlan {
       many.forEach((l, i) => {
         txs.push({
           ...base,
-          ref: refOf(i, many.length),
+          ...refOf(i, many.length),
           kind: 'reclass',
           amountYen: l.amountYen,
           accountId: null,
@@ -439,9 +463,13 @@ export function planConversion(input: ConversionInput): ConversionPlan {
     chosen.forEach((it) => used.add(it.ref));
     pairs.push({ settlementRef: s.ref, itemRefs: chosen.map((it) => it.ref), pairedBy });
     chosen.forEach((it, i) => {
+      const ref = chosen.length === 1 ? s.ref : `${s.ref}#${i + 1}`;
+      // What settleItems writes: the item's 科目, 発生日, 相手先, 摘要 and 部局; the settlement's day and account.
       txs.push({
-        ref: chosen.length === 1 ? s.ref : `${s.ref}#${i + 1}`,
+        ref,
         journalRef: s.ref,
+        source: 'migration',
+        sourceRef: ref,
         kind: it.kind === 'payable' ? 'expense' : 'income',
         date: s.date,
         accrualDate: it.accrualDate,
@@ -450,9 +478,9 @@ export function planConversion(input: ConversionInput): ConversionPlan {
         toAccountId: null,
         categoryId: it.categoryId,
         toCategoryId: null,
-        counterparty: it.counterparty || s.counterparty,
-        memo: it.memo || s.memo,
-        department: it.department || s.department,
+        counterparty: it.counterparty,
+        memo: it.memo,
+        department: it.department,
         itemRef: it.ref,
       });
     });
@@ -494,6 +522,8 @@ export function planConversion(input: ConversionInput): ConversionPlan {
       txs.push({
         ref: s.ref,
         journalRef: s.ref,
+        source: 'migration',
+        sourceRef: s.ref,
         kind: s.itemKind === 'payable' ? 'expense' : 'income',
         date: s.date,
         accrualDate: d.accrualDate ?? s.date,
