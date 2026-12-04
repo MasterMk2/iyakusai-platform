@@ -214,7 +214,8 @@ async function driveFilters(page, state) {
 }
 
 async function recordPersona(browser, origin, persona, maxVisits) {
-  const context = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1280, height: 900 } });
+  // No service worker (2026-12-04): every API request stays the page's own, so the counts below see each one.
+  const context = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
   const page = await context.newPage();
   const state = { inflight: 0, timeouts: 0 };
   const get = {};

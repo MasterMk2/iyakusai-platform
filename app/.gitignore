@@ -50,6 +50,9 @@ Thumbs.db
 test-results/
 playwright-report/
 *.png
+# The installable web app's icons and the owl they are drawn from (2026-12-04): committed, not test output.
+!src/pwa/icons/*.png
+!scripts/pwa-icons/*.png
 
 # Synthetic ledger written by tests/rental/fixtures/make_python_ledger.py (no real data).
 !tests/rental/fixtures/python-ledger/folder/rental.sqlite3

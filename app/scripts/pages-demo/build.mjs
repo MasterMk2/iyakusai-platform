@@ -7,7 +7,7 @@
 // 2. index.html に起動用スクリプト（web/demo-boot.js）と「公開デモ」の注記を入れる。
 // 3. 合成データのサーバーを一時フォルダで起動し、応答を demo-data/ に録る（record.mjs）。
 // 4. 録ったものに合成データ以外が混じっていないかを見る（screen.mjs）。混じっていたら失敗で終える。
-import { copyFile, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -53,7 +53,10 @@ const note = [
   '</div>',
 ].join('');
 html = html.replace(/<body([^>]*)>/, (m) => `${m}\n    ${note}`);
+// The demo is not an app to install (its manifest names the app's own addresses), and it registers no service worker.
+html = html.replace(/\s*<link rel="manifest"[^>]*>/, '');
 await writeFile(htmlPath, html);
+await Promise.all(['manifest.webmanifest', 'sw.js'].map((name) => rm(path.join(OUT, name), { force: true })));
 await copyFile(path.join(HERE, 'web/demo-boot.js'), path.join(OUT, 'demo-boot.js'));
 
 const problems = await screen(OUT);
