@@ -136,6 +136,51 @@ for (const viewer of [true, false]) {
   });
 }
 
+/** A one-page PDF with a few words in Helvetica (ASCII only), for a first page that has something to draw. */
+function textPdf(words: string[]): Buffer {
+  const text = words.map((w, i) => `BT /F1 28 Tf 60 ${760 - i * 44} Td (${w}) Tj ET`).join(' ');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets = objects.map((body, i) => {
+    const at = out.length;
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+test('証憑: a PDF shows its first page in the list — drawn when put in, and filled in for one put in without', async ({ page, playwright, baseURL }) => {
+  const api = await as(playwright, baseURL!, 'u-editor-c');
+  await switchOn(api, await as(playwright, baseURL!, 'u-admin'));
+  // Put in without a picture (as before 2026-12-05, or through the import API): the list draws and keeps one.
+  const old = (await (await api.post('/api/books/filebox', { multipart: { file: { name: `old_${RUN}.pdf`, mimeType: 'application/pdf', buffer: textPdf(['INVOICE', `OLD ${RUN}`, 'Total 12,345 JPY']) } } })).json()).item;
+  expect(old).toMatchObject({ thumbUrl: null, canFillThumb: true });
+  await openFilebox(page);
+  await expect.poll(async () => (await (await api.get(`/api/books/filebox/${old.id}`)).json()).item.thumbUrl, { timeout: 30_000 }).toBe(`/api/books/filebox/${old.id}/thumb`);
+  const card = page.getByTestId('filebox-card').filter({ hasText: `No.${old.no}` });
+  await expect(card.locator('.filebox-thumb img')).toBeVisible();
+  await expect(card.locator('.filebox-pdf-tag')).toHaveText('PDF');
+  // Kept as it was otherwise: the same version.
+  expect((await (await api.get(`/api/books/filebox/${old.id}`)).json()).item.version).toBe(old.version);
+
+  // Put in through the screen: the picture goes with the file.
+  await page.getByTestId('filebox-input').setInputFiles({ name: `new_${RUN}.pdf`, mimeType: 'application/pdf', buffer: textPdf(['RECEIPT', `NEW ${RUN}`]) });
+  await expect(page.getByRole('status').filter({ hasText: '1 件を入れました。' })).toBeVisible();
+  const fresh = (await (await api.get('/api/books/filebox?state=open')).json()).items.find((i: { file: { name: string } }) => i.file.name === `new_${RUN}.pdf`);
+  expect(fresh.thumbUrl).toBe(`/api/books/filebox/${fresh.id}/thumb`);
+  const thumb = await api.get(fresh.thumbUrl);
+  expect(thumb.headers()['content-type']).toBe('image/jpeg');
+});
+
 test('証憑: set a file aside (対象外) and bring it back', async ({ page, playwright, baseURL }) => {
   const api = await as(playwright, baseURL!, 'u-editor-c');
   await switchOn(api, await as(playwright, baseURL!, 'u-admin'));

@@ -179,6 +179,43 @@ describe('証憑: putting files in and describing them', () => {
     expect((await upload(VIEWER_B, 'd.png', demoReceiptPng(15), Buffer.concat([demoReceiptPng(16), Buffer.alloc(300 * 1024)]))).status).toBe(422);
   });
 
+  it('fills in a PDF’s small picture once, for those who may open it and write in the box, without a new version (2026-12-05)', async () => {
+    books.setSetting('features', { filebox: true });
+    grantFilebox(EDITOR_C);
+    const fill = async (persona: string, id: string, thumb: Buffer): Promise<Res> => {
+      const boundary = `----synthetic${randomBytes(8).toString('hex')}`;
+      const payload = Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="thumb"; filename="thumb.jpg"\r\nContent-Type: application/octet-stream\r\n\r\n`), thumb, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+      const res = await app.inject({ method: 'PUT', url: `/api/books/filebox/${id}/thumb`, headers: { host: TEST_HOST, origin: ORIGIN, 'x-smm-csrf': '1', cookie: `${SESSION_COOKIE}=${persona}`, 'content-type': `multipart/form-data; boundary=${boundary}` }, payload });
+      return { status: res.statusCode, json: res.json() };
+    };
+    const thumbOf = async (url: string) => (await app.inject({ method: 'GET', url, headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=${EDITOR_C}` } })).rawPayload;
+    const pdf = (await upload(EDITOR_C, '請求書.pdf', demoInvoicePdf(['X']))).json.item as FileboxItemView;
+    expect(pdf).toMatchObject({ thumbUrl: null, canFillThumb: true });
+    const before = (await call(EDITOR_C, 'GET', `/api/books/filebox/${pdf.id}`)).json;
+    const row = fileboxStore(books).item(pdf.id)!;
+    // 会計を見る alone sees it but does not fill it (a viewer's phone does not fetch every PDF); no access at all: 403.
+    expect(((await call(VIEWER_B, 'GET', `/api/books/filebox/${pdf.id}`)).json.item as FileboxItemView).canFillThumb).toBe(false);
+    expect((await fill(VIEWER_B, pdf.id, demoReceiptPng(1))).status).toBe(403);
+    expect((await fill(NOACCESS_D, pdf.id, demoReceiptPng(1))).status).toBe(403);
+    // Not a picture (a PDF), or too big: refused.
+    expect((await fill(EDITOR_C, pdf.id, demoInvoicePdf(['Y']))).status).toBe(422);
+    expect((await fill(EDITOR_C, pdf.id, Buffer.concat([demoReceiptPng(2), Buffer.alloc(300 * 1024)]))).status).toBe(422);
+    // Filled: kept for everyone; the version, 更新 and the history as they were.
+    const filled = await fill(EDITOR_C, pdf.id, demoReceiptPng(3));
+    expect(filled.status).toBe(200);
+    expect(filled.json).toMatchObject({ filled: true, item: { thumbUrl: `/api/books/filebox/${pdf.id}/thumb`, version: pdf.version, canFillThumb: false } });
+    expect((await thumbOf(filled.json.item.thumbUrl)).equals(demoReceiptPng(3))).toBe(true);
+    expect(fileboxStore(books).item(pdf.id)).toMatchObject({ version: row.version, updated_at: row.updated_at, updated_by: row.updated_by });
+    expect((await call(EDITOR_C, 'GET', `/api/books/filebox/${pdf.id}`)).json.history).toEqual(before.history);
+    // Never replaced: another screen that comes later changes nothing.
+    expect((await fill(EDITOR_C, pdf.id, demoReceiptPng(4))).json).toMatchObject({ filled: false });
+    expect((await thumbOf(filled.json.item.thumbUrl)).equals(demoReceiptPng(3))).toBe(true);
+    // A photo's picture is made when it is put in, not afterwards.
+    const photo = (await upload(EDITOR_C, 'plain.png', demoReceiptPng(5))).json.item as FileboxItemView;
+    expect(photo.canFillThumb).toBe(false);
+    expect((await fill(EDITOR_C, photo.id, demoReceiptPng(6))).status).toBe(422);
+  });
+
   it('lets whoever put a file in describe it; another file needs 会計の確定; an old screen gets 409', async () => {
     on();
     const mine = (await upload(VIEWER_B, 'a.png', demoReceiptPng(5))).json.item as FileboxItemView;

@@ -64,7 +64,10 @@ export interface FileboxItemView extends FileboxFields {
   /** 対象外 because the receipt was taken off the books by an earlier version of the app (not set aside here). */
   removedFromBooks: boolean;
   file: { id: string; name: string; type: ReceiptType; bytes: number };
-  /** The small picture for the list, when the screen sent one (a photo); otherwise the list shows the file itself. */
+  /**
+   * The small picture for the list, when a screen made one (a photo; a PDF's first page since 2026-12-05); otherwise
+   * the list shows a photo itself, or the PDF mark.
+   */
   thumbUrl: string | null;
   uploadedAt: string;
   uploadedByName: string;
@@ -77,6 +80,8 @@ export interface FileboxItemView extends FileboxFields {
   canAttach: boolean;
   /** The file itself can be opened by this member (once attached it is the books', for 会計を見る). */
   canOpenFile: boolean;
+  /** A PDF without its small picture, that this member's screen draws and fills in (PUT …/thumb). */
+  canFillThumb: boolean;
   version: number;
 }
 
