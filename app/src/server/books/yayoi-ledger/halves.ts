@@ -119,9 +119,14 @@ export function entryDigest(e: YayoiEntry): string {
   return createHash('sha256').update(JSON.stringify([e.piece, e.date, debit, credit, e.amountYen, e.memo])).digest('hex').slice(0, 32);
 }
 
-/** The digest of a piece as the transaction is now ('voided' when withdrawn, 'unfit:…' when its kind changed). */
+/**
+ * The digest of a piece as the transaction is now ('voided' when withdrawn, 'unfit:…' when its kind changed, 'split'
+ * when one journal for both halves no longer fits because the 発生日 moved off the 日付: 弥生 has it in the year of the
+ * 日付, the book in the year of the 発生日).
+ */
 export function pieceDigest(tx: TxForYayoi & { voided: boolean }, piece: YayoiPiece, kindOf: (accountId: string) => AccountKind | undefined): string {
   if (tx.voided) return 'voided';
+  if (piece === 'both' && tx.date !== tx.accrualDate) return 'split';
   const e = entryOf(tx, piece, null, kindOf);
   return e ? entryDigest(e) : `unfit:${tx.kind}`;
 }

@@ -246,6 +246,12 @@ export function fixList(books: BooksStore, r: YayoiReading = readForYayoi(books)
         const what = t.source === 'yayoi' || s.own?.mark === 'from_yayoi' ? '弥生から来た取引' : '切り替えの前に弥生へ書き出した取引';
         push({ subject: 'tx', subjectId: t.id, label: `${t.number}（${from}${what}）`, date: t.date, amountYen: t.amountYen, why: done(t.voided, `切り替えのあとで${what}`), digest: `rev:${changes[0]!.id}` });
       }
+    } else if (s.item !== null && (s.item.owner === 'yayoi' || (s.itemOrigin !== null && LEGACY_IN_YAYOI.has(s.itemOrigin.mark)))) {
+      // It paid an item whose 発生 弥生 has: a 科目 changed here is not in 弥生's 発生 (費用／立替金 keeps the old one).
+      const changes = ledger.revisions('tx', t.id).filter((x) => x.at > since && (x.action === 'recategorized' || x.action === 'updated') && x.before?.categoryId !== x.after?.categoryId);
+      if (changes.length > 0) {
+        push({ subject: 'tx', subjectId: t.id, label: t.number, date: t.accrualDate, amountYen: t.amountYen, why: '発生が弥生にある取引の科目を、切り替えのあとで直しました（弥生の発生の仕訳の科目を直してください）', digest: `rev:${changes[0]!.id}` });
+      }
     }
   }
 

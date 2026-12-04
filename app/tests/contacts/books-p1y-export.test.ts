@@ -7,7 +7,7 @@ import type { YayoiLedgerPlan } from '../../src/shared/books-yayoi.js';
 import { DomainError } from '../../src/server/domain/types.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
-import { createTx, LEDGER_REFUSALS, LedgerRefused, LedgerStore, moneyBalance, openItem, restoreTx, settleItems, updateItem, updateTx, voidTx } from '../../src/server/books/ledger/index.js';
+import { createTx, LEDGER_REFUSALS, LedgerRefused, LedgerStore, moneyBalance, openItem, recategorizeTx, restoreTx, settleItems, updateItem, updateTx, voidTx } from '../../src/server/books/ledger/index.js';
 import { conversionPreview, RevertRefused, revertSwitch, saveConversionDecisions, switchToLedger } from '../../src/server/books/ledger/switch.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
 import { BooksStore, type NewJournal } from '../../src/server/books/store.js';
@@ -243,6 +243,20 @@ describe('the old books’ marks through the switch', () => {
   });
 });
 
+describe('a transaction that paid an item 弥生 has', () => {
+  it('lists a 科目 changed here, which 弥生’s 発生 does not follow', () => {
+    const { a, ledger } = switchedBook();
+    exportYear(2026);
+    const paid = ledger.txs().find((t) => t.sourceRef === 'J-000006#1')!;
+    recategorizeTx(ledger, paid.id, paid.version, { categoryId: a.meet }, '科目を直す（試験）', w);
+    expect(fixList(books).map((f) => [f.subject, f.label, f.date])).toEqual([
+      ['journal', 'J-000003', '2026-02-11'],
+      ['tx', paid.number, '2026-03-05'],
+      ['categorized', expect.stringContaining('J-000008'), '2026-03-25'],
+    ]);
+  });
+});
+
 describe('a transaction of the single-entry book', () => {
   it('goes in two journals when the 発生日 and the 日付 differ, each in the year of its day', () => {
     const { a, ledger } = switchedBook();
@@ -278,6 +292,14 @@ describe('a transaction of the single-entry book', () => {
     // The 決済 of 2027 is still to write, and only it.
     const next = planLedgerExport(books, { fiscalYear: 2027, to: null });
     expect(next.pieces.map((p) => [p.piece, p.entry.debitId, p.entry.creditId, p.journal.number.endsWith('/決済')])).toEqual([['payment', a.pay, a.cash, true]]);
+
+    // One journal sent for both halves, then only its 発生日 moved: 弥生 has the old day, so fix by hand (not sent again).
+    const same = ledger.txs().find((t) => t.memo === '合成の同じ日')!;
+    const halves = () => fixList(books).filter((f) => f.subject === 'half');
+    expect(halves()).toEqual([]);
+    updateTx(ledger, same.id, same.version, { ...same, accrualDate: '2026-12-08' }, '発生日を直す（試験）', { ...w, by: 'manual' });
+    expect(halves().map((f) => [f.subjectId, f.why])).toEqual([[`${same.id}:both`, '弥生へ書き出したあとで取引を直しました']]);
+    expect(pieces(2026)).toEqual([]);
   });
 
   it('refuses the export without a bridge account, with characters 弥生 cannot read, when the plan changed, and before the switch', () => {
