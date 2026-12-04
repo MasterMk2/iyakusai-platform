@@ -39,7 +39,8 @@ import { canEditAnything, candidateScopes, kindInList, kindOfNew, ruleRights, sc
 // Managing the editions (2026-12-05, 来年のWebサイト「システム内で完結」v1 §3, §4.1): making one, its settings, theme and
 // data types, taking one off, switching and taking a switch back, and the design (fonts) of an edition, for access
 // administrators only. Their writes run on to the end on the editor's server when the app stops waiting (§3.7), so the
-// app waits longer for them (300 s), and the tab reads the list again when no answer comes.
+// app waits longer for them (300 s), and the tab reads the list again when no answer comes. The look of a switch and
+// publishing the design (or taking it back) are waited for as long.
 
 export interface SiteEditorRuntime {
   config: SiteEditorConfig;
@@ -81,7 +82,8 @@ const FILE = '(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.(?:html
 const P = SITE_EDITOR_PREFIX;
 // The first match wins: the editor's pages before the files. Every path needs the writing right; `need` adds the
 // publishing right, or being an access administrator. A path with a page's id (`page`) needs them in the page's kind.
-// `slow`: a write the editor's server runs on to the end however long it takes (§3.7); waited for longer.
+// `slow`: a write the editor's server runs on to the end however long it takes (§3.7), the look of a switch, and the
+// design's publishing (every page written again); waited for longer.
 const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'publish' | 'manage'; page?: true; slow?: true }[] = [
   { method: 'GET', pattern: new RegExp(`^${P}${E}/editor/(?:index\\.html|posts\\.html)?$`), kind: 'page' },
   { method: 'GET', pattern: new RegExp(`^${P}${E}/(?:editor|source)/${FILE}$`), kind: 'file' },
@@ -104,10 +106,13 @@ const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'pub
   { method: 'POST', pattern: new RegExp(`^${P}/api/editions/undo-switch$`), kind: 'api', need: 'manage', slow: true },
   { method: 'GET', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/(?:settings|theme|types)$`), kind: 'api', need: 'manage' },
   { method: 'POST', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/(?:settings|theme|types|remove|switch)$`), kind: 'api', need: 'manage', slow: true },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/switch/preview$`), kind: 'api', need: 'manage' },
+  // The look of a switch reads both whole sites (2026-12-05: waited for as long as the switch).
+  { method: 'POST', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/switch/preview$`), kind: 'api', need: 'manage', slow: true },
   // The site's design (its fonts; WebGenEngine's design.md §5), of an edition too: what the editor's design.html asks.
+  // Publishing it and taking it back write every published page again, as a theme does (slow).
   { method: 'GET', pattern: new RegExp(`^${P}${E}/api/design$`), kind: 'api', need: 'manage' },
-  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/design/(?:draft|publish|undo-publish)$`), kind: 'api', need: 'manage' },
+  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/design/draft$`), kind: 'api', need: 'manage' },
+  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/design/(?:publish|undo-publish)$`), kind: 'api', need: 'manage', slow: true },
 ];
 // The edition (its /e/<id>, or none), the page and what is done to it, on a path the table above let through with `page`.
 const PAGE_PATH = new RegExp(`^${P}((?:/e/${EDITION_ID})?)/api/pages/(${PAGE_ID})/([a-z-]+)`);

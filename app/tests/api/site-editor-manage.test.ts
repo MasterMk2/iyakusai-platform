@@ -27,7 +27,8 @@ const CONFIG: SiteEditorConfig = {
 };
 const MANAGE_SAID = '年のサイトの管理（作る・設定・入れ替えなど）、書体のデザイン、プラグインを使えるのは、権限管理者だけです。必要なときは権限管理者に頼んでください。';
 
-// Every way of managing, with whether it is a write the editor's server runs on to the end (v1 §3.7).
+// Every way of managing, with whether the app waits long for it: the writes the editor's server runs on to the end (v1
+// §3.7), the look of a switch and publishing the design or taking it back (every page written again).
 const WAYS: [method: 'GET' | 'POST', url: string, slow: boolean][] = [
   ['POST', '/site-editor/api/editions', true],
   ['POST', '/site-editor/api/editions/undo-switch', true],
@@ -38,16 +39,16 @@ const WAYS: [method: 'GET' | 'POST', url: string, slow: boolean][] = [
   ['GET', '/site-editor/api/editions/2027/types', false],
   ['POST', '/site-editor/api/editions/2027/types', true],
   ['POST', '/site-editor/api/editions/2027/remove', true],
-  ['POST', '/site-editor/api/editions/2027/switch/preview', false],
+  ['POST', '/site-editor/api/editions/2027/switch/preview', true],
   ['POST', '/site-editor/api/editions/2027/switch', true],
   ['GET', '/site-editor/api/design', false],
   ['POST', '/site-editor/api/design/draft', false],
-  ['POST', '/site-editor/api/design/publish', false],
-  ['POST', '/site-editor/api/design/undo-publish', false],
+  ['POST', '/site-editor/api/design/publish', true],
+  ['POST', '/site-editor/api/design/undo-publish', true],
   ['GET', '/site-editor/e/2027/api/design', false],
   ['POST', '/site-editor/e/2027/api/design/draft', false],
-  ['POST', '/site-editor/e/2026-thanks/api/design/publish', false],
-  ['POST', '/site-editor/e/2027/api/design/undo-publish', false],
+  ['POST', '/site-editor/e/2026-thanks/api/design/publish', true],
+  ['POST', '/site-editor/e/2027/api/design/undo-publish', true],
 ];
 
 interface Seen {
@@ -196,7 +197,7 @@ describe('managing the editions (/site-editor/api/editions/…, …/api/design)'
 });
 
 describe("how long the app waits for the editor's server", () => {
-  it('is 20 s for most paths and 300 s for the writes that run on to the end', () => {
+  it('is 20 s for most paths and 300 s for the long ones', () => {
     expect(SITE_EDITOR_TIMEOUTS).toEqual({ normal: 20_000, slow: 300_000 });
   });
 

@@ -74,6 +74,8 @@ function world(o: { none?: boolean; lastSwitch?: boolean } = {}) {
     prepared: [{ id: '20270101-a1b2', title: '合成の見本の記事', published: false, deleted: false }],
     // The switch is done, but its answer is lost on the way (the app's 502).
     loseSwitch: false,
+    // The root has more than the look lists (rootOtherTruncated).
+    truncated: false,
     sent: [] as Sent[],
   };
   return w;
@@ -142,6 +144,13 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
           { path: 'img/synthetic-map.png', exists: true, pages: ['access.html'] },
           { path: 'gone.pdf', exists: false, pages: ['index.html'] },
         ],
+        // What of the root may be copied or taken off (WebGenEngine #67).
+        rootOther: [
+          { path: 'docs', kind: 'dir', referenced: false },
+          { path: 'img', kind: 'dir', referenced: true },
+          { path: 'logo-check.html', kind: 'file', referenced: false },
+        ],
+        rootOtherTruncated: w.truncated,
         copy: body.copy ?? [],
         retire: body.retire ?? [],
         posts: {
@@ -397,9 +406,15 @@ test('the switch: looked at, each post chosen, looked at again, the name tag typ
   await expect(page.getByTestId('site-switch-stubs')).toContainText('案内ページ 3 件');
   await expect(page.getByTestId('site-switch-submit')).toHaveCount(0);
   await page.locator('[data-testid="site-switch-post"][data-post="20270101-a1b2"]').getByLabel('残す').check();
-  await page.locator('[data-testid="site-switch-file"][data-path="img/synthetic-map.png"]').getByLabel('過去のフォルダへ写す').check();
-  await page.getByTestId('site-switch-path').fill('/logo-check.html');
-  await page.getByTestId('site-switch-path-add').click();
+  // The things of the root and what the pages point to, one row a path: the map under its folder, a page nothing
+  // points to said so, a path that is not there without a choice; no field to type a path while the list is whole.
+  const files = page.getByTestId('site-switch-file');
+  expect(await files.evaluateAll((els) => els.map((e) => e.getAttribute('data-path')))).toEqual(['docs', 'gone.pdf', 'img', 'logo-check.html']);
+  await expect(page.locator('[data-testid="site-switch-file"][data-path="img"]')).toContainText('この中でページが指しているもの：img/synthetic-map.png（access.html）');
+  await expect(page.locator('[data-testid="site-switch-file"][data-path="logo-check.html"]')).toContainText('どのページも指していません');
+  await expect(page.locator('[data-testid="site-switch-file"][data-path="gone.pdf"]').getByRole('radio')).toHaveCount(0);
+  await expect(page.getByTestId('site-switch-path')).toHaveCount(0);
+  await page.locator('[data-testid="site-switch-file"][data-path="img"]').getByLabel('過去のフォルダへ写す').check();
   await page.locator('[data-testid="site-switch-file"][data-path="logo-check.html"]').getByLabel('根から外す（写してから消す）').check();
   await expect(page.getByTestId('site-switch-stale')).toBeVisible();
   await page.getByTestId('site-switch-preview').click();
@@ -416,21 +431,23 @@ test('the switch: looked at, each post chosen, looked at again, the name tag typ
   const switches = sentTo(w, 'POST', '/site-editor/api/editions/2027/switch');
   expect(switches).toHaveLength(1);
   expect(switches[0]!.body).toEqual(previews.at(-1)!.body);
-  expect(switches[0]!.body).toEqual({ archivePath: '2026', copy: ['img/synthetic-map.png'], retire: ['logo-check.html'], keepPosts: ['20270101-a1b2'], dropPosts: [] });
+  expect(switches[0]!.body).toEqual({ archivePath: '2026', copy: ['img'], retire: ['logo-check.html'], keepPosts: ['20270101-a1b2'], dropPosts: [] });
   await expect(row(page, '2027')).toContainText('公開中');
   await expect(row(page, '2026')).toContainText('過去');
   await expect(page.getByTestId('site-last-switch')).toContainText('「合成 2026 年のサイト」から「合成 2027 年のサイト」へ入れ替えました');
 });
 
-test('the switch answered: what was moved, taken off the root and sent on is said', async ({ page }) => {
+test('the switch answered: what was moved, taken off the root and sent on is said; a path typed when the list is cut short', async ({ page }) => {
   const w = world();
+  w.truncated = true;
   await open(page, w);
   await row(page, '2027').getByTestId('site-manage-switch').click();
   await page.getByTestId('site-switch-preview').click();
   await page.locator('[data-testid="site-switch-post"][data-post="20270101-a1b2"]').getByLabel('消す（削除した記事へ）').check();
-  await page.getByTestId('site-switch-path').fill('logo-check.html');
+  await expect(page.getByTestId('site-switch-truncated')).toContainText('最初の 3 件だけを出しています');
+  await page.getByTestId('site-switch-path').fill('/old-campaign.html');
   await page.getByTestId('site-switch-path-add').click();
-  await page.locator('[data-testid="site-switch-file"][data-path="logo-check.html"]').getByLabel('根から外す（写してから消す）').check();
+  await page.locator('[data-testid="site-switch-file"][data-path="old-campaign.html"]').getByLabel('根から外す（写してから消す）').check();
   await page.getByTestId('site-switch-preview').click();
   await page.getByTestId('site-switch-confirm').fill('合成 2027 年のサイト');
   await page.getByTestId('site-switch-submit').click();
@@ -439,9 +456,9 @@ test('the switch answered: what was moved, taken off the root and sent on is sai
   await expect(notice).not.toContainText('一覧を読み直して');
   await expect(notice).toContainText('ブログの記事 1 件を新しい公開中へ移しました。');
   await expect(notice).toContainText('準備中の記事 1 件を消しました');
-  await expect(notice).toContainText('根から外したファイル：logo-check.html');
+  await expect(notice).toContainText('根から外したファイル：old-campaign.html');
   await expect(notice).toContainText('案内ページを 3 件置きました');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/switch').map((x) => x.body)).toEqual([{ archivePath: '2026', copy: [], retire: ['logo-check.html'], keepPosts: [], dropPosts: ['20270101-a1b2'] }]);
+  expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/switch').map((x) => x.body)).toEqual([{ archivePath: '2026', copy: [], retire: ['old-campaign.html'], keepPosts: [], dropPosts: ['20270101-a1b2'] }]);
 });
 
 test('taking the last switch back: looked at first, then done', async ({ page }) => {

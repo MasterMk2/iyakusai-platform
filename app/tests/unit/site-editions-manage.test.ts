@@ -18,6 +18,7 @@ import {
   siteSettingsOf,
   siteSettingsProblems,
   siteSwitchBody,
+  siteSwitchFileRows,
   siteSwitchOutcome,
   siteSwitchPostsToChoose,
   siteSwitchPreviewOf,
@@ -173,6 +174,43 @@ describe('the look before a switch', () => {
     expect(unserved).toMatchObject({ reason: null, from: { id: '2026', label: '2026' }, to: { id: '2027', label: '2027' }, stubs: null, retire: [] });
     expect(siteSwitchPreviewOf({ ...look, retire: { paths: ['a.html'] } }).retire).toEqual(['a.html']);
     expect(siteSwitchPreviewOf({ ...look, archive: { path: '2026', url: 'javascript:x' } }).archive).toEqual({ path: '2026', url: null });
+  });
+
+  it('lists the things of the root and the paths the pages point to, one row a path (WebGenEngine #67 rootOther)', () => {
+    const p = siteSwitchPreviewOf({
+      ...look,
+      outside: [
+        { path: 'img/map.png', exists: true, pages: ['access.html'] },
+        { path: 'favicon.png', exists: true, pages: ['index.html'] },
+        { path: 'gone.pdf', exists: false, pages: ['index.html'] },
+      ],
+      rootOther: [
+        { path: 'logo-check.html', kind: 'file', referenced: false },
+        { path: 'img', kind: 'dir', referenced: true },
+        { path: 'favicon.png', kind: 'file', referenced: true },
+        { path: 'en/old.html', kind: 'file', referenced: false },
+        'x',
+        { kind: 'dir' },
+      ],
+      rootOtherTruncated: true,
+    });
+    expect(p.rootOther).toHaveLength(4);
+    expect(p.rootOtherTruncated).toBe(true);
+    expect(siteSwitchFileRows(p)).toEqual([
+      { path: 'en/old.html', kind: 'file', exists: true, referenced: false, pages: [], inside: [] },
+      { path: 'favicon.png', kind: 'file', exists: true, referenced: true, pages: ['index.html'], inside: [] },
+      { path: 'gone.pdf', kind: null, exists: false, referenced: true, pages: ['index.html'], inside: [] },
+      { path: 'img', kind: 'dir', exists: true, referenced: true, pages: [], inside: [{ path: 'img/map.png', pages: ['access.html'] }] },
+      { path: 'logo-check.html', kind: 'file', exists: true, referenced: false, pages: [], inside: [] },
+    ]);
+    // An editor's server without rootOther: the paths pointed to only, nothing said of what is not.
+    const older = siteSwitchPreviewOf(look);
+    expect(older.rootOther).toBeNull();
+    expect(older.rootOtherTruncated).toBe(false);
+    expect(siteSwitchFileRows(older).map((r) => [r.path, r.kind, r.referenced])).toEqual([
+      ['gone.pdf', null, null],
+      ['img/map.png', null, null],
+    ]);
   });
 
   it('sends the choices as the agreement names them, in a fixed order', () => {

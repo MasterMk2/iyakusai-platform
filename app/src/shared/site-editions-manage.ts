@@ -247,6 +247,14 @@ export interface SiteSwitchPreview {
   archive: { path: string; url: string | null } | null;
   problems: SiteSwitchProblem[];
   outside: { path: string; exists: boolean; pages: string[] }[];
+  /**
+   * What of the root may be copied or taken off (WebGenEngine #67 `rootOther`): files and folders not the editor's,
+   * each saying whether a live page points to it; at most 200, in the order of their paths. Null from an editor's
+   * server without it.
+   */
+  rootOther: { path: string; kind: 'file' | 'dir'; referenced: boolean }[] | null;
+  /** There were more than rootOther lists: the rest are named by typing their paths. */
+  rootOtherTruncated: boolean;
   copy: string[];
   retire: string[];
   move: SiteSwitchPost[];
@@ -293,6 +301,13 @@ export function siteSwitchPreviewOf(answer: unknown): SiteSwitchPreview {
   const outside = Array.isArray(o.outside)
     ? o.outside.flatMap((x) => (x && typeof x === 'object' && typeof (x as { path?: unknown }).path === 'string' ? [{ path: (x as { path: string }).path, exists: (x as { exists?: unknown }).exists !== false, pages: strings((x as { pages?: unknown }).pages) }] : []))
     : [];
+  const rootOther = Array.isArray(o.rootOther)
+    ? o.rootOther.flatMap((x) => {
+        if (!x || typeof x !== 'object' || typeof (x as { path?: unknown }).path !== 'string') return [];
+        const r = x as { path: string; kind?: unknown; referenced?: unknown };
+        return [{ path: r.path, kind: r.kind === 'dir' ? ('dir' as const) : ('file' as const), referenced: r.referenced === true }];
+      })
+    : null;
   // The retire list as accepted: a list of paths, or {paths} (the form is not fixed by v1 §3.6).
   const retire = Array.isArray(o.retire) ? strings(o.retire) : o.retire && typeof o.retire === 'object' ? strings((o.retire as { paths?: unknown }).paths) : [];
   return {
@@ -304,6 +319,8 @@ export function siteSwitchPreviewOf(answer: unknown): SiteSwitchPreview {
     archive: archive ? { path: archive.path, url: typeof archive.url === 'string' && /^https?:\/\//.test(archive.url) ? archive.url : null } : null,
     problems: siteSwitchProblemsOf(o.problems),
     outside,
+    rootOther,
+    rootOtherTruncated: o.rootOtherTruncated === true,
     copy: strings(o.copy),
     retire,
     move: postsOf(posts.move),
@@ -311,6 +328,47 @@ export function siteSwitchPreviewOf(answer: unknown): SiteSwitchPreview {
     pending: { from: pendingOf(pending.from), to: pendingOf(pending.to) },
     stubs: stubs ? { count: num(stubs.count) ?? 0, sample: strings(stubs.sample).slice(0, 20) } : null,
   };
+}
+
+/** One row of the files outside the editor's on the look of a switch: a thing of the root, or a path a page points to. */
+export interface SiteSwitchFileRow {
+  path: string;
+  /** A file or a folder of the root (rootOther); null for a path only a page names (outside). */
+  kind: 'file' | 'dir' | null;
+  /** It is at the root (a path a page names may not be). Only these can be copied or taken off. */
+  exists: boolean;
+  /** A live page points to it (or into it); null when the editor's server did not say. */
+  referenced: boolean | null;
+  /** The pages that point to it. */
+  pages: string[];
+  /** For a folder: the paths in it the pages point to, and from which pages. */
+  inside: { path: string; pages: string[] }[];
+}
+
+/**
+ * The rows the look lists to choose for (WebGenEngine #67): every thing of the root (rootOther) and every path the live
+ * pages point to (outside), one row for one path; a path in a folder listed is said under the folder's row (copying or
+ * taking off the folder takes it too). In the order of their paths. From an editor's server without rootOther, the
+ * paths pointed to only.
+ */
+export function siteSwitchFileRows(preview: SiteSwitchPreview): SiteSwitchFileRow[] {
+  const rows = new Map<string, SiteSwitchFileRow>();
+  for (const r of preview.rootOther ?? []) rows.set(r.path, { path: r.path, kind: r.kind, exists: true, referenced: r.referenced, pages: [], inside: [] });
+  const dirs = [...rows.values()].filter((r) => r.kind === 'dir');
+  for (const o of preview.outside) {
+    const same = rows.get(o.path);
+    if (same) {
+      same.pages = o.pages;
+      continue;
+    }
+    const dir = dirs.find((d) => o.path.startsWith(`${d.path}/`));
+    if (dir) {
+      dir.inside.push({ path: o.path, pages: o.pages });
+      continue;
+    }
+    rows.set(o.path, { path: o.path, kind: null, exists: o.exists, referenced: preview.rootOther === null ? null : true, pages: o.pages, inside: [] });
+  }
+  return [...rows.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 /** The prepared posts that need a choice: those not deleted there (a deleted one goes as dropped, never asked). */

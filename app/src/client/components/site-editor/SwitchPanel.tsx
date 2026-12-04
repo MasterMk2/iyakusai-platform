@@ -4,6 +4,7 @@ import {
   siteManageRefusal,
   siteRootPathOf,
   siteSwitchBody,
+  siteSwitchFileRows,
   siteSwitchOutcome,
   siteSwitchPostsToChoose,
   siteSwitchPreviewOf,
@@ -11,6 +12,7 @@ import {
   type SiteEditionRow,
   type SiteLastSwitch,
   type SiteSwitchChoice,
+  type SiteSwitchFileRow,
   type SiteSwitchPending,
   type SiteSwitchPreview,
 } from '../../../shared/site-editions-manage';
@@ -154,50 +156,66 @@ export function SwitchPanel({ edition, live, lastSwitch, onDone, onCancel }: { e
       return;
     }
     setTypedPathError(null);
-    if (!extra.includes(p) && !(preview?.outside ?? []).some((o) => o.path === p)) setExtra([...extra, p]);
+    if (!extra.includes(p) && !fileRows.some((r) => r.path === p)) setExtra([...extra, p]);
     setFiles({ ...files, [p]: files[p] && files[p] !== 'none' ? files[p] : 'copy' });
     setTypedPath('');
   }
 
+  // The things of the root and the paths the live pages point to, one row a path (WebGenEngine #67 rootOther).
+  const fileRows = preview ? siteSwitchFileRows(preview) : [];
+  // Typing a path is for what the list could not hold (rootOtherTruncated), or an editor's server without the list.
+  const typing = !!preview && (preview.rootOther === null || preview.rootOtherTruncated || extra.length > 0);
   const choosePosts = preview ? siteSwitchPostsToChoose(preview) : [];
   const deletedPosts = preview ? preview.prepared.filter((p) => p.deleted) : [];
   const undecided = choosePosts.filter((p) => !posts[p.id]).length;
 
-  const fileRow = (path: string, exists: boolean, pages: string[], typed: boolean) => (
-    <li key={path} className="site-switch-file" data-testid="site-switch-file" data-path={path}>
-      <span className="site-switch-path">
-        {path}
-        {!exists && <span className="site-switch-note">（サイトに無いファイル）</span>}
-        {pages.length > 0 && <span className="site-switch-note">指しているページ：{pages.join('、')}</span>}
-      </span>
-      {exists ? (
-        <span className="site-switch-choices" role="radiogroup" aria-label={`${path} をどうするか`}>
-          {(typed ? (['copy', 'retire'] as const) : (['none', 'copy', 'retire'] as const)).map((v) => (
-            <label key={v} className="status-option">
-              <input type="radio" name={`file-${path}`} checked={(files[path] ?? 'none') === v} onChange={() => setFiles({ ...files, [path]: v })} />
-              {v === 'none' ? '写さない' : v === 'copy' ? '過去のフォルダへ写す' : '根から外す（写してから消す）'}
-            </label>
-          ))}
-          {typed && (
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                setExtra(extra.filter((x) => x !== path));
-                const next = { ...files };
-                delete next[path];
-                setFiles(next);
-              }}
-            >
-              一覧から除く
-            </button>
+  const fileRow = (row: SiteSwitchFileRow, typed: boolean) => {
+    const { path } = row;
+    return (
+      <li key={path} className="site-switch-file" data-testid="site-switch-file" data-path={path}>
+        <span className="site-switch-path">
+          <span>
+            {path}
+            {row.kind === 'dir' && <span className="site-switch-note">（フォルダ）</span>}
+          </span>
+          {!row.exists && <span className="site-switch-note">（サイトに無いファイル）</span>}
+          {row.referenced === false && <span className="site-switch-note">どのページも指していません</span>}
+          {row.pages.length > 0 && <span className="site-switch-note">指しているページ：{row.pages.join('、')}</span>}
+          {row.inside.length > 0 && (
+            <span className="site-switch-note">
+              この中でページが指しているもの：{row.inside.map((x) => `${x.path}${x.pages.length > 0 ? `（${x.pages.join('、')}）` : ''}`).join('、')}
+            </span>
           )}
         </span>
-      ) : (
-        <span className="hint">写せるものはありません。</span>
-      )}
-    </li>
-  );
+        {row.exists ? (
+          <span className="site-switch-choices" role="radiogroup" aria-label={`${path} をどうするか`}>
+            {(typed ? (['copy', 'retire'] as const) : (['none', 'copy', 'retire'] as const)).map((v) => (
+              <label key={v} className="status-option">
+                <input type="radio" name={`file-${path}`} checked={(files[path] ?? 'none') === v} onChange={() => setFiles({ ...files, [path]: v })} />
+                {v === 'none' ? '写さない' : v === 'copy' ? '過去のフォルダへ写す' : '根から外す（写してから消す）'}
+              </label>
+            ))}
+            {typed && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setExtra(extra.filter((x) => x !== path));
+                  const next = { ...files };
+                  delete next[path];
+                  setFiles(next);
+                }}
+              >
+                一覧から除く
+              </button>
+            )}
+          </span>
+        ) : (
+          <span className="hint">写せるものはありません。</span>
+        )}
+      </li>
+    );
+  };
 
   return (
     <div className="site-form site-switch">
@@ -258,25 +276,32 @@ export function SwitchPanel({ edition, live, lastSwitch, onDone, onCancel }: { e
           )}
 
           <section className="site-switch-part" aria-labelledby="site-switch-files">
-            <h5 id="site-switch-files">編集サーバーが書いていないファイル</h5>
+            <h5 id="site-switch-files">編集サーバーが書いていないファイルとフォルダ</h5>
             <p className="hint">
-              今のサイトのページが指している、エディタで作っていないファイル（運営者が置いた画像・地図など）です。過去のフォルダへ写さないと、過去のサイトのページからは届かなくなります。「根から外す」は、写したうえでサイトの根から消します（取り消しで戻ります）。
+              サイトの根にある、エディタで作っていないファイルとフォルダ（運営者が置いた画像・地図・手で置いたページなど）と、今のサイトのページが指しているものです。ページが指しているものは、過去のフォルダへ写さないと、過去のサイトのページからは届かなくなります。「根から外す」は、写したうえでサイトの根から消します（取り消しで戻ります）。
             </p>
-            {preview.outside.length === 0 && extra.length === 0 && <p className="empty">ありません。</p>}
+            {preview.rootOtherTruncated && (
+              <p className="status warning" data-testid="site-switch-truncated">
+                根のファイルとフォルダが多いため、最初の {preview.rootOther?.length ?? 0} 件だけを出しています。ほかは下の欄に道を打って足します。
+              </p>
+            )}
+            {fileRows.length === 0 && extra.length === 0 && <p className="empty">ありません。</p>}
             <ul className="site-switch-list">
-              {preview.outside.map((o) => fileRow(o.path, o.exists, o.pages, false))}
-              {extra.map((p) => fileRow(p, true, [], true))}
+              {fileRows.map((r) => fileRow(r, false))}
+              {extra.map((p) => fileRow({ path: p, kind: null, exists: true, referenced: null, pages: [], inside: [] }, true))}
             </ul>
-            <div className="site-switch-add">
-              <label className="site-field">
-                ほかに写す・外すファイル（サイトの根からの道）
-                <input value={typedPath} onChange={(ev) => setTypedPath(ev.target.value)} placeholder="例：logo-check.html" autoComplete="off" data-testid="site-switch-path" />
-                {typedPathError && <span className="site-field-error">{typedPathError}</span>}
-              </label>
-              <button type="button" className="secondary" onClick={addPath} data-testid="site-switch-path-add">
-                足す
-              </button>
-            </div>
+            {typing && (
+              <div className="site-switch-add">
+                <label className="site-field">
+                  ほかに写す・外すファイル（サイトの根からの道）
+                  <input value={typedPath} onChange={(ev) => setTypedPath(ev.target.value)} placeholder="例：logo-check.html" autoComplete="off" data-testid="site-switch-path" />
+                  {typedPathError && <span className="site-field-error">{typedPathError}</span>}
+                </label>
+                <button type="button" className="secondary" onClick={addPath} data-testid="site-switch-path-add">
+                  足す
+                </button>
+              </div>
+            )}
           </section>
 
           <section className="site-switch-part" aria-labelledby="site-switch-posts">
