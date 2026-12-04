@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BooksValidationError } from '../../src/shared/books.js';
-import { createTx, LedgerStore, moneyBalance, openItem, settleItems, yearCheck } from '../../src/server/books/ledger/index.js';
+import { createTx, LedgerStore, lineLinks, moneyBalance, openItem, settleItems, voidTx, yearCheck } from '../../src/server/books/ledger/index.js';
 import { LedgerRefused } from '../../src/server/books/ledger/refusals.js';
 import { bookVersion } from '../../src/server/books/ledger/store.js';
 import {
   ConversionCheckFailed,
   conversionDecisions,
+  RevertRefused,
   conversionPreview,
   revertSwitch,
   saveConversionDecisions,
@@ -16,6 +17,9 @@ import {
   type SwitchStep,
 } from '../../src/server/books/ledger/switch.js';
 import { BooksStore, type NewJournal } from '../../src/server/books/store.js';
+import { depositLineRef } from '../../src/server/books/ledger/payments-links.js';
+import { PaymentsStore } from '../../src/server/payments/store.js';
+import { depositKey, normalizePayerName } from '../../src/shared/payments.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
@@ -155,12 +159,15 @@ describe('the preview', () => {
     put(nj('2026-04-01', [['debit', a.supp, 4_000], ['credit', a.adv, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:accrual' }));
     put(nj('2026-04-10', [['debit', a.adv, 4_000], ['credit', a.bank, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:payment' }));
     books.linkDeposit('dp_00000000000000b2', null, '弥生で記帳済み', ACTOR, NOW);
-    const p = conversionPreview(books, []);
+    const p = conversionPreview(books);
     expect(p.claimJournals).toEqual(['J-000011', 'J-000012']);
     expect(p.summary.journals).toBe(10);
     expect(p.depositLinks).toEqual({ booked: 0, marked: 1 });
-    expect(p.blockers.map((b) => b.key)).toEqual(['claims', 'payments_links']);
-    expect(() => switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW }, [])).toThrow(LedgerRefused);
+    // Without the steps (the parts that move them), both stop the switch.
+    expect(conversionPreview(books, []).blockers.map((b) => b.key)).toEqual(['claims', 'payments_links']);
+    // With the steps: the deposits' step has no payments file, and 立替精算's (A-3) finds no claim for either journal.
+    expect(p.blockers.map((b) => b.key)).toEqual(['step:payments-links', 'step:claims', 'step:claims']);
+    expect(() => switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW })).toThrow(LedgerRefused);
     expect(bookVersion(books)).toBe('1');
     expect(ledgerRows()).toBe(0);
   });
@@ -171,8 +178,8 @@ describe('the switch', () => {
     const { a } = setup();
     decide(a);
     const p = conversionPreview(books);
-    const r = switchToLedger(books, { planHash: p.planHash, reason: '年末の締めの前に切り替え', actor: ACTOR, now: NOW }, []);
-    expect(r).toMatchObject({ txs: 8, items: 5, openings: 2, steps: [] });
+    const r = switchToLedger(books, { planHash: p.planHash, reason: '年末の締めの前に切り替え', actor: ACTOR, now: NOW });
+    expect(r).toMatchObject({ txs: 8, items: 5, openings: 2, steps: ['payments-links', 'claims'] });
     expect(bookVersion(books)).toBe('2');
     const ledger = LedgerStore.of(books);
     // The money accounts end the year where the old books did (the switch checked every day).
@@ -299,6 +306,69 @@ describe('the switch with a person’s decisions', () => {
   });
 });
 
+describe('入金確認との対応の移し替え (P1-3)', () => {
+  function withDeposits() {
+    const { a, nj } = setup();
+    decide(a);
+    const payments = new PaymentsStore(dir);
+    const rows = [
+      { line: 1, bookedOn: '2026-11-29', description: 'ゴウセイダンタイ', amountYen: 30_000, balanceYen: null },
+      { line: 2, bookedOn: '2026-11-30', description: 'ゴウセイショウジ', amountYen: 8_000, balanceYen: null },
+      { line: 3, bookedOn: '2026-11-30', description: 'ゴウセイショウジ', amountYen: 8_000, balanceYen: null },
+    ];
+    payments.addImport('合成の明細', rows.map((r) => ({ ...r, payerKey: normalizePayerName(r.description), dupKey: depositKey(r) })), ACTOR, NOW);
+    const [d1, d2, d3] = [...payments.deposits()].sort((x, y) => x.line - y.line);
+    return { a, nj, payments, d1: d1!, d2: d2!, d3: d3! };
+  }
+
+  it('ties a booked deposit to the transaction its journal became, and a marked one with its note, in the switch', () => {
+    const { a, nj, payments, d1, d2, d3 } = withDeposits();
+    try {
+      // J-000010 of setup() was booked from a deposit of another id: book d1 anew as J-000011, mark d2 and d3.
+      books.linkDeposit(d1.id, () => nj('2026-11-29', [['debit', a.bank, 30_000], ['credit', a.spon, 30_000]], { source: 'deposit', sourceRef: d1.id }), '', ACTOR, NOW);
+      books.linkDeposit(d2.id, null, '弥生で記帳済み', ACTOR, NOW);
+      books.linkDeposit(d3.id, null, '', ACTOR, NOW);
+      const p = conversionPreview(books, undefined, payments);
+      expect(p.depositLinks).toEqual({ booked: 1, marked: 2 });
+      expect(p.blockers).toEqual([]);
+      switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW, payments });
+      const ledger = LedgerStore.of(books);
+      const [k1, k2, k3] = [d1, d2, d3].map((d) => depositLineRef(payments, d).key);
+      // The two equal rows (same day, payer and amount, no balance) are two lines: the second is #2.
+      expect(new Set([k1, k2, k3]).size).toBe(3);
+      expect(k3).toBe(`${k2}\u001f#2`);
+      const links = lineLinks(ledger, [k1!, k2!, k3!]);
+      const tx = ledger.txBySource('payments', d1.id)!;
+      expect(links.get(k1!)).toMatchObject({ lineKind: 'payments_deposit', lineId: d1.id, txIds: [tx.id] });
+      expect(links.get(k2!)).toMatchObject({ lineId: d2.id, txIds: [], note: '弥生で記帳済み' });
+      expect(links.get(k3!)).toMatchObject({ lineId: d3.id, txIds: [], note: '切り替えの前に「別に記帳済み」の印' });
+      // The way back on the day takes the ties away with the rest.
+      revertSwitch(books, { reason: '試験', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' });
+      expect(ledgerRows()).toBe(0);
+    } finally {
+      payments.close();
+    }
+  });
+
+  it('stops the switch when a link cannot be moved as it is', () => {
+    const { a, nj, payments, d1, d2 } = withDeposits();
+    try {
+      // A journal booked from d1 but with less money in the bank than the deposit (a fee taken off, for example).
+      books.linkDeposit(d1.id, () => nj('2026-11-29', [['debit', a.bank, 29_000], ['credit', a.spon, 29_000]], { source: 'deposit', sourceRef: d1.id }), '', ACTOR, NOW);
+      books.linkDeposit('dp_00000000000000ff', null, '入金確認から消えた入金', ACTOR, NOW);
+      books.linkDeposit(d2.id, null, '弥生で記帳済み', ACTOR, NOW);
+      const p = conversionPreview(books, undefined, payments);
+      expect(p.blockers.map((b) => b.key)).toEqual(['step:payments-links', 'step:payments-links']);
+      expect(p.blockers.map((b) => b.message).join('\n')).toMatch(/入金確認に入金がありません[\s\S]*入金の額と違う/);
+      expect(() => switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW, payments })).toThrow(LedgerRefused);
+      expect(bookVersion(books)).toBe('1');
+      expect(ledgerRows()).toBe(0);
+    } finally {
+      payments.close();
+    }
+  });
+});
+
 describe('the way back on the day', () => {
   it('goes back to version 1 with the single-entry book empty, and the same switch can run again', () => {
     const { a } = setup();
@@ -331,6 +401,36 @@ describe('the way back on the day', () => {
       expect((err as LedgerRefused).reason).toBe('ledger_has_new');
     }
     expect(bookVersion(books)).toBe('2');
+  });
+});
+
+describe('for 弥生 (P1y の頼み R1〜R3)', () => {
+  it('refuses the way back while another part keeps a record made after the switch', () => {
+    const { a } = setup();
+    decide(a);
+    switchToLedger(books, { planHash: conversionPreview(books).planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const exported = { key: 'yayoi', owner: 'P1y', blockers: (_b: BooksStore, since: string) => (since === NOW ? ['切り替えのあとに弥生へ書き出した記録が 1 件あります。'] : []) };
+    try {
+      revertSwitch(books, { reason: '戻したい', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' }, [exported]);
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(RevertRefused);
+      expect((err as RevertRefused).reasons).toEqual(['切り替えのあとに弥生へ書き出した記録が 1 件あります。']);
+    }
+    expect(bookVersion(books)).toBe('2');
+    expect(revertSwitch(books, { reason: '戻す', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' }, []).removed).toBeGreaterThan(0);
+  });
+
+  it('lists an item kept by 弥生, and lets the entry screen void a transaction that came from 弥生', () => {
+    const { a } = setup();
+    decide(a);
+    switchToLedger(books, { planHash: conversionPreview(books).planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const ledger = LedgerStore.of(books);
+    const w = { actor: ACTOR, now: '2026-12-04T10:30:00.000Z' };
+    const item = openItem(ledger, { kind: 'payable', owner: 'yayoi', ownerRef: 'yayoi-key-0001', accrualDate: '2026-12-01', dueDate: null, amountYen: 700, categoryId: a.supp, counterparty: '', memo: '', department: '' }, w);
+    expect(item.owner).toBe('yayoi');
+    const tx = createTx(ledger, { kind: 'expense', date: '2026-12-02', accrualDate: '2026-12-02', amountYen: 300, accountId: a.cash, toAccountId: null, categoryId: a.supp, toCategoryId: null, counterparty: '', memo: '', department: '', source: 'yayoi', sourceRef: 'yayoi-key-0002' }, { ...w, by: 'yayoi' });
+    expect(voidTx(ledger, tx.id, tx.version, '弥生で取り消した', { ...w, by: 'manual' }).voided).toBe(true);
   });
 });
 

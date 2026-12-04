@@ -153,7 +153,7 @@ describe('books a-3: 立替精算 moved at the switch', () => {
 
     // Without A-3's step the claims' journals stop the switch; with the registered steps nothing does.
     expect(conversionPreview(books, []).blockers.map((b) => b.key)).toEqual(['claims']);
-    expect(BOOKS_SWITCH_STEPS.map((s) => [s.key, s.owner])).toEqual([['claims', 'A']]);
+    expect(BOOKS_SWITCH_STEPS.map((s) => [s.key, s.owner])).toContainEqual(['claims', 'A']);
     const p = conversionPreview(books);
     expect(p.claimJournals.length).toBeGreaterThan(0);
     expect(p.blockers).toEqual([]);
@@ -165,7 +165,7 @@ describe('books a-3: 立替精算 moved at the switch', () => {
     ]);
 
     const r = switchToLedger(books, { planHash: p.planHash, reason: '合成の切り替え', actor: SWITCHER, now: DECEMBER });
-    expect(r.steps).toEqual(['claims']);
+    expect(r.steps).toContain('claims');
     expect(bookVersion(books)).toBe('2');
     const ledger = LedgerStore.of(books);
 

@@ -52,7 +52,7 @@ export type OpenItemKind = (typeof OPEN_ITEM_KINDS)[number];
 export const ITEM_KIND_LABELS: Record<ItemKind, string> = { receivable: '未収', payable: '未払', advance: '仮払', held: '預り' };
 
 /** The feature that keeps an item (its list). */
-export const ITEM_OWNERS = ['payments', 'claim', 'bill', 'cash', 'purchase', 'migration'] as const;
+export const ITEM_OWNERS = ['payments', 'claim', 'bill', 'cash', 'purchase', 'migration', 'yayoi'] as const;
 export type ItemOwner = (typeof ITEM_OWNERS)[number];
 
 /** T-2026-000123: the fiscal year of 発生日 and the number within that year. */
