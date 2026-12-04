@@ -48,6 +48,8 @@ export function EditionsManager({ answer, onChanged, onPick }: { answer: unknown
   const show = (next: Open) => {
     if (dirty.current && !window.confirm('直した内容がまだ保存されていません。捨てて別の画面を開きますか？')) return;
     dirty.current = false;
+    // A new thing to do: the line about the last one goes (it would be read as this one's while it runs).
+    if (next) setNotice(null);
     setOpen(next);
   };
   const done = (n: Notice | null, changed: boolean) => {

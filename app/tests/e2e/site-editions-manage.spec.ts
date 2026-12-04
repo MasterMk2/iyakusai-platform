@@ -331,6 +331,9 @@ test('the settings: the first site\'s are the server\'s and read only; next year
   await page.getByTestId('site-settings-save').click();
   await expect(page.getByTestId('site-manage-notice')).toContainText('「合成 2027 年のサイト」の設定を保存しました。公開したページ 3 件を書き直しました。');
   expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/settings').map((s) => s.body)).toEqual([{ settings: { ...SETTINGS_2026, name: '合成の祭 2027 改', blogTitle: '合成のブログ 2027' } }]);
+  // A new thing to do takes the line about the last one away (it is not read as this one's while it runs).
+  await row(page, '2027').getByTestId('site-manage-theme').click();
+  await expect(page.getByTestId('site-manage-notice')).toHaveCount(0);
 });
 
 test('the theme of the live site: a colour changed, asked first, saved with the fonts as they were', async ({ page }) => {
