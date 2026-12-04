@@ -8,6 +8,7 @@ import { newId, type AccountRow, type BooksStore } from '../store.js';
 import { encodeShiftJis, exportMemo, unencodable, yayoiCsv, type ExportJournal } from '../yayoi.js';
 import { BRIDGE_SETTING, canBridge, resolveBridges, storedBridges, type ResolvedBridge, type StoredBridges } from './bridges.js';
 import { bridgeRoleOf, entryDigest, entryOf, exportJournalOf, needsBridge, pieceDigest, piecesToWrite, type YayoiEntry } from './halves.js';
+import { importedListAccounts } from './keys.js';
 import { LEGACY_IN_YAYOI, LegacyJournals } from './legacy.js';
 import { yayoiStates, type KeptHalf, type TxYayoiState } from './state.js';
 
@@ -46,11 +47,13 @@ export interface YayoiReading {
   accounts: Map<string, AccountRow>;
   legacy: LegacyJournals;
   states: TxYayoiState[];
+  /** The list account of each item made from 弥生's accrual on an import (by the item's ownerRef; P1y-3). */
+  importedLists: Map<string, string>;
 }
 
 export function readForYayoi(books: BooksStore): YayoiReading {
   const legacy = LegacyJournals.read(books);
-  return { accounts: new Map(books.accounts().map((a) => [a.id, a])), legacy, states: yayoiStates(books, legacy) };
+  return { accounts: new Map(books.accounts().map((a) => [a.id, a])), legacy, states: yayoiStates(books, legacy), importedLists: importedListAccounts(books) };
 }
 
 const PIECE_ORDER: Record<YayoiPiece, number> = { both: 0, whole: 0, accrual: 1, payment: 2 };
@@ -73,12 +76,14 @@ export function piecesOfYear(books: BooksStore, r: YayoiReading, fiscalYear: num
 }
 
 /**
- * The bridge account of a half: the old list account of the item it paid (立替金 of an advance from 弥生, the account of
- * an opening balance), the same as 弥生 has; otherwise the account of its kind (bridges.ts).
+ * The bridge account of a half: the list account of the item it paid as 弥生 has it (立替金 of an advance from 弥生 in
+ * the old books or on an import after the switch, the account of an opening balance); otherwise the account of its
+ * kind (bridges.ts).
  */
 function bridgeOf(s: TxYayoiState, r: YayoiReading, bridges: Record<BridgeRole, ResolvedBridge>): { role: BridgeRole; account: AccountRow | null } {
   const role = bridgeRoleOf(s.tx, s.item);
-  const listId = s.itemOrigin?.listAccountId ?? null;
+  const imported = s.item?.owner === 'yayoi' ? (r.importedLists.get(s.item.ownerRef) ?? null) : null;
+  const listId = s.itemOrigin?.listAccountId ?? imported;
   const listed = listId ? r.accounts.get(listId) : undefined;
   return { role, account: canBridge(listed) ? listed : bridges[role].account };
 }

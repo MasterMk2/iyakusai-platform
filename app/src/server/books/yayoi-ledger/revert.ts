@@ -15,8 +15,10 @@ export const yayoiLedgerRevertCheck: RevertCheck = {
     const rows = YAYOI_LEDGER_TABLES.reduce((n, t) => n + count(t), 0);
     if (rows === 0) return [];
     const exports = count('yayoi_ledger_exports');
+    const imports = count('yayoi_ledger_imports');
+    const what = imports > 0 ? `弥生への書き出し ${exports} 回・弥生からの取り込み ${imports} 回` : `弥生への書き出し ${exports} 回`;
     return [
-      `切り替えのあとの弥生との往復の記録が ${rows} 件あります（弥生への書き出し ${exports} 回を含む）。前の帳簿はこれを知らないので、戻すと同じ取引を弥生へもう一度書き出せてしまいます。`,
+      `切り替えのあとの弥生との往復の記録が ${rows} 件あります（${what}を含む）。前の帳簿はこれを知らないので、戻すと同じ取引を弥生へもう一度書き出せてしまいます。`,
     ];
   },
 };
