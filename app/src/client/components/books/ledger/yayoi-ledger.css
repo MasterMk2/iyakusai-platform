@@ -6,6 +6,8 @@
 .yl { display: grid; gap: 4px; min-width: 0; }
 .yl button, .yl select, .yl input:not([type='checkbox']):not([type='radio']), .yl a.button, .yl .link-button, .yl summary { min-height: 44px; }
 .yl .link-button { display: inline-flex; align-items: center; }
+/* The chip shown while a list is read again has its own small button (styles.css): 44px here too, it is tapped. */
+.yl .status-reloading button { min-height: 44px; }
 .yl .books-report { overflow-x: visible; }
 .yl .yl-inline { justify-self: start; }
 .yl .books-more summary { cursor: pointer; display: flex; align-items: center; font-weight: 700; }
@@ -47,4 +49,81 @@
   .yl .books-inline-field { display: grid; }
   .yl .books-inline-field input { width: 100%; }
   .yl .books-export .actions button, .yl-done a.button { width: 100%; justify-content: center; }
+}
+
+/* The import from 弥生 (P1y-4, the import): a file, its preview (the counts, the kinds of new 科目, the groups of
+   journals, the button last), the imports made and 弥生's opening balances compared. A journal is a block that wraps,
+   never a wide table; a choice opens a panel under its journal. */
+.yl-file { display: grid; gap: 4px; max-width: 560px; font-weight: 700; }
+.yl-file input { width: 100%; max-width: 100%; min-width: 0; font-weight: 400; }
+.yl-preview { display: grid; gap: 8px; min-width: 0; }
+.yl-first-error { display: grid; gap: 6px; justify-items: start; }
+.yl-first-error p { margin: 0; }
+.yl-preview[aria-busy='true'] .yl-rows { opacity: 0.7; }
+.yl-attn-text { color: var(--amber); font-weight: 700; }
+.yl-group > .hint { margin: 0 0 6px; max-width: 72ch; }
+.yl-attn > summary { color: var(--amber); }
+.yl-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-width: 880px; }
+.yl-row { display: grid; gap: 4px; padding: 10px 4px; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.yl-row-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; }
+.yl-row-head .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yl-row-entry, .yl-row-becomes, .yl-row-chosen, .yl-row-why, .yl-row-paired { overflow-wrap: anywhere; min-width: 0; }
+.yl-row-entry .hint { margin: 0; }
+.yl-row-why { color: var(--amber); font-weight: 700; }
+.yl-row-chosen { font-weight: 700; }
+.yl-row .status { margin: 0; }
+.yl-row-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.yl-row-acts button[aria-pressed='true'] { border-color: var(--blue); background: var(--selected); }
+.yl-row-hint { margin: 0; }
+.yl-act-mismatch, .yl-act-changed { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); }
+.yl-act-new { background: var(--info-bg); color: var(--navy); border-color: var(--info-line); }
+.yl-act-unreadable { background: var(--red-bg); color: var(--red); border-color: var(--red-line); }
+.yl-act-matched { background: var(--green-bg); color: var(--green); border-color: var(--green-line); }
+
+/* A choice's panel: the items or transactions to tick (each a 44px row), their total against the journal's, the button. */
+.yl-panel { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-sunken); min-width: 0; max-width: 720px; }
+.yl-panel > label { font-weight: 700; }
+.yl-panel select, .yl-panel input[type='date'] { width: 100%; max-width: 360px; min-width: 0; }
+.yl-panel p { margin: 0; }
+.yl-picks { border: 0; margin: 0; padding: 0; min-width: 0; }
+.yl-picks legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
+.yl-picks ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.yl-pick { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px 10px; align-items: start; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; font-weight: 400; }
+.yl-pick:has(input:checked) { border-color: var(--blue); background: var(--selected); }
+.yl-pick:has(input:disabled) { cursor: not-allowed; opacity: 0.75; }
+.yl-pick input { width: 20px; height: 20px; margin: 2px 0 0; }
+.yl-pick > span { display: grid; gap: 2px; min-width: 0; }
+.yl-items { list-style: none; margin: 0; padding: 0 0 0 4px; display: grid; gap: 4px; }
+.yl-item { display: grid; gap: 0; min-width: 0; }
+.yl-item-main { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.yl-item .hint { margin: 0; overflow-wrap: anywhere; }
+.yl-item .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yl-taken { color: var(--amber); }
+.yl-sum { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-variant-numeric: tabular-nums; }
+.yl-sum.ok { color: var(--green); }
+.yl-ok { color: var(--green); }
+.yl-import-go .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* The kinds of new 科目: the name, then its choice. */
+.yl-kinds { max-width: 560px; }
+.yl-kind { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px); gap: 8px; align-items: center; min-height: 44px; font-weight: 400; }
+.yl-kind > span { overflow-wrap: anywhere; }
+.yl-kind select { width: 100%; min-width: 0; }
+.yl-record { overflow-wrap: anywhere; min-width: 0; }
+
+/* 弥生's opening balances against the book: one block an account, the amounts wrapping under the name on a phone. */
+.yl-openings { display: grid; gap: 8px; min-width: 0; }
+.yl-openings .status { margin: 0; }
+.yl-balances { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-width: 720px; }
+.yl-balance { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); gap: 2px 12px; padding: 8px 4px; border-bottom: 1px solid var(--line-soft); align-items: baseline; }
+.yl-balance-name { overflow-wrap: anywhere; }
+.yl-balance .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yl-balance-note { grid-column: 1 / -1; margin: 0; }
+
+@media (max-width: 680px) {
+  .yl-kind { grid-template-columns: minmax(0, 1fr); }
+  .yl-balance { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .yl-balance-name, .yl-balance-diff { grid-column: 1 / -1; }
+  .yl-import-go .actions button { flex: 1 1 100%; }
+  .yl-panel .actions button { flex: 1 1 auto; }
 }
