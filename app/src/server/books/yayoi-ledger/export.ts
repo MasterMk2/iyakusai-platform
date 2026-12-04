@@ -230,9 +230,13 @@ export function fixList(books: BooksStore, r: YayoiReading = readForYayoi(books)
     for (const h of s.kept) if (h.how === 'exported' && !byPiece.has(h.piece)) byPiece.set(h.piece, h);
     for (const [piece, h] of byPiece) {
       const now = pieceDigest(t, piece, kindOf);
-      if (now === h.digest) continue;
+      const subjectId = `${t.id}:${piece}`;
+      // 弥生 has what was written, or what it was when marked fixed in 弥生 (put back after a withdrawal: shown again).
+      const mark = fixed.get(`half\u0000${subjectId}`);
+      if (now === (mark ?? h.digest)) continue;
       const half = piece === 'accrual' || piece === 'payment' ? `（${YAYOI_PIECE_LABELS[piece]}）` : '';
-      push({ subject: 'half', subjectId: `${t.id}:${piece}`, label: `${t.number}${half}`, date: pieceDate(s, piece), amountYen: t.amountYen, why: done(t.voided, '弥生へ書き出したあとで取引'), digest: now });
+      const why = mark === 'voided' && !t.voided ? '弥生へ書き出したあとで取り消した取引を、戻しました（弥生に入れ直してください）' : done(t.voided, '弥生へ書き出したあとで取引');
+      push({ subject: 'half', subjectId, label: `${t.number}${half}`, date: pieceDate(s, piece), amountYen: t.amountYen, why, digest: now });
     }
     const own = t.source === 'yayoi' || (s.own !== null && LEGACY_IN_YAYOI.has(s.own.mark));
     if (own) {
