@@ -39,3 +39,97 @@ export const BRIDGE_ROLE_LABELS: Record<BridgeRole, string> = {
 /** What 弥生 is told to fix by hand, by kind (弥生で手で直す). */
 export const YAYOI_FIX_SUBJECTS = ['half', 'tx', 'item', 'journal', 'categorized'] as const;
 export type YayoiFixSubject = (typeof YAYOI_FIX_SUBJECTS)[number];
+
+// ---- the API (P1y-2: /api/books/ledger/yayoi/…, 会計の確定, 版 '2' only: 409 ledger_inactive before the switch)
+
+/** One 弥生 journal of the export as the preview lists it (one row of the file, 識別フラグ 2000). */
+export interface YayoiLedgerEntryView {
+  txId: string;
+  /** T-2026-000123. */
+  number: string;
+  piece: YayoiPiece;
+  pieceLabel: string;
+  /** The day of the 弥生 journal (発生日 for the 発生 half, 日付 otherwise); the year of the export goes by it. */
+  date: string;
+  amountYen: number;
+  /** 借方・貸方 as 弥生 gets them (科目名と補助科目). The bridge account's side reads （つなぎの科目が未設定） while none is found. */
+  debit: string;
+  credit: string;
+  /** 摘要 without the mark. */
+  memo: string;
+  /** The kind of bridge account used (null: one journal for the whole). */
+  bridgeRole: BridgeRole | null;
+}
+
+/** A journal that cannot be written for want of a bridge account (the export is refused while there is one). */
+export interface YayoiLedgerMissingBridge {
+  txId: string;
+  number: string;
+  piece: YayoiPiece;
+  date: string;
+  role: BridgeRole;
+  roleLabel: string;
+}
+
+/** Something 弥生 has that changed here since: to be fixed in 弥生 by hand, then marked "fixed in 弥生". */
+export interface YayoiLedgerFixView {
+  subject: YayoiFixSubject;
+  subjectId: string;
+  /** T-2026-000123（発生）, J-000123… */
+  label: string;
+  date: string;
+  amountYen: number;
+  /** What changed, in words. */
+  why: string;
+  /** What it is now: sent back with "fixed in 弥生" (409 when it changed again since the screen was read). */
+  digest: string;
+}
+
+export interface YayoiBridgeView {
+  role: BridgeRole;
+  label: string;
+  defaultName: string;
+  /** The account chosen in the settings (null: not chosen). */
+  chosenId: string | null;
+  /** The account used: the chosen one, else 立替金 of the claims' settings (advance), else the one of the default name. */
+  usedId: string | null;
+  usedTitle: string | null;
+}
+
+export interface YayoiBridgeSettings {
+  version: number;
+  bridges: YayoiBridgeView[];
+  updatedAt: string | null;
+  updatedByName: string | null;
+}
+
+export interface YayoiLedgerExportView {
+  id: string;
+  at: string;
+  actorName: string;
+  fiscalYear: number;
+  /** The 弥生 journals written (rows of the file). */
+  journals: number;
+  from: string | null;
+  to: string | null;
+}
+
+export interface YayoiLedgerPlan {
+  fiscalYear: number;
+  to: string | null;
+  /** The 弥生 journals to write (each one row of the file). */
+  count: number;
+  entries: YayoiLedgerEntryView[];
+  /** Sent back with the export: 409 when what is to be written changed since this preview. */
+  planHash: string;
+  missingBridges: YayoiLedgerMissingBridge[];
+  unencodable: { number: string; field: string; chars: string }[];
+  toFix: YayoiLedgerFixView[];
+  exports: YayoiLedgerExportView[];
+  bridges: YayoiBridgeSettings;
+}
+
+export interface YayoiLedgerExportResponse {
+  exportId: string;
+  count: number;
+}
