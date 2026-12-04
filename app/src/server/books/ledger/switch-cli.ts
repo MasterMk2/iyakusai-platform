@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { PAYMENTS_FILE, PaymentsStore } from '../../payments/store.js';
 import { BooksStore } from '../store.js';
-import { ConversionCheckFailed, conversionPreview, revertSwitch, switchToLedger } from './switch.js';
+import { ConversionCheckFailed, conversionPreview, RevertRefused, revertSwitch, switchToLedger } from './switch.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './refusals.js';
 
 // The switch to the single-entry book, run on the server (as the service user) by whoever does it with the chair's
@@ -79,6 +79,9 @@ try {
   if (err instanceof ConversionCheckFailed) {
     console.error(LEDGER_REFUSALS.conversion_check.message);
     for (const p of err.problems.slice(0, 50)) console.error(`  - ${p}`);
+  } else if (err instanceof RevertRefused) {
+    console.error(LEDGER_REFUSALS.ledger_has_new.message);
+    for (const r of err.reasons.slice(0, 20)) console.error(`  - ${r}`);
   } else if (err instanceof LedgerRefused) {
     console.error(LEDGER_REFUSALS[err.reason].message);
   } else {
