@@ -8,6 +8,7 @@ import { LedgerRefused } from '../../src/server/books/ledger/refusals.js';
 import { bookVersion } from '../../src/server/books/ledger/store.js';
 import {
   ConversionCheckFailed,
+  conversionDecisions,
   conversionPreview,
   revertSwitch,
   saveConversionDecisions,
@@ -241,6 +242,60 @@ describe('the switch', () => {
     expect(switchToLedger(books, { planHash: p2.planHash, reason: '試験', actor: ACTOR, now: NOW }, [moving]).steps).toEqual(['claims']);
     expect(bookVersion(books)).toBe('2');
     expect(LedgerStore.of(books).txBySource('claim', 'cl_0000000000000001:payment')).toMatchObject({ amountYen: 4_000, date: '2026-04-10' });
+  });
+});
+
+describe('the switch with a person’s decisions', () => {
+  it('takes a chosen pairing over the proposal and a category for a settlement nothing pairs with', () => {
+    const { a, nj, put } = setup();
+    put(nj('2026-05-01', [['debit', a.supp, 100], ['credit', a.adv, 100, '委員ニ']])); // J-000011
+    put(nj('2026-05-02', [['debit', a.supp, 200], ['credit', a.adv, 200, '委員ホ']])); // J-000012
+    put(nj('2026-05-03', [['debit', a.supp, 300], ['credit', a.adv, 300, '委員ヘ']])); // J-000013
+    put(nj('2026-05-20', [['debit', a.adv, 300], ['credit', a.cash, 300]])); // J-000014: the proposal is 100 + 200
+    put(nj('2026-06-01', [['debit', a.adv, 7_777], ['credit', a.bank, 7_777]])); // J-000015: pairs with nothing
+    decide(a);
+    const before = conversionPreview(books);
+    expect(before.plan.pairs.find((x) => x.settlementRef === 'J-000014')).toEqual({ settlementRef: 'J-000014', itemRefs: ['J-000011', 'J-000012'], pairedBy: 'sum' });
+    expect(before.plan.mismatches.map((m) => [m.ref, m.reason])).toEqual([['J-000015', 'unpaired_settlement']]);
+    expect(before.blockers.map((b) => b.key)).toEqual(['mismatches', 'daily_balance']);
+
+    const stored = conversionDecisions(books);
+    saveConversionDecisions(books, [
+      ...stored.decisions,
+      { kind: 'pair', settlementRef: 'J-000014', itemRefs: ['J-000013'] },
+      { kind: 'categorize', settlementRef: 'J-000015', categoryId: a.meet },
+    ], stored.version, { actor: ACTOR, now: NOW });
+    const p = conversionPreview(books);
+    expect(p.blockers).toEqual([]);
+    expect(p.summary.pairs).toEqual({ sum: 3, decision: 1 });
+    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const ledger = LedgerStore.of(books);
+    expect(ledger.txBySource('migration', 'J-000014')).toMatchObject({ amountYen: 300, accrualDate: '2026-05-03', counterparty: '委員ヘ' });
+    expect(ledger.txBySource('migration', 'J-000015')).toMatchObject({ kind: 'expense', amountYen: 7_777, categoryId: a.meet, itemId: null });
+    expect(ledger.items({ owner: 'migration' }).filter((it) => it.openYen > 0).map((it) => it.ownerRef).sort()).toEqual(['J-000009', 'J-000011', 'J-000012']);
+  });
+
+  it('pays more items than settleItems takes at once in parts, as one settlement', () => {
+    const { a, nj, put } = setup();
+    for (let i = 0; i < 60; i += 1) put(nj(`2026-06-${String(1 + (i % 28)).padStart(2, '0')}`, [['debit', a.supp, 100], ['credit', a.adv, 100]], { memo: `合成の立替 ${i + 1}` }));
+    put(nj('2026-07-10', [['debit', a.adv, 6_000], ['credit', a.bank, 6_000]])); // J-000071
+    decide(a);
+    const p = conversionPreview(books);
+    expect(p.blockers).toEqual([]);
+    expect(p.plan.pairs.find((x) => x.settlementRef === 'J-000071')?.itemRefs).toHaveLength(60);
+    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const ledger = LedgerStore.of(books);
+    expect(ledger.txs("voided=0 AND source_ref LIKE 'J-000071#%'")).toHaveLength(60);
+    expect(moneyBalance(ledger, a.bank, '2026-07-10')).toBe(500_000 - 60_000 + 100_000 + 20_000 - 50_000 - 6_000);
+  }, 30_000); // 60 journals written one by one (each its own transaction): slow under a full parallel run
+
+  it('stops the switch on a planned row the ledger’s input checks would refuse', () => {
+    const { a, nj, put } = setup();
+    put(nj('2026-11-30', [['debit', a.bank, 1_000], ['credit', a.spon, 1_000]], { source: 'deposit', sourceRef: '入金 1' }));
+    decide(a);
+    const p = conversionPreview(books);
+    expect(p.invalidRows.map((r) => r.ref)).toEqual(['J-000011']);
+    expect(p.blockers.map((b) => b.key)).toEqual(['invalid_rows']);
   });
 });
 

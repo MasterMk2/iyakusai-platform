@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ACCOUNT_ID, BooksValidationError, fiscalYearOf, isCalendarDate } from '../../../shared/books.js';
-import { LEDGER_LIMITS, type Tx, type TxInput } from '../../../shared/books-ledger.js';
+import { LEDGER_LIMITS, validateItemInput, validateTxInput, type ItemInput, type Tx, type TxInput } from '../../../shared/books-ledger.js';
 import type { BooksStore } from '../store.js';
 import { conversionSourceOf } from './convert-source.js';
 import {
@@ -14,6 +14,7 @@ import {
   type ConversionPlan,
   type DailyDiff,
   type OldJournal,
+  type PlanItem,
   type PlanSummary,
   type PlanTx,
 } from './convert.js';
@@ -134,7 +135,12 @@ export interface SwitchStep {
   label: string;
   /** What stops the switch until this step can run, in words for the preview. */
   blockers?(books: BooksStore): string[];
-  /** Runs inside the switch's transaction, after the conversion is written and before the version is set. */
+  /**
+   * Runs inside the switch's transaction, after the conversion is written and before the version is set. It writes the
+   * single-entry book only, through the write functions (ledger/index.ts), so that a refusal or a failed check takes it
+   * back with the rest and the way back on the day (revertSwitch, which empties the ledger_ tables) removes it. It does
+   * not change its own tables or another file (payments.sqlite3 is not in this transaction).
+   */
   run(ctx: SwitchStepContext): void;
 }
 
@@ -169,6 +175,8 @@ export interface ConversionPreview {
   depositLinks: { booked: number; marked: number };
   /** Rows already in the single-entry book (all 0 before the switch). */
   ledgerRows: number;
+  /** Planned rows the ledger's input checks refuse (a text too long, a record number of another form…). */
+  invalidRows: { ref: string; message: string }[];
   decisions: StoredDecisions;
 }
 
@@ -217,6 +225,23 @@ export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[
       message: `入金確認との対応が ${depositLinks.booked + depositLinks.marked} 件（記帳 ${depositLinks.booked}・別に記帳済み ${depositLinks.marked}）あります。明細との結び付けへ移す手順（担当 P1 の次の PR）がまだ入っていません。`,
     });
   }
+  // Every planned row through the ledger's own input checks, so that nothing is refused half way through the switch.
+  const invalidRows: { ref: string; message: string }[] = [];
+  const check = (ref: string, fn: () => unknown) => {
+    try {
+      fn();
+    } catch (err) {
+      if (!(err instanceof BooksValidationError)) throw err;
+      invalidRows.push({ ref, message: err.message });
+    }
+  };
+  // An item whose 科目 is still to be chosen is a mismatch already, and so are the payments made from it.
+  const undecided = new Set(plan.items.filter((it) => !it.categoryId).map((it) => it.ref));
+  for (const t of plan.txs) if (!t.itemRef || !undecided.has(t.itemRef)) check(t.ref, () => validateTxInput(txInputOf(t)));
+  for (const it of plan.items) if (it.categoryId) check(it.ref, () => validateItemInput(itemInputOf(it)));
+  if (invalidRows.length > 0) {
+    blockers.push({ key: 'invalid_rows', message: `単式の帳簿の決まりに合わない行が ${invalidRows.length} 件あります（${invalidRows.slice(0, 3).map((r) => `${r.ref}：${r.message}`).join('／')}${invalidRows.length > 3 ? ' ほか' : ''}）。` });
+  }
   for (const step of steps) for (const message of step.blockers?.(books) ?? []) blockers.push({ key: `step:${step.key}`, message });
 
   const shown = new Set<string>([
@@ -243,6 +268,7 @@ export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[
     claimJournals: source.claimJournals,
     depositLinks,
     ledgerRows,
+    invalidRows,
     decisions,
   };
 }
@@ -267,6 +293,21 @@ export function txInputOf(t: PlanTx): TxInput {
   };
 }
 
+export function itemInputOf(it: PlanItem): ItemInput {
+  return {
+    kind: it.kind,
+    owner: 'migration',
+    ownerRef: it.ref,
+    accrualDate: it.accrualDate,
+    dueDate: null,
+    amountYen: it.amountYen,
+    categoryId: it.categoryId ?? '',
+    counterparty: it.counterparty,
+    memo: it.memo,
+    department: it.department,
+  };
+}
+
 const SWITCH_REASON = '単式の帳簿への切り替え（変換）';
 
 /** Writes the plan: the starting balances, the items, then the transactions in date order (a settlement at once). */
@@ -276,11 +317,7 @@ function writePlan(ledger: LedgerStore, plan: ConversionPlan, w: WriteOptions & 
   const itemIds = new Map<string, string>();
   for (const it of plan.items) {
     if (!it.categoryId) throw new LedgerRefused('switch_blocked');
-    const item = openItem(
-      ledger,
-      { kind: it.kind, owner: 'migration', ownerRef: it.ref, accrualDate: it.accrualDate, dueDate: null, amountYen: it.amountYen, categoryId: it.categoryId, counterparty: it.counterparty, memo: it.memo, department: it.department },
-      w,
-    );
+    const item = openItem(ledger, itemInputOf(it), w);
     itemIds.set(it.ref, item.id);
   }
 
@@ -297,9 +334,9 @@ function writePlan(ledger: LedgerStore, plan: ConversionPlan, w: WriteOptions & 
     const order = pairOf.get(t.journalRef) ?? parts.map((x) => x.itemRef!);
     const entries = order.map((ref) => {
       const part = parts.find((x) => x.itemRef === ref)!;
-      const id = itemIds.get(ref)!;
-      return { itemId: id, expectedVersion: ledger.item(id)!.version, amountYen: part.amountYen, sourceRef: part.sourceRef };
+      return { itemId: itemIds.get(ref)!, amountYen: part.amountYen, sourceRef: part.sourceRef };
     });
+    // settleItems takes at most settleMax items at once.
     for (let i = 0; i < entries.length; i += LEDGER_LIMITS.settleMax) {
       const chunk = entries.slice(i, i + LEDGER_LIMITS.settleMax).map((e) => ({ ...e, expectedVersion: ledger.item(e.itemId)!.version }));
       settleItems(ledger, chunk, { date: t.date, accountId: t.accountId! }, { ...w, by: 'migration' });
