@@ -128,3 +128,98 @@
   .pay-form .books-budget-line { grid-template-columns: minmax(0, 1fr) 128px auto; }
   .books-lines th, .books-lines td, .books-table th, .books-table td { padding: 6px 4px; }
 }
+
+/* 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる; docs/ui-guidelines.md §11). The list: the states as
+   underlined tabs with their counts, then the files as a grid of pictures. A file opened: its picture on the left
+   (kept in view while the right side scrolls), what it is and what to do on the right; one column on a phone. The
+   colours of the states are §4's: 未処理 waits for someone (yellow), 添付済み is done (green), 対象外 is nothing. */
+.filebox { display: grid; gap: 12px; min-width: 0; border-radius: 8px; }
+.filebox.dragging { outline: 3px dashed var(--blue); outline-offset: 6px; }
+.filebox-head { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: flex-start; justify-content: space-between; }
+.filebox-head h2 { margin: 0; font-size: 1.15rem; }
+.filebox-head .hint { margin: 4px 0 0; max-width: 60ch; }
+.filebox-head-actions { display: grid; justify-items: end; gap: 4px; }
+.filebox-head-actions .hint { margin: 0; }
+.filebox-upload-button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; font-weight: 700; cursor: pointer; }
+.filebox-upload-button.disabled { opacity: 0.7; cursor: progress; }
+.filebox .status ul { margin: 0; padding-left: 1.2em; }
+.filebox .status p { margin: 0; }
+
+.filebox-tabs, .filebox-panel-tabs { display: flex; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.filebox-tabs button, .filebox-panel-tabs button { flex: none; min-height: 44px; padding: 6px 16px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-weight: 700; white-space: nowrap; }
+.filebox-tabs button:hover:not(:disabled), .filebox-panel-tabs button:hover:not(:disabled) { background: var(--hover); color: var(--ink); border-color: transparent; border-bottom-color: var(--line); }
+.filebox-tabs button[aria-pressed='true'], .filebox-panel-tabs button[aria-selected='true'] { color: var(--blue); border-bottom-color: var(--blue); }
+.filebox-tab-count { font-weight: 400; font-variant-numeric: tabular-nums; }
+
+.filebox-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+.filebox-grid > li { min-width: 0; }
+.filebox-card { display: grid; grid-template-rows: auto auto 1fr; gap: 8px; width: 100%; height: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-weight: 400; text-align: left; }
+.filebox-card:hover:not(:disabled) { background: var(--surface); color: var(--ink); border-color: var(--blue); box-shadow: var(--shadow-soft); }
+.filebox-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.filebox-no { color: var(--blue); font-weight: 700; font-variant-numeric: tabular-nums; }
+.filebox-thumb { display: grid; place-items: center; height: 220px; overflow: hidden; border-radius: 4px; background: var(--surface-sunken); }
+.filebox-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.filebox-card-meta { display: grid; gap: 2px; min-width: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.filebox-card-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filebox-card-meta .hint { margin: 0; }
+.filebox-pdf { display: grid; place-items: center; align-content: center; gap: 8px; width: 62%; aspect-ratio: 1 / 1.41; padding: 8px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); }
+.filebox-pdf.large { width: min(100%, 320px); }
+.filebox-pdf-mark { padding: 2px 10px; border-radius: 4px; background: var(--neutral-bg); color: var(--ink); font-weight: 700; letter-spacing: 0.06em; }
+.filebox-pdf-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }
+.filebox-empty { display: grid; gap: 8px; justify-items: start; padding: 24px 0; }
+.filebox-empty p { margin: 0; }
+.filebox-pager { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 14px; }
+
+.filebox-detail { display: grid; gap: 12px; min-width: 0; }
+.filebox-detail-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.filebox-detail-bar h2 { display: flex; gap: 8px; align-items: center; margin: 0; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.filebox-detail-nav { display: flex; gap: 8px; margin-left: auto; }
+.filebox-detail-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 24px; align-items: start; }
+.filebox-preview { position: sticky; top: calc(var(--tabs-h) + var(--sub-h, 0px) + 12px); display: grid; gap: 8px; justify-items: center; padding: 16px; border-radius: 6px; background: var(--surface-sunken); }
+.filebox-preview img { max-width: 100%; max-height: 72vh; object-fit: contain; background: #fff; box-shadow: var(--shadow-soft); }
+.filebox-preview .hint { margin: 0; }
+.filebox-open { font-size: 14px; overflow-wrap: anywhere; }
+.filebox-panel { display: grid; gap: 14px; min-width: 0; }
+.filebox-panel .status { margin: 0; }
+.filebox-attach { display: grid; gap: 12px; }
+.filebox-attach > .hint { margin: 0; }
+.filebox-segment { display: inline-flex; justify-self: start; max-width: 100%; border: 1px solid var(--field); border-radius: 6px; overflow: hidden; }
+.filebox-segment button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 0; background: var(--surface); color: var(--blue); font-weight: 700; }
+.filebox-segment button + button { border-left: 1px solid var(--field); }
+.filebox-segment button:hover:not(:disabled) { background: var(--hover-strong); color: var(--blue-dark); border-color: var(--field); }
+.filebox-segment button[aria-checked='true'] { background: var(--selected); color: var(--ink); box-shadow: inset 0 -3px 0 var(--blue); }
+.filebox-attach .pay-form { max-width: none; }
+.filebox-search { display: flex; gap: 8px; align-items: end; }
+.filebox-search label { flex: 1; display: grid; gap: 4px; font-size: 14px; font-weight: 700; }
+.filebox-search input { width: 100%; font-weight: 400; }
+.filebox-candidates { display: grid; gap: 8px; }
+.filebox-candidates > .hint { margin: 0; }
+.filebox-candidate-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.filebox-candidate-list li { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+.filebox-candidate-text { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; font-variant-numeric: tabular-nums; }
+.filebox-candidate-text .num { font-weight: 700; }
+.filebox-candidate-text .hint { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.filebox-candidate-list button { flex: none; }
+.filebox-attached { display: grid; gap: 6px; justify-items: start; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.filebox-attached p { margin: 0; }
+.filebox-fields { max-width: none; }
+.filebox-fields > .hint { margin: 0; }
+.filebox-field-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.filebox-facts { margin: 0; }
+.filebox-aside { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
+.filebox-aside .hint { margin: 0; }
+@media (max-width: 900px) {
+  .filebox-detail-body { grid-template-columns: minmax(0, 1fr); }
+  .filebox-preview { position: static; }
+  .filebox-preview img { max-height: 52vh; }
+}
+@media (max-width: 680px) {
+  .filebox-head-actions { justify-items: stretch; width: 100%; }
+  .filebox-drop-hint { display: none; }
+  .filebox-tabs button { padding: 6px 10px; }
+  .filebox-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .filebox-thumb { height: 150px; }
+  .filebox-field-row { grid-template-columns: minmax(0, 1fr); }
+  .filebox-detail-nav { margin-left: 0; }
+}
+@media (pointer: coarse) { .filebox-drop-hint { display: none; } }

@@ -156,7 +156,8 @@ describe('books a: over HTTP (the demo)', () => {
   it('is not there while the switch is off', async () => {
     const { app, call } = await demoApp();
     try {
-      expect((await call('u-viewer-b', 'GET', '/api/books/me')).json.features).toEqual({ 'claims-refund': false });
+      // Other parts' switches may be listed too (証憑 since 2026-12-04): this one is off.
+      expect((await call('u-viewer-b', 'GET', '/api/books/me')).json.features).toMatchObject({ 'claims-refund': false });
       expect((await call('u-viewer-b', 'GET', '/api/books/refund-account')).status).toBe(404);
       expect((await call('u-viewer-b', 'PUT', '/api/books/refund-account', { expectedVersion: 0, account: ACCOUNT })).status).toBe(404);
       const overview = (await call('u-editor-c', 'GET', '/api/books/claims')).json;

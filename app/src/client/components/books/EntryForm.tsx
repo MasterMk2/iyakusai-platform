@@ -37,11 +37,31 @@ function AccountOptions({ accounts, first }: { accounts: AccountView[]; first: A
   );
 }
 
-export function EntryForm({ accounts, editing, onSaved, onCancel }: { accounts: AccountView[]; editing: JournalView | null; onSaved: (journal: JournalView) => void; onCancel: () => void }) {
-  const start: EntryInput | null = editing?.entry ?? null;
+/**
+ * `initial` fills a new entry (証憑 gives its day, amount, partner and memo, 2026-12-04); `heading` and `submitLabel`
+ * name what the form does there (記帳して添付).
+ */
+export function EntryForm({
+  accounts,
+  editing,
+  onSaved,
+  onCancel,
+  initial,
+  heading,
+  submitLabel,
+}: {
+  accounts: AccountView[];
+  editing: JournalView | null;
+  onSaved: (journal: JournalView) => void;
+  onCancel: () => void;
+  initial?: Partial<EntryInput>;
+  heading?: string;
+  submitLabel?: string;
+}) {
+  const start: Partial<EntryInput> | null = editing?.entry ?? initial ?? null;
   const [form, setForm] = useState<Form>(start?.form ?? 'expense');
   const [date, setDate] = useState(start?.date ?? todayInJapan());
-  const [amount, setAmount] = useState(start ? String(start.amountYen) : '');
+  const [amount, setAmount] = useState(start?.amountYen ? String(start.amountYen) : '');
   const [moneyId, setMoneyId] = useState(start?.moneyAccountId ?? '');
   const [accountId, setAccountId] = useState(start?.accountId ?? '');
   const [toId, setToId] = useState(start?.toMoneyAccountId ?? '');
@@ -120,7 +140,7 @@ export function EntryForm({ accounts, editing, onSaved, onCancel }: { accounts: 
 
   return (
     <form className="pay-form" onSubmit={(e) => void submit(e)} noValidate data-testid="entry-form">
-      <h2>{editing ? `${editing.number} を直す` : '記帳する'}</h2>
+      <h2>{editing ? `${editing.number} を直す` : (heading ?? '記帳する')}</h2>
       {editing?.yayoiExportedAt && <p className="status warning">この仕訳は弥生へ書き出し済みです。直したら、弥生の同じ仕訳も手で直してください（「弥生」の画面に出ます）。</p>}
       <fieldset className="books-forms">
         <legend>種類</legend>
@@ -197,7 +217,7 @@ export function EntryForm({ accounts, editing, onSaved, onCancel }: { accounts: 
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="entry-submit">
-          {busy ? '保存しています…' : editing ? '直す' : '記帳する'}
+          {busy ? '保存しています…' : editing ? '直す' : (submitLabel ?? '記帳する')}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
           やめる

@@ -18,6 +18,7 @@ export interface BooksFeature {
  */
 export const BOOKS_FEATURES: readonly BooksFeature[] = [
   { key: 'claims-refund', label: '立替精算：返金先と総合振込のファイル', owner: 'A' },
+  { key: 'filebox', label: '証憑：領収書・請求書を先に入れて、あとで帳簿に添付する', owner: 'UI' },
 ];
 
 export const BOOKS_FEATURE_KEY = /^[a-z][a-z0-9-]{0,39}$/;

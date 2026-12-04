@@ -1,0 +1,106 @@
+import type { APIRequestContext, Page } from '@playwright/test';
+import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+
+// 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる): put a photo in, write what it is, 記帳して添付, attach
+// another to an existing journal, set one aside and back. The books stay in the e2e data folder between runs (the
+// demo reset leaves them), so each run makes its own files with amounts of its own. Synthetic names only.
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+const RUN = Date.now().toString(36);
+const AMOUNT = 70_000 + (Date.now() % 9_000);
+
+async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
+  const ctx = await playwright.request.newContext({ baseURL });
+  expect((await ctx.post('/api/session', { data: { userId } })).ok()).toBe(true);
+  return ctx;
+}
+
+async function switchOn(ctx: APIRequestContext) {
+  const f = await (await ctx.get('/api/books/features')).json();
+  if (f.features.find((x: { key: string; enabled: boolean }) => x.key === 'filebox')?.enabled) return;
+  expect((await ctx.put('/api/books/features', { data: { expectedVersion: f.version, key: 'filebox', enabled: true } })).ok()).toBe(true);
+}
+
+async function openFilebox(page: Page) {
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  await page.getByTestId('books-section-filebox').click();
+  await expect(page.getByTestId('filebox')).toBeVisible();
+}
+
+test.beforeEach(async ({ page }) => {
+  await resetSample(page);
+});
+
+test('証憑: put a photo in, describe it, 記帳して添付; then attach another to that journal', async ({ page, playwright, baseURL }) => {
+  const api = await as(playwright, baseURL!, 'u-editor-c');
+  await switchOn(api);
+  await openFilebox(page);
+
+  // Put a photo in: it is 未処理 and first in the list.
+  await page.getByTestId('filebox-input').setInputFiles({ name: `IMG_${RUN}_1.png`, mimeType: 'image/png', buffer: PNG });
+  await expect(page.getByRole('status').filter({ hasText: '1 件を入れました。' })).toBeVisible();
+  await expect(page.getByTestId('filebox-filter-open')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('filebox-card').first().click();
+
+  // Write what it is (内容), then 記帳して添付 with that day, amount and partner already in.
+  await page.getByTestId('filebox-pane-fields').click();
+  const fields = page.getByTestId('filebox-fields');
+  await fields.getByLabel('日付').fill('2026-07-20');
+  await page.getByTestId('filebox-amount').fill(String(AMOUNT));
+  await fields.getByLabel('取引先').fill('合成文具店');
+  await page.getByTestId('filebox-memo').fill(`e2e ${RUN} 文具`);
+  await page.getByTestId('filebox-save').click();
+  await expect(page.getByTestId('filebox-detail').getByRole('status')).toHaveText('保存しました。');
+  await expect(page.getByTestId('filebox-amount')).toHaveValue(String(AMOUNT));
+
+  await page.getByTestId('filebox-pane-attach').click();
+  await page.getByTestId('filebox-how-new').click();
+  const form = page.getByTestId('entry-form');
+  await expect(page.getByTestId('entry-amount')).toHaveValue(String(AMOUNT));
+  await expect(page.getByTestId('entry-memo')).toHaveValue(`e2e ${RUN} 文具`);
+  await page.getByTestId('entry-money').selectOption({ label: '普通預金' });
+  await page.getByTestId('entry-account').selectOption({ label: '消耗品費' });
+  await form.getByTestId('entry-submit').click();
+
+  // The file left 未処理: the next one opens, or the list says so.
+  await expect.poll(async () => {
+    const all = await (await api.get('/api/books/filebox?state=attached')).json();
+    return all.items.find((i: { memo: string }) => i.memo === `e2e ${RUN} 文具`)?.attached?.amountYen ?? null;
+  }).toBe(AMOUNT);
+  const attached = (await (await api.get('/api/books/filebox?state=attached')).json()).items.find((i: { memo: string }) => i.memo === `e2e ${RUN} 文具`);
+  const journal = (await (await api.get(`/api/books/journals/${attached.attached.id}`)).json()).journal;
+  expect(journal.receipts.map((r: { id: string }) => r.id)).toEqual([attached.file.id]);
+  expect(journal.counterparty).toBe('合成文具店');
+
+  // Another photo of the same amount: 既存の仕訳に添付 offers that journal first.
+  const second = (await (await api.post('/api/books/filebox', { multipart: { file: { name: `IMG_${RUN}_2.png`, mimeType: 'image/png', buffer: PNG } } })).json()).item;
+  expect((await api.put(`/api/books/filebox/${second.id}`, { data: { expectedVersion: second.version, fields: { kind: 'invoice', docDate: '2026-07-20', amountYen: AMOUNT, partner: '合成文具店', memo: `e2e ${RUN} 控え` } } })).ok()).toBe(true);
+  // Back to the list (another section and back opens it afresh).
+  await page.getByTestId('books-section-ledger').click();
+  await page.getByTestId('books-section-filebox').click();
+  await page.getByTestId('filebox-filter-open').click();
+  await page.getByTestId('filebox-card').filter({ hasText: `e2e ${RUN} 控え` }).click();
+  await page.getByTestId('filebox-how-existing').click();
+  const candidates = page.getByTestId('filebox-candidates');
+  await expect(candidates.locator('li').first()).toContainText(journal.number);
+  await candidates.locator('li').first().getByRole('button', { name: `${journal.number} に添付` }).click();
+  await expect.poll(async () => (await (await api.get(`/api/books/journals/${journal.id}`)).json()).journal.receipts.length).toBe(2);
+});
+
+test('証憑: set a file aside (対象外) and bring it back', async ({ page, playwright, baseURL }) => {
+  const api = await as(playwright, baseURL!, 'u-editor-c');
+  await switchOn(api);
+  const item = (await (await api.post('/api/books/filebox', { multipart: { file: { name: `IMG_${RUN}_3.png`, mimeType: 'image/png', buffer: PNG } } })).json()).item;
+  expect((await api.put(`/api/books/filebox/${item.id}`, { data: { expectedVersion: item.version, fields: { kind: 'other', docDate: null, amountYen: null, partner: '', memo: `e2e ${RUN} 重複` } } })).ok()).toBe(true);
+  await openFilebox(page);
+  await page.getByTestId('filebox-card').filter({ hasText: `e2e ${RUN} 重複` }).click();
+  await page.getByTestId('filebox-ignore').click();
+  await expect.poll(async () => (await (await api.get(`/api/books/filebox/${item.id}`)).json()).item.state).toBe('ignored');
+  await page.getByTestId('books-section-ledger').click();
+  await page.getByTestId('books-section-filebox').click();
+  await page.getByTestId('filebox-filter-ignored').click();
+  await page.getByTestId('filebox-card').filter({ hasText: `e2e ${RUN} 重複` }).click();
+  await page.getByTestId('filebox-restore').click();
+  await expect.poll(async () => (await (await api.get(`/api/books/filebox/${item.id}`)).json()).item.state).toBe('open');
+});
