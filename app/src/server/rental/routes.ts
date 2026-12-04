@@ -381,7 +381,8 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
     '.webmanifest': 'application/manifest+json; charset=utf-8',
   };
   const files = new Map<string, { data: Buffer; type: string; etag: string }>();
-  for (const name of ['index.html', 'app.js', 'nav.js', 'styles.css', 'icon.svg', 'manifest.webmanifest', 'sw.js', 'vendor/jsQR.js', 'print.html', 'print.js', 'print.css', 'dayof.js', 'dayof.css']) {
+  // The service worker is the whole app's since 2026-12-04 (src/pwa/sw.js, served by pwa/routes.ts at /sw.js and /rental-sw.js).
+  for (const name of ['index.html', 'app.js', 'nav.js', 'styles.css', 'icon.svg', 'manifest.webmanifest', 'vendor/jsQR.js', 'print.html', 'print.js', 'print.css', 'dayof.js', 'dayof.css']) {
     const file = path.join(webDir, name);
     if (!existsSync(file)) continue;
     const data = readFileSync(file);
@@ -392,7 +393,6 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
     const file = files.get(name);
     if (!file) return reply.code(404).send({ error: 'ファイルが見つかりません。', code: 'not_found' });
     reply.header('Content-Security-Policy', RENTAL_CSP).header('Permissions-Policy', RENTAL_PERMISSIONS_POLICY).header('Cache-Control', 'no-cache').header('ETag', file.etag);
-    if (name === 'sw.js') reply.header('Service-Worker-Allowed', '/');
     if (request.headers['if-none-match'] === file.etag) return reply.code(304).send();
     return reply.type(file.type).send(file.data);
   }
@@ -404,7 +404,6 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
     if (!/^IY-[A-Z0-9-]+$/.test(request.params.code)) return reply.code(404).send({ error: 'ファイルが見つかりません。', code: 'not_found' });
     return send(request, reply, 'index.html');
   });
-  app.get('/rental-sw.js', async (request, reply) => send(request, reply, 'sw.js'));
   // 返却チェックシートの印刷（print.js が /api/rental/overview を読んで票にする）
   app.get('/rental/print', async (request, reply) => send(request, reply, 'print.html'));
   for (const name of ['app.js', 'nav.js', 'styles.css', 'icon.svg', 'manifest.webmanifest', 'vendor/jsQR.js', 'print.js', 'print.css', 'dayof.js', 'dayof.css']) {
