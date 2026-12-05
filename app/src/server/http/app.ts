@@ -63,6 +63,7 @@ import { DISCORD_LINE_PATHS } from '../line/discord.js';
 import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
 import type { ToolAccess } from '../bundled-tool/routes.js';
+import { APP_CSP } from './csp.js';
 
 export const SESSION_COOKIE = 'smm_demo_persona';
 
@@ -150,23 +151,8 @@ const STATUS_CODE: Record<DomainError['code'], number> = {
   unauthenticated: 401,
 };
 
-export const APP_CSP = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "font-src 'self'",
-  // blob: for the minutes recorder's own check player, which plays the recording from memory before it is sent (2026-11-10).
-  "media-src 'self' blob:",
-  "connect-src 'self' http://127.0.0.1:48731",
-  // blob: for 印刷 › 小分け印刷 (2026-11-30): the browser's PDF viewer prints a job the page made in memory, in a
-  // frame out of sight. A blob: address is made only by this page's own scripts.
-  "frame-src 'self' blob:",
-  "form-action 'none'",
-  "base-uri 'none'",
-  "object-src 'none'",
-  "frame-ancestors 'none'",
-].join('; ');
+// The app's policy lives in csp.ts (with the website editor's, 2026-12-05); kept here for those that import it from app.
+export { APP_CSP };
 
 const idParam = (prefix: string) => z.string().regex(new RegExp(`^${prefix}_[0-9a-f]{16}$`));
 const receiptParams = z.strictObject({ receiptId: idParam('rc') });
