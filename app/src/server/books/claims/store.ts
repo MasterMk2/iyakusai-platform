@@ -83,11 +83,55 @@ export class ClaimNotMoved extends Error {
   }
 }
 
+/** A claim recorded afterwards from the books (過去分・claims/import.ts): the journals it stands for, by number. */
+export interface ClaimImportRow {
+  claim_id: string;
+  /** The spending already in the books (費用／立替金), e.g. J-000123. */
+  accrual_ref: string;
+  /** The payment back already in the books (立替金／口座). */
+  payment_ref: string;
+  batch: string;
+  imported_at: string;
+  imported_by: string;
+}
+
+/**
+ * A claim recorded afterwards from the books cannot be taken back here: its journals are the books' own (弥生から・
+ * 手入力), and they are put right in the books (記帳), not through the claim.
+ */
+export class ClaimImported extends Error {
+  constructor() {
+    super('claim_imported');
+  }
+}
+
 export class ClaimsStore {
   constructor(readonly books: BooksStore) {}
 
   private get db() {
     return this.books.db;
+  }
+
+  /** The record of a claim recorded afterwards from the books, or null (filed in the app). */
+  importOf(id: string): ClaimImportRow | null {
+    const raw = this.db.prepare('SELECT * FROM claim_imports WHERE claim_id=?').get(id);
+    return raw ? (raw as unknown as ClaimImportRow) : null;
+  }
+
+  /** The claims recorded afterwards from the books, by claim id (all of them when no ids are given). */
+  importsOf(ids?: string[]): Map<string, ClaimImportRow> {
+    const out = new Map<string, ClaimImportRow>();
+    if (ids && ids.length === 0) return out;
+    const wanted = ids ? new Set(ids) : null;
+    for (const raw of this.db.prepare('SELECT * FROM claim_imports ORDER BY accrual_ref').all()) {
+      const r = raw as unknown as ClaimImportRow;
+      if (!wanted || wanted.has(r.claim_id)) out.set(r.claim_id, r);
+    }
+    return out;
+  }
+
+  private notImported(id: string): void {
+    if (this.importOf(id)) throw new ClaimImported();
   }
 
   claim(id: string): ClaimRow | null {
@@ -193,6 +237,7 @@ export class ClaimsStore {
       if (!this.claim(id)) return null;
       const before = this.checkedClaim(id, expectedVersion);
       if (before.state !== 'approved') throw new BooksRefused('claim_state');
+      this.notImported(id);
       if (before.accrual_journal_id) this.books.voidJournalIn(before.accrual_journal_id, note || '承認の取り消し', actor, now);
       this.db.prepare("UPDATE claims SET state='submitted', accrual_journal_id=NULL, approved_at=NULL, approved_by=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);
       this.books.addHistory('claim', id, actor, now, 'claim_unapproved', note ? { note } : null);
@@ -224,6 +269,7 @@ export class ClaimsStore {
       if (!this.claim(id)) return null;
       const before = this.checkedClaim(id, expectedVersion);
       if (before.state !== 'paid') throw new BooksRefused('claim_state');
+      this.notImported(id);
       if (before.payment_journal_id) this.books.voidJournalIn(before.payment_journal_id, note || '返金の取り消し', actor, now);
       this.db.prepare("UPDATE claims SET state='approved', payment_journal_id=NULL, paid_on=NULL, paid_from=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);
       this.books.addHistory('claim', id, actor, now, 'claim_unpaid', note ? { note } : null);
@@ -269,6 +315,7 @@ export class ClaimsStore {
       if (!this.claim(id)) return null;
       const before = this.checkedClaim(id, expectedVersion);
       if (before.state !== 'approved') throw new BooksRefused('claim_state');
+      this.notImported(id);
       const item = this.movedItem(id);
       voidItem(this.ledger, item.id, item.version, reason, { actor, now });
       this.db.prepare("UPDATE claims SET state='submitted', approved_at=NULL, approved_by=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);
@@ -308,8 +355,9 @@ export class ClaimsStore {
       if (!this.claim(id)) return null;
       const before = this.checkedClaim(id, expectedVersion);
       if (before.state !== 'paid') throw new BooksRefused('claim_state');
+      this.notImported(id);
       const item = this.movedItem(id);
-      const paid = this.ledger.txsOfItem(item.id).filter((t) => t.source === 'claim');
+      const paid =this.ledger.txsOfItem(item.id).filter((t) => t.source === 'claim');
       if (paid.length === 0) throw new ClaimNotMoved();
       for (const t of paid) voidTx(this.ledger, t.id, t.version, reason, { by: 'claim', actor, now });
       this.db.prepare("UPDATE claims SET state='approved', paid_on=NULL, paid_from=NULL, version=version+1, updated_at=?, updated_by=? WHERE id=?").run(now, actor, id);

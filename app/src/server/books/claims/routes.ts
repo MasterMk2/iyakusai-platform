@@ -8,7 +8,7 @@ import { ownedBySelf, requireNotSelf } from '../not-self.js';
 import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra } from '../../../shared/books-claims.js';
 import { refundCipherOf, refundSummaries } from './refund-routes.js';
 import { BooksRefused, journalNumber, type AccountRow, type HistoryRow } from '../store.js';
-import { ClaimNotMoved, claimNumber, claimsStore, type ClaimRow } from './store.js';
+import { ClaimImported, ClaimNotMoved, claimNumber, claimsStore, type ClaimRow } from './store.js';
 import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js';
 
 // Reimbursement claims (立替精算) at /api/books/claims, moved here from routes.ts unchanged (2026-12-03, P0a): the same
@@ -24,6 +24,7 @@ import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js
 const NOT_OWN_APPROVAL = 'ご自身の申請は承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
 const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
 const NOT_MOVED = 'この申請は単式の帳簿への切り替えの前に承認（返金）したもので、まだ新しい帳簿に移していません。移し替えが済むまで、返金と取り消しはできません。会計課に知らせてください。';
+const IMPORTED = 'この申請は、帳簿にある立替と返金の仕訳から、あとで記録した過去分です。ここでは取り消せません。直すときは帳簿の仕訳を記帳の画面で直し、会計課に知らせてください。';
 const REASON_NEEDED = '取り消しの理由を書いてください（帳簿の記録に残ります）。';
 
 const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
@@ -54,6 +55,8 @@ export function claimHistoryText(h: HistoryRow): string | null {
       return `返金しました（${s('paidOn')}・${h.detail?.journal !== undefined ? journalNumber(n('journal')) : s('tx')}）`;
     case 'claim_unpaid':
       return withNote('返金を取り消しました');
+    case 'claim_imported':
+      return `帳簿の立替（${s('accrual')}）と返金（${s('payment')}・${s('paidOn')}）から、過去分として記録しました（${yen(n('amountYen'))}）`;
     default:
       return null;
   }
@@ -107,6 +110,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
         return fn();
       } catch (err) {
         if (err instanceof ClaimNotMoved) throw new DomainError('conflict', NOT_MOVED);
+        if (err instanceof ClaimImported) throw new DomainError('conflict', IMPORTED);
         throw err;
       }
     });

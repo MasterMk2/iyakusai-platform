@@ -552,6 +552,11 @@ export interface ClaimView {
   version: number;
   submittedAt: string;
   updatedAt: string;
+  /**
+   * Recorded afterwards from the books (過去分, 2026-12-05): the journals of its spending and of its payment back, and
+   * when it was recorded. Null: filed in the app. Such a claim cannot be taken back here (its journals are the books').
+   */
+  imported?: { accrualRef: string; paymentRef: string; at: string } | null;
 }
 
 export interface ClaimsOverview {
