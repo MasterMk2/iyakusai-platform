@@ -628,6 +628,28 @@ describe('the journals’ receipts at the switch (receipts-move.ts, 2026-12-05)'
     expect(box.item(item.id)).toMatchObject({ state: 'attached', owner_kind: 'journal', owner_id: idOf(4) });
   });
 
+  it('moves the receipt of a journal that opened an item to the transaction that pays it, and back to that journal', () => {
+    // J-000006 and J-000007 (a member paid: 消耗品費／立替金) become items paid by J-000008's settlement (#1・#2).
+    const { a } = setup();
+    decide(a);
+    const onFirst = receipt('journal', idOf(6), 'IMG_bunngu.png');
+    const onSecond = receipt('journal', idOf(7), 'IMG_denchi.png');
+    const p = conversionPreview(books);
+    expect(p.notes.find((n) => n.startsWith('領収書'))).toContain('領収書 2 枚（仕訳 2 件）');
+    expect(switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW }).receipts).toEqual({ moved: 2, kept: [] });
+    const ledger = LedgerStore.of(books);
+    const first = ledger.txBySource('migration', 'J-000008#1')!;
+    const second = ledger.txBySource('migration', 'J-000008#2')!;
+    expect([first.counterparty, second.counterparty]).toEqual(['委員イ', '委員ロ']);
+    expect(ownerOf(onFirst)).toEqual(['tx', first.id]);
+    expect(ownerOf(onSecond)).toEqual(['tx', second.id]);
+    // The way back: each to the journal it came from, not to the settlement's journal (J-000008).
+    revertSwitch(books, { reason: '当日の戻し（試験）', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' });
+    expect(ownerOf(onFirst)).toEqual(['journal', idOf(6)]);
+    expect(ownerOf(onSecond)).toEqual(['journal', idOf(7)]);
+    expect(books.meta('ledger.receiptMoves')).toBeNull();
+  });
+
   it('keeps a taken-back journal’s receipt on it, named in the preview and the result', () => {
     const { r, voidedRef } = withReceipts();
     const p = conversionPreview(books);
