@@ -38,7 +38,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
   // The other conditions are folded (the list first); the button says how many are set.
   const [more, setMore] = useState(false);
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
-  const [notice, setNotice] = useState<{ text: string; again?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; again?: boolean; error?: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const t = setTimeout(() => setQ(typed.trim()), 250);
@@ -114,6 +114,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
           <span>{t.number}</span>
           <span className={t.source === 'manual' ? undefined : 'pay-badge'}>{t.sourceLabel}</span>
           {t.voided && <span className="pay-badge short">取り消し</span>}
+          {(t.receiptCount ?? 0) > 0 && <span>領収書 {t.receiptCount}</span>}
         </span>
       </button>
     </li>
@@ -143,11 +144,16 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
             accounts={accounts}
             editing={editing?.tx ?? null}
             locks={editing ? { item: editing.tx.itemId !== null, linked: editing.link !== null } : undefined}
-            onSaved={(saved) => {
+            onSaved={(saved, receipts) => {
               reload();
               setPane({ kind: 'tx', id: saved.tx.id });
               const where = saved.tx.fiscalYear !== year ? `発生日が ${saved.tx.fiscalYear}年度なので、${saved.tx.fiscalYear}年度の一覧に出ます。` : '';
-              setNotice({ text: `${saved.tx.number} を${editing ? '直しました' : '記帳しました'}（${yen(saved.tx.amountYen)}）。${where}`, again: !editing });
+              const sent = receipts && receipts.sent > 0 ? `領収書 ${receipts.sent} 枚を付けました。` : '';
+              setNotice({
+                text: `${saved.tx.number} を${editing ? '直しました' : '記帳しました'}（${yen(saved.tx.amountYen)}）。${where}${sent}`,
+                again: !editing,
+                ...(receipts?.error ? { error: `領収書の一部を付けられませんでした（${receipts.error}）。開いた取引の「領収書」から付け直してください。` } : {}),
+              });
             }}
             onCancel={() => setPane(editing ? { kind: 'tx', id: editing.tx.id } : { kind: 'none' })}
           />
@@ -164,7 +170,8 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
           canEdit={me.canEdit}
           onChanged={(text) => {
             reload();
-            setNotice({ text });
+            // A receipt added or taken off says nothing more than the pane shows.
+            if (text) setNotice({ text });
           }}
           onEdit={(d) => open({ kind: 'edit', detail: d })}
         />
@@ -197,6 +204,11 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
       </div>
       {!me.canEdit && <p className="hint">見る権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>}
       {data?.closedThrough && <p className="hint">{data.closedThrough} までは締めてあります。</p>}
+      {notice?.error && (
+        <p className="status error" role="alert" data-testid="ledger-tx-receipt-error">
+          {notice.error}
+        </p>
+      )}
       {notice && (
         <p className="status ok" role="status">
           {notice.text}

@@ -3,11 +3,14 @@
 // tx-routes.ts); the rules of a transaction are in books-ledger.ts (TxInput) and the writes in ledger/write.ts.
 // The design: _目録/設計/会計機能の拡張_20261203/版2の画面の入口_v1.md (the committee's drive).
 
+import type { ReceiptView } from './books.js';
 import type { ItemKind, ItemOwner, TxKind, TxSource } from './books-ledger.js';
 
 /** One transaction with the names the screen shows (口座・科目 by their titles, people by their names). */
 export interface TxView {
   id: string;
+  /** The receipts on it, in the list only (2026-12-05: 領収書 N on the row). */
+  receiptCount?: number;
   /** T-2026-000123 (the fiscal year of 発生日). */
   number: string;
   fiscalYear: number;
@@ -123,6 +126,8 @@ export interface TxDetailResponse {
   item: TxItemView | null;
   link: TxLinkView | null;
   closedThrough: string | null;
+  /** Its receipts (2026-12-05): sent from the entry form or the opened transaction, or attached from 証憑. */
+  receipts: ReceiptView[];
 }
 
 /** What the entry form sends (記帳・直す). The server adds the source (手入力) and refuses the fields of another kind. */
