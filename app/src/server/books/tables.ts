@@ -30,6 +30,7 @@ export const BOOKS_BACKUP_TABLES: readonly string[] = [
   'journals',
   'lines',
   'claims', // 立替精算
+  'claim_imports', // 立替精算の過去分（claims/import.ts）
   'receipts',
   'history',
   ...LEDGER_TABLES, // 単式の帳簿

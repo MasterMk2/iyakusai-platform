@@ -32,4 +32,18 @@ CREATE TABLE IF NOT EXISTS claims(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS claims_seq ON claims(fiscal_year, seq);
 CREATE INDEX IF NOT EXISTS claims_claimant ON claims(claimant_id);
+CREATE TABLE IF NOT EXISTS claim_imports(
+  claim_id TEXT PRIMARY KEY,
+  accrual_ref TEXT NOT NULL UNIQUE,
+  payment_ref TEXT NOT NULL,
+  batch TEXT NOT NULL,
+  imported_at TEXT NOT NULL,
+  imported_by TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS claim_imports_payment ON claim_imports(payment_ref);
 `;
+
+// claim_imports (2026-12-05): a claim recorded afterwards from the books (過去分), not filed in the app. Its spending and
+// its payment back are journals the books already have (弥生から・手入力: 費用／立替金 and 立替金／口座), named here by
+// their numbers (J-000123); the claim itself points at no journal (accrual_journal_id and payment_journal_id stay null),
+// so nothing that undoes a claim can withdraw those journals, in this image or an earlier one. See claims/import.ts.

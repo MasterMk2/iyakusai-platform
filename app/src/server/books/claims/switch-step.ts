@@ -44,7 +44,10 @@ const CLAIM_JOURNAL_REF = /^(cl_[0-9a-f]{16}):(accrual|payment)$/;
  * last check reads them) and the accounts. Called by the preview (blockers) and again by the switch (run).
  */
 export function planClaimsMove(books: BooksStore): ClaimsMovePlan {
-  const claims = claimsStore(books).allClaims();
+  // A claim recorded afterwards from the books (過去分・import.ts) has no journal of its own: its spending and payment
+  // are the books' journals, which the conversion moves with the rest. It is neither moved here nor a blocker.
+  const imported = claimsStore(books).importsOf();
+  const claims = claimsStore(books).allClaims().filter((c) => !imported.has(c.id));
   const known = new Set(claims.map((c) => c.id));
   const source = conversionSourceOf(books, [], { withClaims: true }).input;
   const accounts = new Map(source.accounts.map((a) => [a.id, a]));
