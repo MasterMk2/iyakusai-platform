@@ -20,6 +20,7 @@ import { BooksStore, type NewJournal } from '../../src/server/books/store.js';
 import { keyOf, openingAccountOf, openingKey } from '../../src/client/components/books/ledger/conversionDraft.js';
 import { depositLineRef } from '../../src/server/books/ledger/payments-links.js';
 import { PaymentsStore } from '../../src/server/payments/store.js';
+import { fileboxStore } from '../../src/server/books/filebox/store.js';
 import { depositKey, normalizePayerName } from '../../src/shared/payments.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
@@ -570,3 +571,118 @@ function setupJournal(a: { cash: string; supp: string }): NewJournal {
     ],
   };
 }
+
+describe('the journals’ receipts at the switch (receipts-move.ts, 2026-12-05)', () => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+  const idOf = (seq: number) => (books.db.prepare('SELECT id FROM journals WHERE seq=?').get(seq) as { id: string }).id;
+  const receipt = (ownerKind: 'journal' | 'tx', ownerId: string, name: string) => books.addReceipt(ownerKind, ownerId, { name, type: 'image/png', data: PNG }, 5, ACTOR, NOW).id;
+  const ownerOf = (id: string) => {
+    const r = books.receipt(id)!;
+    return [r.owner_kind, r.owner_id];
+  };
+  /** A plain journal (J-000004), one split into two transactions (J-000008 → #1・#2), one booked from a deposit, and one taken back. */
+  function withReceipts() {
+    const { a, nj, put } = setup();
+    decide(a);
+    const voided = put(nj('2026-05-01', [['debit', a.supp, 700], ['credit', a.cash, 700]], { source: 'manual', memo: '取り消す' }));
+    books.voidJournal(voided.id, voided.version, '試験で取り消し', ACTOR, NOW);
+    const deposit = (books.db.prepare("SELECT id FROM journals WHERE source='deposit' AND source_ref='dp_00000000000000a1'").get() as { id: string }).id;
+    const r = {
+      plain: receipt('journal', idOf(4), 'IMG_plain.png'),
+      split: receipt('journal', idOf(8), 'IMG_split.png'),
+      deposit: receipt('journal', deposit, 'IMG_deposit.png'),
+      voided: receipt('journal', voided.id, 'IMG_voided.png'),
+    };
+    return { a, nj, put, r, deposit, voidedRef: `J-${String(voided.seq).padStart(6, '0')}` };
+  }
+
+  it('moves them to the transaction made from each journal, says so in the preview, and keeps the plan’s hash', () => {
+    const { r, deposit, voidedRef } = withReceipts();
+    const p = conversionPreview(books);
+    const note = p.notes.find((n) => n.startsWith('領収書'))!;
+    expect(note).toContain('領収書 3 枚（仕訳 3 件）');
+    expect(note).toContain(voidedRef);
+    books.removeReceipt(r.voided, ACTOR, NOW);
+    expect(conversionPreview(books).planHash).toBe(p.planHash);
+    const result = switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    expect(result.receipts).toEqual({ moved: 3, kept: [] });
+    const ledger = LedgerStore.of(books);
+    expect(ownerOf(r.plain)).toEqual(['tx', ledger.txBySource('migration', 'J-000004')!.id]);
+    expect(ownerOf(r.split)).toEqual(['tx', ledger.txBySource('migration', 'J-000008#1')!.id]);
+    expect(ownerOf(r.deposit)).toEqual(['tx', ledger.txBySource('payments', 'dp_00000000000000a1')!.id]);
+    expect(books.receipts('journal', deposit)).toEqual([]);
+    expect(books.history('tx', ledger.txBySource('migration', 'J-000004')!.id, 10).map((h) => h.action)).toContain('receipt_moved');
+  });
+
+  it('takes a file attached from 証憑 along: it reads as attached to the transaction, and to the journal again after the way back', () => {
+    const { a } = setup();
+    decide(a);
+    const box = fileboxStore(books);
+    const item = box.add({ name: 'IMG_box.png', type: 'image/png', data: PNG }, null, ACTOR, NOW);
+    box.attach(item.id, item.version, { kind: 'journal', id: idOf(4) }, ACTOR, NOW);
+    const p = conversionPreview(books);
+    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const tx = LedgerStore.of(books).txBySource('migration', 'J-000004')!;
+    expect(box.item(item.id)).toMatchObject({ state: 'attached', owner_kind: 'tx', owner_id: tx.id });
+    revertSwitch(books, { reason: '当日の戻し（試験）', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' });
+    expect(box.item(item.id)).toMatchObject({ state: 'attached', owner_kind: 'journal', owner_id: idOf(4) });
+  });
+
+  it('keeps a taken-back journal’s receipt on it, named in the preview and the result', () => {
+    const { r, voidedRef } = withReceipts();
+    const p = conversionPreview(books);
+    const result = switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    expect(result.receipts.kept).toEqual([voidedRef]);
+    expect(ownerOf(r.voided)[0]).toBe('journal');
+  });
+
+  it('leaves every receipt on its journal when the switch is refused by its check', () => {
+    const { r, nj, put, a } = withReceipts();
+    put(nj('2026-04-01', [['debit', a.supp, 4_000], ['credit', a.adv, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:accrual' }));
+    put(nj('2026-04-10', [['debit', a.adv, 4_000], ['credit', a.bank, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:payment' }));
+    const forgetful: SwitchStep = { key: 'claims', owner: 'A', label: '立替精算の移し替え（試験）', run: () => {} };
+    const p = conversionPreview(books, [forgetful]);
+    expect(() => switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW }, [forgetful])).toThrow(ConversionCheckFailed);
+    for (const id of Object.values(r)) expect(ownerOf(id)[0]).toBe('journal');
+    expect(bookVersion(books)).toBe('1');
+  });
+
+  it('moves a claim’s journal receipts to its payment back, when A-3’s step paid it', () => {
+    const { a, nj, put } = withReceipts();
+    const accrual = put(nj('2026-04-01', [['debit', a.supp, 4_000], ['credit', a.adv, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:accrual' }));
+    put(nj('2026-04-10', [['debit', a.adv, 4_000], ['credit', a.bank, 4_000]], { source: 'claim', sourceRef: 'cl_0000000000000001:payment' }));
+    const onAccrual = receipt('journal', accrual.id, 'IMG_claim.png');
+    const moving: SwitchStep = {
+      key: 'claims',
+      owner: 'A',
+      label: '立替精算の移し替え（試験）',
+      run: ({ ledger, opts }) => {
+        const item = openItem(ledger, { kind: 'payable', owner: 'claim', ownerRef: 'cl_0000000000000001', accrualDate: '2026-04-01', dueDate: null, amountYen: 4_000, categoryId: a.supp, counterparty: '委員ハ', memo: '試験', department: '' }, opts);
+        settleItems(ledger, [{ itemId: item.id, expectedVersion: item.version, sourceRef: 'cl_0000000000000001:payment' }], { date: '2026-04-10', accountId: a.bank }, { ...opts, by: 'claim' });
+      },
+    };
+    const p = conversionPreview(books, [moving]);
+    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW }, [moving]);
+    expect(ownerOf(onAccrual)).toEqual(['tx', LedgerStore.of(books).txBySource('claim', 'cl_0000000000000001:payment')!.id]);
+  });
+
+  it('on the way back puts every transaction’s receipt on its journal, those sent after the switch too, and switches again', () => {
+    const { r, deposit } = withReceipts();
+    const p = conversionPreview(books);
+    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const ledger = LedgerStore.of(books);
+    const later = receipt('tx', ledger.txBySource('migration', 'J-000008#2')!.id, 'IMG_later.png');
+    const taken = receipt('tx', ledger.txBySource('migration', 'J-000004')!.id, 'IMG_taken.png');
+    books.removeReceipt(taken, ACTOR, NOW);
+    revertSwitch(books, { reason: '当日の戻し（試験）', actor: ACTOR, now: '2026-12-04T11:00:00.000Z' });
+    expect(ownerOf(r.plain)).toEqual(['journal', idOf(4)]);
+    expect(ownerOf(r.split)).toEqual(['journal', idOf(8)]);
+    expect(ownerOf(r.deposit)).toEqual(['journal', deposit]);
+    expect(ownerOf(later)).toEqual(['journal', idOf(8)]);
+    expect(ownerOf(taken)).toEqual(['journal', idOf(4)]);
+    expect(Number((books.db.prepare("SELECT count(*) AS n FROM receipts WHERE owner_kind='tx'").get() as { n: number }).n)).toBe(0);
+    const again = conversionPreview(books);
+    expect(again.planHash).toBe(p.planHash);
+    expect(switchToLedger(books, { planHash: again.planHash, reason: '試験（二度目）', actor: ACTOR, now: '2026-12-04T12:00:00.000Z' }).receipts.moved).toBe(4);
+  });
+});
