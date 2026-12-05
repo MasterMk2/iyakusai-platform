@@ -16,12 +16,12 @@ export const settlementKey = (ref: string) => `settlement:${ref}`;
 export const openingKey = (accountId: string) => `opening:${accountId}`;
 
 export function keyOf(d: ConversionDecision): string {
-  return d.kind === 'openingItem' ? openingKey(d.accountId) : settlementKey(d.settlementRef);
+  return d.kind === 'openingItem' || d.kind === 'openingSplit' ? openingKey(d.accountId) : settlementKey(d.settlementRef);
 }
 
-/** The account of an opening's ref (opening:<account id>); null for a journal's number. */
+/** The account of an opening's ref (opening:<account id>, or opening:<account id>#n for one of a split); null for a journal's number. */
 export function openingAccountOf(ref: string): string | null {
-  return ref.startsWith('opening:') ? ref.slice('opening:'.length) : null;
+  return ref.startsWith('opening:') ? ref.slice('opening:'.length).split('#')[0]! : null;
 }
 
 export function mapOf(decisions: readonly ConversionDecision[]): Record<string, ConversionDecision> {
@@ -40,6 +40,7 @@ export function listOf(map: DecisionMap): ConversionDecision[] {
 function normal(d: ConversionDecision): string {
   if (d.kind === 'pair') return JSON.stringify(['pair', d.settlementRef, [...d.itemRefs].sort()]);
   if (d.kind === 'categorize') return JSON.stringify(['categorize', d.settlementRef, d.categoryId, d.accrualDate ?? '']);
+  if (d.kind === 'openingSplit') return JSON.stringify(['openingSplit', d.accountId, d.parts.map((p) => [p.categoryId, p.amountYen, p.memo ?? '', p.accrualDate ?? ''])]);
   return JSON.stringify(['openingItem', d.accountId, d.categoryId, d.accrualDate ?? '']);
 }
 

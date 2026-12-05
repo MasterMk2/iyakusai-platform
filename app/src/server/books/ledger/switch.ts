@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ACCOUNT_ID, BooksValidationError, fiscalYearOf, isCalendarDate } from '../../../shared/books.js';
+import { ACCOUNT_ID, BOOKS_LIMITS, BooksValidationError, fiscalYearOf, isCalendarDate } from '../../../shared/books.js';
 import { LEDGER_LIMITS, validateItemInput, validateTxInput, type ItemInput, type Tx, type TxInput } from '../../../shared/books-ledger.js';
 import type { ConversionBlocker, ConversionPreview, OldJournal, StoredDecisions } from '../../../shared/books-conversion.js';
 import type { PaymentsStore } from '../../payments/store.js';
@@ -48,6 +48,7 @@ export function conversionDecisions(books: BooksStore): StoredDecisions {
 
 const DECISIONS_MAX = 2000;
 const ITEM_REFS_MAX = 500;
+const SPLIT_PARTS_MAX = 50;
 
 function refText(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > LEDGER_LIMITS.sourceRef || !/^[\x21-\x7e]+$/.test(value)) {
@@ -85,10 +86,21 @@ export function validateDecisions(input: unknown): ConversionDecision[] {
     } else if (o.kind === 'openingItem') {
       const day = optionalDay(o.accrualDate, `decisions.${i}`);
       out = { kind: 'openingItem', accountId: accountId(o.accountId, `decisions.${i}`), categoryId: accountId(o.categoryId, `decisions.${i}`), ...(day ? { accrualDate: day } : {}) };
+    } else if (o.kind === 'openingSplit') {
+      if (!Array.isArray(o.parts) || o.parts.length === 0 || o.parts.length > SPLIT_PARTS_MAX) throw new BooksValidationError(`decisions.${i}`, `分ける科目と金額を 1〜${SPLIT_PARTS_MAX} 件で入れてください。`);
+      const parts = o.parts.map((raw2, j) => {
+        if (typeof raw2 !== 'object' || raw2 === null || Array.isArray(raw2)) throw new BooksValidationError(`decisions.${i}.parts.${j}`, '分けた項目の形式が正しくありません。');
+        const q = raw2 as Record<string, unknown>;
+        if (typeof q.amountYen !== 'number' || !Number.isInteger(q.amountYen) || q.amountYen < 1 || q.amountYen > BOOKS_LIMITS.amountMax) throw new BooksValidationError(`decisions.${i}.parts.${j}`, '金額は 1 円以上の整数で入れてください。');
+        if (q.memo !== undefined && (typeof q.memo !== 'string' || q.memo.length > LEDGER_LIMITS.note || /[\r\n]/.test(q.memo))) throw new BooksValidationError(`decisions.${i}.parts.${j}`, `摘要は ${LEDGER_LIMITS.note} 字までの 1 行で入れてください。`);
+        const day = optionalDay(q.accrualDate, `decisions.${i}.parts.${j}`);
+        return { categoryId: accountId(q.categoryId, `decisions.${i}.parts.${j}`), amountYen: q.amountYen, ...(typeof q.memo === 'string' && q.memo.trim() ? { memo: q.memo.trim() } : {}), ...(day ? { accrualDate: day } : {}) };
+      });
+      out = { kind: 'openingSplit', accountId: accountId(o.accountId, `decisions.${i}`), parts };
     } else {
       throw new BooksValidationError(`decisions.${i}`, '決めた内容の種類が正しくありません。');
     }
-    const key = out.kind === 'openingItem' ? `opening:${out.accountId}` : `settlement:${out.settlementRef}`;
+    const key = out.kind === 'openingItem' || out.kind === 'openingSplit' ? `opening:${out.accountId}` : `settlement:${out.settlementRef}`;
     if (seen.has(key)) throw new BooksValidationError(`decisions.${i}`, '同じ仕訳に 2 つの決定があります。');
     seen.add(key);
     return out;
@@ -238,7 +250,7 @@ export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[
     ...plan.pairs.flatMap((p) => [p.settlementRef, ...p.itemRefs]),
     ...plan.items.map((it) => it.ref),
     // A settlement decided as a plain 収入・支出 is no longer a mismatch: the screen still shows its journal (P1-PV).
-    ...decisions.decisions.flatMap((d) => (d.kind === 'openingItem' ? [] : [d.settlementRef])),
+    ...decisions.decisions.flatMap((d) => ('settlementRef' in d ? [d.settlementRef] : [])),
   ]);
   const journals: Record<string, OldJournal> = {};
   for (const j of source.input.journals) if (shown.has(j.ref)) journals[j.ref] = j;

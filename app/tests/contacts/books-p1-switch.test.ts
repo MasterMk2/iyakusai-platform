@@ -17,6 +17,7 @@ import {
   type SwitchStep,
 } from '../../src/server/books/ledger/switch.js';
 import { BooksStore, type NewJournal } from '../../src/server/books/store.js';
+import { keyOf, openingAccountOf, openingKey } from '../../src/client/components/books/ledger/conversionDraft.js';
 import { depositLineRef } from '../../src/server/books/ledger/payments-links.js';
 import { PaymentsStore } from '../../src/server/payments/store.js';
 import { depositKey, normalizePayerName } from '../../src/shared/payments.js';
@@ -366,6 +367,45 @@ describe('入金確認との対応の移し替え (P1-3)', () => {
     } finally {
       payments.close();
     }
+  });
+});
+
+describe('an opening balance split by 科目 (openingSplit)', () => {
+  it('makes one item per 科目, pays them all with the opening settlement, and switches', () => {
+    const { a } = setup();
+    saveConversionDecisions(books, [
+      { kind: 'openingSplit', accountId: a.pay, parts: [{ categoryId: a.supp, amountYen: 40_000, memo: '前年度の立替（消耗品）' }, { categoryId: a.meet, amountYen: 20_000 }] },
+      { kind: 'openingItem', accountId: a.recv, categoryId: a.spon },
+    ], 0, { actor: ACTOR, now: NOW });
+    const p = conversionPreview(books);
+    expect(p.blockers).toEqual([]);
+    expect(p.plan.items.filter((it) => it.ref.startsWith(`opening:${a.pay}`)).map((it) => [it.ref, it.categoryId, it.amountYen, it.accrualDate, it.memo])).toEqual([
+      [`opening:${a.pay}#1`, a.supp, 40_000, '2025-12-31', '前年度の立替（消耗品）'],
+      [`opening:${a.pay}#2`, a.meet, 20_000, '2025-12-31', '期首残高'],
+    ]);
+    expect(p.plan.pairs.find((x) => x.settlementRef === 'J-000001')?.itemRefs).toEqual([`opening:${a.pay}#1`, `opening:${a.pay}#2`]);
+    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: ACTOR, now: NOW });
+    const ledger = LedgerStore.of(books);
+    expect(ledger.txBySource('migration', 'J-000001#1')).toMatchObject({ categoryId: a.supp, amountYen: 40_000, accrualDate: '2025-12-31', date: '2026-01-10' });
+    expect(ledger.txBySource('migration', 'J-000001#2')).toMatchObject({ categoryId: a.meet, amountYen: 20_000 });
+    expect(ledger.items({ owner: 'migration' }).filter((it) => it.ownerRef.startsWith('opening:')).every((it) => it.openYen === 0)).toBe(true);
+  });
+
+  it('refuses a split that does not add up, and checks the format', () => {
+    const { a } = setup();
+    saveConversionDecisions(books, [
+      { kind: 'openingSplit', accountId: a.pay, parts: [{ categoryId: a.supp, amountYen: 40_000 }, { categoryId: a.meet, amountYen: 19_999 }] },
+      { kind: 'openingItem', accountId: a.recv, categoryId: a.spon },
+    ], 0, { actor: ACTOR, now: NOW });
+    expect(conversionPreview(books).plan.mismatches.map((m) => [m.ref, m.reason])).toEqual([[`opening:${a.pay}`, 'decision_invalid']]);
+    expect(() => saveConversionDecisions(books, [{ kind: 'openingSplit', accountId: a.pay, parts: [{ categoryId: a.supp, amountYen: 0 }] }], 1, { actor: ACTOR, now: NOW })).toThrow(BooksValidationError);
+    expect(() => saveConversionDecisions(books, [{ kind: 'openingSplit', accountId: a.pay, parts: [] }], 1, { actor: ACTOR, now: NOW })).toThrow(BooksValidationError);
+    expect(() =>
+      saveConversionDecisions(books, [{ kind: 'openingItem', accountId: a.pay, categoryId: a.supp }, { kind: 'openingSplit', accountId: a.pay, parts: [{ categoryId: a.supp, amountYen: 60_000 }] }], 1, { actor: ACTOR, now: NOW }),
+    ).toThrow(BooksValidationError);
+    // The screen keeps one decision per opening account, a split one too.
+    expect(keyOf({ kind: 'openingSplit', accountId: a.pay, parts: [] })).toBe(openingKey(a.pay));
+    expect(openingAccountOf(`opening:${a.pay}#2`)).toBe(a.pay);
   });
 });
 

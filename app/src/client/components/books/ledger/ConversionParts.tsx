@@ -95,6 +95,7 @@ export function refLabel(ref: string, names: Names): string {
 export function decisionText(d: ConversionDecision, plan: ConversionPlan, names: Names, days: { openingDay: string | null; settlementDay: (ref: string) => string | null }): string {
   if (d.kind === 'pair') return `${d.itemRefs.map((r) => refLabel(r, names)).join('・')} と組む（合計 ${yen(sumOf(d.itemRefs, plan))}）`;
   if (d.kind === 'categorize') return `組まずに「${names.of(d.categoryId)}」の取引にする（発生日 ${d.accrualDate ?? days.settlementDay(d.settlementRef) ?? '決済の日'}）`;
+  if (d.kind === 'openingSplit') return `科目ごとに ${d.parts.length} 件の項目に分ける（${d.parts.map((p) => `${names.of(p.categoryId)} ${yen(p.amountYen)}`).join('・')}）`;
   return `「${names.of(d.categoryId)}」の項目にする（発生日 ${d.accrualDate ?? days.openingDay ?? '期首の前の日'}）`;
 }
 
