@@ -120,10 +120,37 @@ export function planConversion(input: ConversionInput): ConversionPlan {
         miss(ref, 'opening_shape', '収入・支出の科目に期首残高があります。');
         continue;
       }
+      const split = decisions.find((x): x is Extract<ConversionDecision, { kind: 'openingSplit' }> => x.kind === 'openingSplit' && x.accountId === a.id);
+      if (split) {
+        // One item per 科目 (opening:<account>#1, #2…): the parts must add up to the balance and be income or spending.
+        const want = Math.abs(row.amountYen);
+        const fits =
+          split.parts.length > 0 &&
+          split.parts.every((p) => isPl(p.categoryId) && Number.isSafeInteger(p.amountYen) && p.amountYen > 0) &&
+          split.parts.reduce((s, p) => s + p.amountYen, 0) === want;
+        if (fits) {
+          split.parts.forEach((p, i) => {
+            items.push({
+              ref: `${ref}#${i + 1}`,
+              kind: row.amountYen > 0 ? 'receivable' : 'payable',
+              listAccountId: a.id,
+              accrualDate: p.accrualDate ?? dayBefore(onDate),
+              amountYen: p.amountYen,
+              categoryId: p.categoryId,
+              counterparty: '',
+              memo: p.memo?.trim() || '期首残高',
+              department: '',
+              journalRef: null,
+            });
+          });
+          continue;
+        }
+        miss(ref, 'decision_invalid', '分けた金額の合計が期首の残高と合わないか、収入・支出でない科目があります。');
+      }
       const found = decisions.find((x): x is Extract<ConversionDecision, { kind: 'openingItem' }> => x.kind === 'openingItem' && x.accountId === a.id);
       const d = found && isPl(found.categoryId) ? found : undefined;
       if (found && !d) miss(ref, 'decision_invalid', '選んだ科目が収入・支出の科目ではありません。');
-      else if (!d) miss(ref, 'opening_category', '期首の残高を一覧の項目にするための科目を選んでください。');
+      else if (!d && !split) miss(ref, 'opening_category', '期首の残高を一覧の項目にするための科目を選んでください。');
       items.push({
         ref,
         kind: row.amountYen > 0 ? 'receivable' : 'payable',

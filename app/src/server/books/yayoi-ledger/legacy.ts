@@ -126,7 +126,7 @@ export class LegacyJournals {
     let found: LegacyJournal | null;
     if (item.owner === 'migration') {
       if (item.ownerRef.startsWith('opening:')) {
-        return this.bySwitch(item.createdAt) ? { mark: 'opening', journal: null, listAccountId: item.ownerRef.slice('opening:'.length) } : null;
+        return this.bySwitch(item.createdAt) ? { mark: 'opening', journal: null, listAccountId: item.ownerRef.slice('opening:'.length).split('#')[0]! } : null;
       }
       found = /^J-\d{6}$/.test(item.ownerRef) ? this.journal(item.ownerRef) : null;
     } else if (item.owner === 'claim') {

@@ -54,7 +54,17 @@ export type ConversionDecision =
   /** This settlement pays no item: it is a plain 収入・支出 of this category (発生日 defaults to its date). */
   | { kind: 'categorize'; settlementRef: string; categoryId: string; accrualDate?: string }
   /** The opening balance of this list account becomes an item of this category (発生日 defaults to the day before). */
-  | { kind: 'openingItem'; accountId: string; categoryId: string; accrualDate?: string };
+  | { kind: 'openingItem'; accountId: string; categoryId: string; accrualDate?: string }
+  /** The opening balance of this list account as several items, one per 科目 (the amounts add up to the balance). */
+  | { kind: 'openingSplit'; accountId: string; parts: OpeningPart[] };
+
+export interface OpeningPart {
+  categoryId: string;
+  amountYen: number;
+  /** 摘要 of the item (default 期首残高). */
+  memo?: string;
+  accrualDate?: string;
+}
 
 export interface ConversionInput {
   journals: OldJournal[];

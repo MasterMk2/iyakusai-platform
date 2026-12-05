@@ -52,7 +52,7 @@
 
 - 機能の切り替え `ledger-switch`（会計の設定。既定は使わない）が「使う」のときだけ、会計の確定の人が使えます。
 - `GET /api/books/conversion`：計画（取引・一覧の項目・口座の起点・組・合わない仕訳）、件数、注意、**切り替えを止めているもの**（`blockers`）、日ごとの残高のずれ、科目の年度の合計の差とその元の仕訳、合わない仕訳・組・項目の横に出す古い仕訳、計画の印（`planHash`）、決めた内容。読むだけです。
-- `PUT /api/books/conversion/decisions`（`{ expectedVersion, decisions }`）：合わない仕訳の扱いと組の選び直し（`pair`・`categorize`・`openingItem`）を、まるごと置き換えて保存します。読んだときの版と違えば 409。版 `'2'` のあとは 409。
+- `PUT /api/books/conversion/decisions`（`{ expectedVersion, decisions }`）：合わない仕訳の扱いと組の選び直し（`pair`・`categorize`・`openingItem`・`openingSplit`）を、まるごと置き換えて保存します。`openingSplit`（`{ accountId, parts: [{ categoryId, amountYen, memo?, accrualDate? }] }`）は、期首の未払・未収を科目ごとの項目（`opening:<科目>#1`・`#2`…）に分けます。金額の合計が期首の残高と同じでないと「合わない仕訳」（`decision_invalid`）です。下見の画面は分けた決め方を表示し、外す・1 つの科目に選び直すことができます（分ける入力は API から）。読んだときの版と違えば 409。版 `'2'` のあとは 409。
 - 切り替えを止めるもの：版がもう `'2'`、単式の帳簿にもう記録がある、合わない仕訳が残る、口座の日ごとの残高がずれる、計画の行が単式の帳簿の入力の決まり（文字数・元の番号の形など）に合わない（`invalidRows`）、立替精算の仕訳があるのに立替精算の手順（`claims`）が無い、入金確認との対応（`deposit_links`）があるのにその手順（`payments-links`）が無い、各手順が出すもの。
 
 ## 6. 切り替えと当日の戻し方（`switch.ts`・`switch-cli.ts`）
