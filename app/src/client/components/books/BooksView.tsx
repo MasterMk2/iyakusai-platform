@@ -9,6 +9,7 @@ import { CashSection } from './cash/CashSection';
 import { ClaimsSection } from './ClaimsSection';
 import { FileboxSection } from './filebox/FileboxSection';
 import { CurrentYearContext } from './common';
+import { DepositsFlow, DepositsJournalsSection } from './DepositsFlow';
 import { FeatureSwitches } from './FeatureSwitches';
 import { ConversionSection } from './ledger/ConversionSection';
 import { LedgerSection } from './LedgerSection';
@@ -101,7 +102,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     render: (p) => <TodoSection year={p.year} onYear={p.onYear} summary={p.summaryState} sections={p.sections.filter((s) => s.key !== 'todo')} groups={inGroups} onSection={p.onSection} />,
   },
   { key: 'claims', label: '立替精算', group: 'work', description: '委員が立て替えて払った分の申請を確かめて、返金します。', visible: () => true, count: (s) => s.claimsWaiting, countMeaning: '確認待ちの立替精算', countLabel: '確認待ち', render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'ledger', label: '帳簿', mode: 'journals', group: 'books', description: 'お金の出入り（仕訳）の一覧です。記帳もここからします。', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
+  { key: 'ledger', label: '帳簿', mode: 'journals', group: 'books', description: 'お金の出入り（仕訳）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} depositsTab={p.sections.some((s) => s.key === 'deposits')} /> },
   { key: 'ledger', label: '帳簿', mode: 'ledger', group: 'books', description: 'お金の出入り（取引）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'filebox', label: '証憑', feature: 'filebox', group: 'work', description: '領収書・請求書の写真を入れておき、帳簿に付けます。', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', countLabel: '未処理', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
   {
@@ -110,14 +111,21 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'work',
     description: '出店料などの請求と、銀行の入金を照らし合わせます。',
     visible: (me, payments) => me.canView && payments?.canView === true,
-    render: (p) => p.payments && <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />,
+    render: (p) =>
+      p.payments && (
+        <>
+          <DepositsFlow current="payments" sections={p.sections} summary={p.summary} onSection={p.onSection} />
+          <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />
+        </>
+      ),
   },
+  { key: 'deposits', label: '入金から記帳', mode: 'journals', group: 'work', description: '入金確認で確定した入金を、帳簿に入れます。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsJournalsSection me={p.me} onChanged={p.onChanged} /></> },
+  { key: 'deposits', label: '入金から記帳', mode: 'ledger', group: 'work', description: '入金確認で確定した入金を、帳簿に入れます。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsLedgerSection me={p.me} onChanged={p.onChanged} /></> },
   { key: 'reports', label: '残高と予算', mode: 'journals', group: 'books', description: '口座ごとの残高と、科目ごとの予算と実績を見ます。', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   { key: 'reports', label: '残高と予算', mode: 'ledger', group: 'books', description: '口座の残高、予算と実績、未収と未払を見ます。', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'deposits', label: '入金から記帳', mode: 'ledger', group: 'work', description: '入金確認で確かめた入金を、帳簿に入れます。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <DepositsLedgerSection me={p.me} onChanged={p.onChanged} /> },
   { key: 'cash', label: '現金', mode: 'ledger', feature: 'cash', group: 'books', description: '現金の出し入れを記録し、金庫の現金を数えて合わせます。', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <CashSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'yayoi', label: '弥生', mode: 'journals', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計の仕訳と期首残高を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', countLabel: '未反映', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'yayoi', label: '弥生', mode: 'ledger', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計で記帳した分を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.sectionCounts.yayoi ?? 0, countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの', countLabel: '未反映', render: (p) => <YayoiLedgerSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'yayoi', label: '弥生会計', mode: 'journals', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計の仕訳と期首残高を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', countLabel: '未反映', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'yayoi', label: '弥生会計', mode: 'ledger', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計で記帳した分を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.sectionCounts.yayoi ?? 0, countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの', countLabel: '未反映', render: (p) => <YayoiLedgerSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
     key: 'settings',
     label: '科目と設定',
@@ -131,7 +139,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
       </>
     ),
   },
-  { key: 'conversion', label: '切り替えの下見', mode: 'journals', feature: 'ledger-switch', group: 'admin', description: '帳簿を単式に切り替える前に、今の仕訳がどう移るかを確かめます（切り替えまでの画面）。', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
+  { key: 'conversion', label: '単式への切り替え', mode: 'journals', feature: 'ledger-switch', group: 'admin', description: '帳簿を単式に切り替える前に、今の仕訳がどう移るかを下見し、合わない仕訳の扱いを決めます（切り替えまでの画面）。', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
 ];
 
 export function parseBooksSection(value: string | undefined): BooksSection | null {

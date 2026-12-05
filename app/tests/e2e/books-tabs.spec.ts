@@ -70,3 +70,24 @@ test('on a phone the row is one line inside its own scroll, with the current tab
   expect(sizes.rowHeight).toBeLessThan(70);
   expect(sizes.page).toBeLessThanOrEqual(sizes.view);
 });
+
+test('the way of a deposit: 入金確認 then 入金から記帳, side by side, each with the two steps on top', async ({ page }) => {
+  await loginAs(page, 'u-editor-c');
+  await page.goto('/#/books/payments');
+  const flow = page.getByTestId('deposits-flow');
+  await expect(flow).toBeVisible();
+  await expect(page.getByTestId('deposits-flow-payments')).toHaveAttribute('aria-current', 'step');
+  // The tabs: 入金から記帳 right after 入金確認 (before the switch it was a pane of 帳簿).
+  const order = await page.locator('nav[aria-label="会計の画面"] a').evaluateAll((links) => links.map((a) => a.getAttribute('data-testid')));
+  expect(order.indexOf('books-section-deposits')).toBe(order.indexOf('books-section-payments') + 1);
+  await page.getByTestId('deposits-flow-deposits').click();
+  await expect(page).toHaveURL(/#\/books\/deposits$/);
+  await expect(page.getByTestId('books-section-deposits')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('deposits-flow-deposits')).toHaveAttribute('aria-current', 'step');
+  await expect(page.getByTestId('deposits-journals')).toBeVisible();
+  // 帳簿 keeps the way to it, as a link to the tab.
+  await page.getByTestId('books-section-ledger').click();
+  await expect(page.getByTestId('ledger-deposits')).toHaveAttribute('href', '#/books/deposits');
+  // The screens' names say what they are.
+  await expect(page.getByTestId('books-section-yayoi')).toContainText('弥生会計');
+});

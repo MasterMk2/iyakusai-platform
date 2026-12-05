@@ -97,7 +97,7 @@ export function ConversionSection() {
   const head = (
     <div className="pay-head">
       <div className="pane-title">
-        <h2>切り替えの下見</h2>
+        <h2>単式への切り替えの下見</h2>
         <span className="pane-sub">単式の帳簿へ切り替える前に、合わない仕訳の扱いを決める</span>
       </div>
     </div>

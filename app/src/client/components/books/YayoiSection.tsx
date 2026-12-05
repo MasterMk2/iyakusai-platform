@@ -73,7 +73,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
     <div className="pay-view" data-testid="books-yayoi">
       <div className="pay-head">
         <div className="pane-title">
-          <h2>弥生</h2>
+          <h2>弥生会計</h2>
           <span className="pane-sub">移行期間のあいだ、弥生会計と帳簿をそろえる</span>
         </div>
         <div className="actions">
