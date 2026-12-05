@@ -17,7 +17,7 @@ import type { LedgerStore } from './store.js';
 //   record (the deposit's id, `#1`);
 // - a journal that opens an item (a cost a member paid: 消耗品費／立替金, the bill of 未払金…): the transaction that pays
 //   that item (its 科目・発生日・相手先 are the item's, so it is the cost in the single-entry book). Found on 12/5 in the
-//   rehearsal on a copy of the books: 52 of the 60 receipts were on such journals. An item still open keeps them;
+//   rehearsal on a copy of the books: most receipts were on such journals. An item still open keeps them;
 // - a 立替精算 journal (cl_…:accrual / cl_…:payment, moved by A-3's step): the claim's payment back, when it was paid
 //   (the approval itself makes an item, not a transaction);
 // - anything else (a journal taken back, the approval of a claim not yet paid back) keeps its receipts: they are listed
