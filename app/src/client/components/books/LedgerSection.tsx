@@ -20,7 +20,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
   const [accountId, setAccountId] = useState('');
   const [voided, setVoided] = useState(false);
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
-  const [notice, setNotice] = useState<{ text: string; again?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; again?: boolean; error?: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const t = setTimeout(() => setQ(typed.trim()), 250);
@@ -119,10 +119,16 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
             key={pane.kind === 'edit' ? pane.journal.id : `new-${refresh}`}
             accounts={accounts}
             editing={pane.kind === 'edit' ? pane.journal : null}
-            onSaved={(journal) => {
+            withReceipts
+            onSaved={(journal, receipts) => {
               reload();
               setPane({ kind: 'journal', id: journal.id });
-              setNotice({ text: `${journal.number} を${pane.kind === 'edit' ? '直しました' : '記帳しました'}（${yen(journal.amountYen)}）。`, again: pane.kind === 'new' });
+              const sent = receipts && receipts.sent > 0 ? `領収書 ${receipts.sent} 枚を付けました。` : '';
+              setNotice({
+                text: `${journal.number} を${pane.kind === 'edit' ? '直しました' : '記帳しました'}（${yen(journal.amountYen)}）。${sent}`,
+                again: pane.kind === 'new',
+                ...(receipts?.error ? { error: `領収書の一部を付けられませんでした（${receipts.error}）。開いた仕訳の「領収書」から付け直してください。` } : {}),
+              });
             }}
             onCancel={() => setPane(pane.kind === 'edit' ? { kind: 'journal', id: pane.journal.id } : { kind: 'none' })}
           />
@@ -184,6 +190,11 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
               返金待ちの立替 <strong className="pay-amount">{yen(summary.owedYen)}</strong>
             </span>
           )}
+        </p>
+      )}
+      {notice?.error && (
+        <p className="status error" role="alert" data-testid="ledger-receipt-error">
+          {notice.error}
         </p>
       )}
       {notice && (
