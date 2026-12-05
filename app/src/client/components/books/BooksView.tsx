@@ -157,7 +157,7 @@ function inGroups(sections: readonly BooksSectionDef[]): { group: BooksGroup; se
 /**
  * The row of 会計's screens (2026-12-05, docs/ui-guidelines.md §11). It was a row of the filter chips, which elsewhere
  * narrow a list: it read as a filter, its eight names stood in one line however often each is used, and its counts were
- * bare numbers (証憑 9, 弥生 68) whose meaning only the hover text and the screen reader gave. Now: links shown as tabs
+ * bare numbers whose meaning only the hover text and the screen reader gave. Now: links shown as tabs
  * (the current one underlined, aria-current), the groups split by a line, and each count with its word (未処理 3). On a
  * phone the row is one line that scrolls sideways (it took four lines), kept with the current tab in view.
  */
