@@ -56,6 +56,11 @@ export const EMAIL_CODE_TRIES = 5;
 /** An account gets at most one code mail a minute and 5 an hour. */
 export const EMAIL_SEND_GAP_MS = 60_000;
 export const EMAIL_SENDS_PER_HOUR = 5;
+/**
+ * The last access of an account is written at most this often (2026-12-05): every request with a session is checked,
+ * and the state file is rewritten as a whole, so the record may be up to this much behind.
+ */
+export const ACCESS_RECORD_MS = 5 * 60_000;
 /** Open e-mail challenges kept at most (memory only: after a restart people ask for a new code). */
 const EMAIL_CHALLENGES_MAX = 2000;
 const EMAIL_CHALLENGE_ID = /^ec_[a-f0-9]{32}$/;
@@ -193,6 +198,8 @@ export interface AccountActivity {
   studentId: string | null;
   status: Account['status'];
   lastLoginAt: number | null;
+  /** Last request with a valid session or sign-in, up to ACCESS_RECORD_MS behind. */
+  lastAccessAt: number | null;
   failedSinceLogin: number;
   failures24h: number;
   /** Sign-in is refused now by a per-account limit. */
@@ -916,6 +923,7 @@ export class DiscordAccountService {
       return v && v.expiresAt > this.now() && v.version === account.version && account.status === 'active' && this.cardSessionValid(s, v) && this.emailSessionValid(account, v) ? v : null;
     });
     if (!session) reject();
+    this.recordAccess(a.discordUserId);
     const { studentId, loginEmail } = this.o.store.read((s) => {
       const current = s.accounts[a.discordUserId]!;
       return { studentId: this.studentIdOf(s, current), loginEmail: current.loginEmail ?? null };
@@ -936,6 +944,21 @@ export class DiscordAccountService {
     };
   }
 
+  /** Notes a request with a valid session, writing only when the stored time is ACCESS_RECORD_MS old or more. */
+  private recordAccess(uid: string): void {
+    const now = this.now();
+    const stored = this.o.store.read((s) => s.accounts[uid]?.lastAccessAt ?? null);
+    if (stored !== null && now - stored < ACCESS_RECORD_MS) return;
+    try {
+      this.o.store.transact((s) => {
+        const v = s.accounts[uid];
+        if (v && (v.lastAccessAt ?? 0) < now) v.lastAccessAt = now;
+      });
+    } catch {
+      // A failed write only leaves the record behind; the request itself goes on.
+    }
+  }
+
   /** For access administrators looking into sign-ins: every account's record and pending code (no secrets). */
   accountActivity(): AccountActivity[] {
     const now = this.now();
@@ -949,6 +972,8 @@ export class DiscordAccountService {
           studentId: this.studentIdOf(s, a),
           status: a.status,
           lastLoginAt: a.lastLoginAt ?? null,
+          // A sign-in is an access too: the written access may be older than a sign-in made within ACCESS_RECORD_MS.
+          lastAccessAt: Math.max(a.lastAccessAt ?? 0, a.lastLoginAt ?? 0) || null,
           failedSinceLogin: a.failedSinceLogin ?? 0,
           failures24h,
           limited: a.status === 'active' && (trimWindow(a.loginFailures, now).length >= ACCOUNT_TRIES_PER_10_MIN || failures24h >= ACCOUNT_FAILURES_PER_DAY),

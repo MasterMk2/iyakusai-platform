@@ -165,6 +165,8 @@ export interface LoginActivityResponse {
     studentId: string | null;
     status: 'pending' | 'active' | 'retired';
     lastLoginAt: string | null;
+    /** Last request with a valid session or sign-in (written every few minutes, so up to 5 minutes behind). */
+    lastAccessAt: string | null;
     failedSinceLogin: number;
     failures24h: number;
     limited: boolean;
