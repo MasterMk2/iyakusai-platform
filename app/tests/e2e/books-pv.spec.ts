@@ -172,7 +172,7 @@ async function openPreview(page: Page) {
   await loginAs(page, 'u-editor-c');
   await openTab(page, 'books');
   await page.getByTestId('books-section-conversion').click();
-  await expect(page.getByTestId('books-conversion').getByRole('heading', { level: 2 })).toHaveText('切り替えの下見');
+  await expect(page.getByTestId('books-conversion').getByRole('heading', { level: 2 })).toHaveText('単式への切り替えの下見');
 }
 
 test.beforeEach(async ({ page }) => {

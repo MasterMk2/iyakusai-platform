@@ -70,3 +70,74 @@ test('on a phone the row is one line inside its own scroll, with the current tab
   expect(sizes.rowHeight).toBeLessThan(70);
   expect(sizes.page).toBeLessThanOrEqual(sizes.view);
 });
+
+test('the way of a deposit: 入金確認 then 入金から記帳, side by side, each with the two steps on top', async ({ page }) => {
+  await loginAs(page, 'u-editor-c');
+  await page.goto('/#/books/payments');
+  const flow = page.getByTestId('deposits-flow');
+  await expect(flow).toBeVisible();
+  await expect(page.getByTestId('deposits-flow-payments')).toHaveAttribute('aria-current', 'step');
+  // The tabs: 入金から記帳 right after 入金確認 (before the switch it was a pane of 帳簿).
+  const order = await page.locator('nav[aria-label="会計の画面"] a').evaluateAll((links) => links.map((a) => a.getAttribute('data-testid')));
+  expect(order.indexOf('books-section-deposits')).toBe(order.indexOf('books-section-payments') + 1);
+  await page.getByTestId('deposits-flow-deposits').click();
+  await expect(page).toHaveURL(/#\/books\/deposits$/);
+  await expect(page.getByTestId('books-section-deposits')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('deposits-flow-deposits')).toHaveAttribute('aria-current', 'step');
+  await expect(page.getByTestId('deposits-journals')).toBeVisible();
+  // 帳簿 keeps the way to it, as a link to the tab.
+  await page.getByTestId('books-section-ledger').click();
+  await expect(page.getByTestId('ledger-deposits')).toHaveAttribute('href', '#/books/deposits');
+  // The screens' names say what they are.
+  await expect(page.getByTestId('books-section-yayoi')).toContainText('弥生会計');
+});
+
+test('a deposit confirmed in 入金確認 waits at ② at once, is booked there, and leaves the counts', async ({ page, playwright, baseURL }) => {
+  // The payments and the books stay in the e2e data between runs: each run makes its own invoice and deposit, of an
+  // amount of its own (synthetic organization and statement line).
+  const amount = 10_000 + (Date.now() % 89_999);
+  const yen = `${amount.toLocaleString('en-US')}円`;
+  const name = `合成協賛 ${RUN}`;
+  const ctx = await playwright.request.newContext({ baseURL });
+  expect((await ctx.post('/api/session', { data: { userId: 'u-editor-c' } })).ok()).toBe(true);
+  const year = (await (await ctx.get('/api/books/me')).json()).fiscalYear as number;
+  const org = await ctx.post('/api/organizations', { data: { kind: 'sponsor', fiscalYear: year, name, department: '渉外課', ownerId: null, contactId: null, status: '請求済み', amountYen: amount, content: '', nextAction: '', nextDue: null, notes: '' } });
+  expect(org.ok()).toBe(true);
+  const orgId = (await org.json()).org.id as string;
+  const inv = await ctx.post('/api/payments/invoices', { data: { clientToken: `e2e-books-tabs-inv-${RUN}`, invoice: { orgId, number: '', amountYen: amount, issuedOn: `${year}-06-01`, dueOn: `${year}-06-30`, payerKana: 'ゴウセイキヨウサン', memo: '' } } });
+  expect(inv.ok()).toBe(true);
+  const rows = [{ line: 2, date: `${year}/06/10`, description: `ﾌﾘｺﾐ ｺﾞｳｾｲｷﾖｳｻﾝ ${RUN}`, deposit: amount.toLocaleString('en-US'), withdrawal: '', balance: '9,999,999' }];
+  const dry = await (await ctx.post('/api/payments/statements/import', { data: { dryRun: true, rows } })).json();
+  expect((await ctx.post('/api/payments/statements/import', { data: { dryRun: false, label: `合成の明細 ${RUN}`, rows, planToken: dry.planToken } })).ok()).toBe(true);
+  await ctx.dispose();
+
+  await loginAs(page, 'u-editor-c');
+  await page.goto('/#/books/payments');
+  const step2 = page.getByTestId('deposits-flow-deposits');
+  await expect(step2).toBeVisible();
+  const waiting = async () => Number((/記帳待ち (\d+)/.exec((await step2.textContent()) ?? '') ?? [])[1] ?? 0);
+  await expect(page.getByRole('list', { name: '未入金の請求' })).toBeVisible();
+  const before = await waiting();
+  // ① The invoice and its deposit of the same amount.
+  await page.getByRole('list', { name: '未入金の請求' }).getByRole('button', { name: new RegExp(name) }).click();
+  const invoice = page.getByTestId('accounting-invoice');
+  await invoice.getByRole('checkbox', { name: new RegExp(yen) }).first().check();
+  await invoice.getByTestId('accounting-confirm').click();
+  // The strip and the tab count it without opening 会計 again.
+  await expect(step2).toContainText(`記帳待ち ${before + 1}`);
+  await expect(page.getByTestId('books-section-deposits')).toContainText(`記帳待ち ${before + 1}`);
+  // ② Booked from its own tab.
+  await step2.click();
+  const pane = page.getByTestId('deposits-pane');
+  await pane.getByRole('checkbox', { name: new RegExp(`${name}.*${yen}`) }).check();
+  await page.getByTestId('deposits-book').click();
+  await expect(page.getByTestId('deposits-journals').getByRole('status')).toBeVisible();
+  if (before === 0) {
+    await expect(page.getByTestId('books-section-deposits')).not.toContainText('記帳待ち');
+    await page.getByTestId('books-section-todo').click();
+    await expect(page.getByTestId('books-todo-figures')).toBeVisible();
+    await expect(page.getByTestId('books-todo-deposits')).toHaveCount(0);
+  } else {
+    await expect(page.getByTestId('books-section-deposits')).toContainText(`記帳待ち ${before}`);
+  }
+});

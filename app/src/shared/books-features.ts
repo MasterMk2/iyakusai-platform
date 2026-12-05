@@ -18,7 +18,7 @@ export interface BooksFeature {
  */
 export const BOOKS_FEATURES: readonly BooksFeature[] = [
   { key: 'claims-refund', label: '立替精算：返金先と総合振込のファイル', owner: 'A' },
-  { key: 'ledger-switch', label: '単式の帳簿への切り替えの下見', owner: 'P1' },
+  { key: 'ledger-switch', label: '単式への切り替えの下見', owner: 'P1' },
   { key: 'filebox', label: '証憑：領収書・請求書を先に入れて、あとで帳簿に添付する', owner: 'UI' },
   { key: 'cash', label: '現金出納帳・金庫（現金の出し入れ・2 人目の確認・実査。単式の帳簿に切り替えたあとに出る）', owner: 'B' },
 ];

@@ -119,7 +119,7 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
     <div className="pay-view yl" data-testid="yayoi-ledger">
       <div className="pay-head">
         <div className="pane-title">
-          <h2>弥生</h2>
+          <h2>弥生会計</h2>
           <span className="pane-sub">帳簿と弥生会計のあいだで、仕訳を書き出す・取り込む</span>
         </div>
         <div className="actions">

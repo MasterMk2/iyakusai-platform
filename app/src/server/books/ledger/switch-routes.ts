@@ -16,7 +16,7 @@ export function conversionHistoryText(h: HistoryRow): string | null {
   const { n } = historyDetail(h);
   switch (h.action) {
     case 'conversion_decided':
-      return `切り替えの下見で、合わない仕訳の扱いを保存しました（${n('count')} 件）`;
+      return `単式への切り替えの下見で、合わない仕訳の扱いを保存しました（${n('count')} 件）`;
     case 'conversion_switched':
       return `帳簿を単式に切り替えました（取引 ${n('txs')} 件・一覧の項目 ${n('items')} 件）`;
     case 'conversion_reverted':

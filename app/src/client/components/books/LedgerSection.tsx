@@ -4,7 +4,6 @@ import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { changeYen, Facts, failureOf, History, Receipts, signedYen, YearSelect } from './common';
-import { DepositsPane } from './DepositsPane';
 import { EntryForm } from './EntryForm';
 
 // 帳簿 (2026-11-05): every entry of the year, newest first, as members read them (口座, 科目, 入金・出金), with a
@@ -13,9 +12,9 @@ import { EntryForm } from './EntryForm';
 // next to the list; an entry opens with its lines, its receipts and its history. 入金から記帳 books the deposits the
 // payments screen confirmed.
 
-type Pane = { kind: 'none' } | { kind: 'journal'; id: string } | { kind: 'new' } | { kind: 'edit'; journal: JournalView } | { kind: 'deposits' };
+type Pane = { kind: 'none' } | { kind: 'journal'; id: string } | { kind: 'new' } | { kind: 'edit'; journal: JournalView };
 
-export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; summary: BooksSummary | null; onChanged: () => void }) {
+export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTab = false }: { me: BooksMe; year: number; onYear: (year: number) => void; summary: BooksSummary | null; onChanged: () => void; depositsTab?: boolean }) {
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
   const [accountId, setAccountId] = useState('');
@@ -130,21 +129,6 @@ export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: Bo
         </>
       );
     }
-    if (pane.kind === 'deposits') {
-      return (
-        <>
-          {back}
-          <DepositsPane
-            canEdit={me.canEdit}
-            onBooked={(text) => {
-              reload();
-              setNotice({ text });
-            }}
-            onOpenJournal={(id) => open({ kind: 'journal', id })}
-          />
-        </>
-      );
-    }
     return (
       <>
         {back}
@@ -173,9 +157,12 @@ export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: Bo
               <button type="button" onClick={() => open({ kind: 'new' })} data-testid="ledger-new">
                 記帳する
               </button>
-              <button type="button" className="secondary" onClick={() => open({ kind: 'deposits' })} data-testid="ledger-deposits">
-                入金から記帳{summary && summary.depositsToBook > 0 ? `（${summary.depositsToBook}）` : ''}
-              </button>
+              {/* 入金から記帳 is its own tab since 2026-12-05 (next to 入金確認); here only the way to it. */}
+              {depositsTab && (
+                <a className="button secondary" href="#/books/deposits" data-testid="ledger-deposits">
+                  入金から記帳{summary && summary.depositsToBook > 0 ? `（${summary.depositsToBook}）` : ''}
+                </a>
+              )}
             </>
           )}
         </div>
@@ -283,7 +270,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged }: { me: Bo
             ) : (
               <div className="list-empty">
                 <p>{year}年度の仕訳はまだありません。</p>
-                {me.canEdit && <p className="hint">「記帳する」から入れるか、「弥生」の画面で弥生の仕訳と期首残高を取り込めます。</p>}
+                {me.canEdit && <p className="hint">「記帳する」から入れるか、「弥生会計」の画面で弥生の仕訳と期首残高を取り込めます。</p>}
               </div>
             )}
           </div>
