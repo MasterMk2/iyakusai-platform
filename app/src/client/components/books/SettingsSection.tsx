@@ -154,7 +154,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
             {data.accounts.length === 0 ? (
               <div className="list-empty">
                 <p>科目がまだありません。</p>
-                {me.canEdit && <p className="hint">「弥生の一般的な科目をまとめて足す」か、「弥生会計」の画面で弥生の期首残高・仕訳を取り込むと、弥生の科目がそのまま入ります。</p>}
+                {me.canEdit && <p className="hint">「弥生の一般的な科目をまとめて足す」か、「弥生会計連携」の画面で弥生の期首残高・仕訳を取り込むと、弥生の科目がそのまま入ります。</p>}
               </div>
             ) : (
               ACCOUNT_KINDS.map((kind) => {
@@ -475,7 +475,7 @@ function Openings({ year, accounts, editing, onCancel, onSaved }: { year: number
   if (!rows) return <LoadStatus loader={loader} what="期首残高" />;
 
   if (!editing) {
-    if (rows.length === 0) return <p className="hint">{year}年度の期首残高はまだありません。「弥生会計」の画面で弥生の期首残高を取り込むか、「直す」から入れてください。</p>;
+    if (rows.length === 0) return <p className="hint">{year}年度の期首残高はまだありません。「弥生会計連携」の画面で弥生の期首残高を取り込むか、「直す」から入れてください。</p>;
     return (
       <table className="books-table" data-testid="openings">
         <caption className="sr-only">{year}年度の期首残高</caption>

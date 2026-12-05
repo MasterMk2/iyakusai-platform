@@ -185,7 +185,7 @@
 
 ## 8. 画面（版 `'2'`・P1y-4）
 
-会計タブの「弥生会計」（`#/books/yayoi`・会計の確定。2026-12-05 までの名前は「弥生」）です。版 `'1'` と同じキーで、`BooksView.tsx` の `BOOKS_SECTIONS` に `mode: 'ledger'` の行を 1 つ足しました。版 `'1'` の画面（`YayoiSection.tsx`）と経路は変えていません。区画の件数は `sectionCounts.yayoi`（§6）です。
+会計タブの「弥生会計連携」（`#/books/yayoi`・会計の確定。2026-12-05 までの名前は「弥生」）です。版 `'1'` と同じキーで、`BooksView.tsx` の `BOOKS_SECTIONS` に `mode: 'ledger'` の行を 1 つ足しました。版 `'1'` の画面（`YayoiSection.tsx`）と経路は変えていません。区画の件数は `sectionCounts.yayoi`（§6）です。
 
 - ファイル：`app/src/client/components/books/ledger/YayoiLedgerSection.tsx`（下見と書き出し）、`YayoiLedgerParts.tsx`（弥生で手で直す・つなぎの科目・これまでの書き出し）、`YayoiLedgerImport.tsx`（取り込み）、`YayoiLedgerImportRow.tsx`（取り込みの仕訳 1 件と扱いの選択）、`YayoiLedgerImportParts.tsx`（これまでの取り込み・期首残高の照らし合わせ）、`yayoiImportDraft.ts`（選んだ扱いの下書き。React を使わない関数だけ）、`yayoi-ledger.css`。
 - 書き出しの部分が読むのは `GET plan` の 1 回だけです（つなぎの科目・弥生で手で直す・書き出しの記録も、その答えに入っています）。書き出し・「弥生で直した」・つなぎの保存のあとと、409 のあとは読み直します。書き出しには、下見の年度・日付・`planHash` を送ります。読み直しているあいだは書き出すボタンを押せません（年度を変えた直後の古い下見を送らないため）。
