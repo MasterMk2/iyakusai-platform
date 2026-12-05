@@ -30,30 +30,22 @@ export const test = base.extend<{ external: string[]; dialogs: string[] }>({
 
 export { expect };
 
-// The group each grouped module sits in (src/client/navLayout.ts).
-const GROUP_OF: Record<string, string> = { line: 'contact', contacts: 'contact', board: 'contact', site: 'contact', books: 'ops', rental: 'ops', vault: 'ops', print: 'ops' };
-
 /**
- * Opens a module from the tabs. A module of a group (連絡・運営) is shown only in the row under the tabs, while its
- * group is the one shown (2026-11-29): the group's tab is pressed first (it opens the module opened last in the
- * group), then the module in that row.
+ * Opens a module from the tabs: every module is a tab of its own (src/client/navLayout.ts, 2026-12-05). On a narrow
+ * screen the row scrolls sideways, and the click brings the tab into view first.
  */
 export async function openTab(page: Page, key: string): Promise<void> {
-  const link = page.getByTestId(`nav-${key}`);
-  const group = GROUP_OF[key];
-  if (group && !(await link.isVisible())) await page.getByTestId(`nav-group-${group}`).click();
-  await link.click();
+  await page.getByTestId(`nav-${key}`).click();
 }
 
-/** The row of tabs as shown: a tab's name, or a group's name with ▾ (its tab opens the group's row under the tabs). */
+/** The row of tabs as shown: each tab's name. */
 export async function tabRow(page: Page): Promise<string[]> {
   return page.locator('.global-nav > ul > li').evaluateAll((items) =>
     items
       .filter((li) => !(li as HTMLElement).hidden)
       .map((li) => {
         const label = li.querySelector(':scope > a > span');
-        const own = label ? [...label.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('') : '';
-        return li.classList.contains('nav-group') ? `${own}▾` : own;
+        return label ? [...label.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('') : '';
       }),
   );
 }

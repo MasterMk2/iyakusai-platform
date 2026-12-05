@@ -179,7 +179,7 @@
 .filebox-detail-bar h2 { display: flex; gap: 8px; align-items: center; margin: 0; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
 .filebox-detail-nav { display: flex; gap: 8px; margin-left: auto; }
 .filebox-detail-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 24px; align-items: start; }
-.filebox-preview { position: sticky; top: calc(var(--tabs-h) + var(--sub-h, 0px) + 12px); display: grid; gap: 8px; justify-items: center; padding: 16px; border-radius: 6px; background: var(--surface-sunken); }
+.filebox-preview { position: sticky; top: calc(var(--tabs-h) + 12px); display: grid; gap: 8px; justify-items: center; padding: 16px; border-radius: 6px; background: var(--surface-sunken); }
 .filebox-preview img { max-width: 100%; max-height: 72vh; object-fit: contain; background: #fff; box-shadow: var(--shadow-soft); }
 .filebox-preview .hint { margin: 0; }
 /* A PDF in the page (2026-12-05): the browser's viewer, as tall as a picture may be; the same height while it loads. */

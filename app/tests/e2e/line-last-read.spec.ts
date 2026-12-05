@@ -11,8 +11,14 @@ test.beforeEach(async ({ page }) => {
 
 /** The fixed menu's height. */
 const HEADER = 53;
-/** Where the place lands: the page's scroll padding (64px, for the fixed menu) plus clamp(72px, 25vh, 200px), as in styles.css. */
-const expectedTop = (viewportHeight: number) => 64 + Math.min(200, Math.max(72, viewportHeight * 0.25));
+/**
+ * Where the place lands: the page's scroll padding (the row of tabs, --tabs-h, plus 11px: 64px, and 72px on a phone,
+ * where the row is 61px since 2026-12-05) plus clamp(72px, 25vh, 200px), as in styles.css.
+ */
+const expectedTop = (page: Page, viewportHeight: number) =>
+  page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)).then((padding) => padding + Math.min(200, Math.max(72, viewportHeight * 0.25)));
+/** Within a pixel: the page scrolls by whole pixels, and a row's top can sit at a fraction of one. */
+const near = async (got: () => Promise<number>, want: number) => expect.poll(async () => Math.abs((await got()) - want)).toBeLessThanOrEqual(1);
 
 const lineItem = (page: Page, title: string) =>
   page.locator('button.thread[data-conversation-id]', { has: page.locator('.subject', { hasText: new RegExp(`^${title}$`) }) });
@@ -46,7 +52,7 @@ for (const size of [
     const end = page.locator('.line-read-place');
     await expect(end).toHaveCount(1);
     await expect(page.getByTestId('line-unread-divider')).toHaveCount(0);
-    await expect.poll(() => topOf(end)).toBeCloseTo(expectedTop(size.height), 0);
+    await near(() => topOf(end), await expectedTop(page, size.height));
     const lastRow = page.locator('.line-timeline > li.line-msg').last();
     expect(await bottomOf(lastRow)).toBeGreaterThan(HEADER);
 
@@ -60,7 +66,7 @@ for (const size of [
     await expect(page.locator('.line-read-place')).toHaveCount(0);
     // The new message is right after the line, the last one read just above it and still in view.
     await expect(divider.locator('xpath=following-sibling::li[1]')).toContainText('追加: 配送先を変更したいです。');
-    await expect.poll(() => topOf(divider)).toBeCloseTo(expectedTop(size.height), 0);
+    await near(() => topOf(divider), await expectedTop(page, size.height));
     const lastRead = divider.locator('xpath=preceding-sibling::li[1]');
     expect(await bottomOf(lastRead)).toBeGreaterThan(HEADER);
     expect(await bottomOf(lastRead)).toBeLessThanOrEqual(await topOf(divider));

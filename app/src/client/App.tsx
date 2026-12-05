@@ -603,7 +603,7 @@ function AppScreens() {
     );
   }
 
-  // Same tabs, same order on every screen: the order, names and menus are in navLayout.ts (the rental screens repeat
+  // Same tabs, same order on every screen: the order and names are in navLayout.ts (the rental screens repeat
   // them in src/rental-web/index.html and supplies.html). Here is only where each one goes.
   const navEntries: NavEntry[] = buildNav<NavTarget>({
     home: { href: '#/home', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'home' }) },
