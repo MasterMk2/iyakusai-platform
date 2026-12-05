@@ -1,8 +1,8 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, BOOKS_LIMITS, type AccountKind, type AccountView, type EntryForm as Form, type EntryInput, type JournalView } from '../../../shared/books';
 import { DEPARTMENT_ORDER } from '../../../shared/departments';
-import { api } from '../../api';
-import { failureOf, newClientToken, parseYen, todayInJapan } from './common';
+import { api, apiForm } from '../../api';
+import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from './common';
 
 // 記帳 (2026-11-05): the plain forms the accounting section enters without double entry — 支出 (an account paid
 // something), 収入 (money came into an account), 口座の移動 (cash to the bank and back) — and 振替 (both sides chosen,
@@ -39,7 +39,9 @@ function AccountOptions({ accounts, first }: { accounts: AccountView[]; first: A
 
 /**
  * `initial` fills a new entry (証憑 gives its day, amount, partner and memo, 2026-12-04); `heading` and `submitLabel`
- * name what the form does there (記帳して添付).
+ * name what the form does there (記帳して添付). `withReceipts` (帳簿's 記帳する, 2026-12-05, after freee's 取引の登録):
+ * a new entry takes its receipts' photos or PDFs in the form, sent once the journal is saved — as a claim's are. The
+ * form closes on a saved journal whatever the files did; one not sent is said, and is added from the opened journal.
  */
 export function EntryForm({
   accounts,
@@ -49,15 +51,18 @@ export function EntryForm({
   initial,
   heading,
   submitLabel,
+  withReceipts = false,
 }: {
   accounts: AccountView[];
   editing: JournalView | null;
-  onSaved: (journal: JournalView) => void;
+  /** `receipts`: what happened to the files chosen in the form (withReceipts only). */
+  onSaved: (journal: JournalView, receipts?: { sent: number; error: string | null }) => void;
   /** Absent: no やめる (the form is one of the choices on its screen, as in 証憑). */
   onCancel?: () => void;
   initial?: Partial<EntryInput>;
   heading?: string;
   submitLabel?: string;
+  withReceipts?: boolean;
 }) {
   const start: Partial<EntryInput> | null = editing?.entry ?? initial ?? null;
   const [form, setForm] = useState<Form>(start?.form ?? 'expense');
@@ -73,6 +78,8 @@ export function EntryForm({
   const [department, setDepartment] = useState(start?.department ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const takesFiles = withReceipts && !editing;
   const [token, setToken] = useState(newClientToken);
   const active = useMemo(() => accounts.filter((a) => a.active || [moneyId, accountId, toId, debitId, creditId].includes(a.id)), [accounts, moneyId, accountId, toId, debitId, creditId]);
   const money = active.filter((a) => a.money);
@@ -106,7 +113,26 @@ export function EntryForm({
         ? await api<{ journal: JournalView }>('PUT', `/api/books/journals/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, entry })
         : await api<{ journal: JournalView }>('POST', '/api/books/journals', { clientToken: token, entry });
       setToken(newClientToken());
-      onSaved(res.journal);
+      if (!takesFiles || files.length === 0) {
+        onSaved(res.journal);
+        return;
+      }
+      // The journal is saved: the files go one by one, and the form closes even if one does not (sending it again from
+      // here would make a second journal).
+      let sent = 0;
+      let uploadError: string | null = null;
+      for (const file of files) {
+        try {
+          const body = new FormData();
+          body.append('file', file, file.name);
+          await apiForm(`/api/books/journals/${encodeURIComponent(res.journal.id)}/receipts`, body);
+          sent += 1;
+        } catch (err) {
+          uploadError = failureOf(err).message;
+          break;
+        }
+      }
+      onSaved(res.journal, { sent, error: uploadError });
     } catch (err) {
       const f = failureOf(err);
       setError({ message: f.conflict ? `${f.message}（入力した内容は残っています）` : f.message, field: f.field });
@@ -211,6 +237,7 @@ export function EntryForm({
           ))}
         </datalist>
       </label>
+      {takesFiles && <ReceiptPicker files={files} onFiles={setFiles} max={BOOKS_LIMITS.receipts} hint="記帳したあとで、この仕訳に付けます。" testId="entry-files" />}
       {error && error.field === null && (
         <p className="status error" role="alert">
           {error.message}
@@ -218,7 +245,7 @@ export function EntryForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="entry-submit">
-          {busy ? '保存しています…' : editing ? '直す' : (submitLabel ?? '記帳する')}
+          {busy ? (takesFiles && files.length > 0 ? '保存して領収書を送っています…' : '保存しています…') : editing ? '直す' : (submitLabel ?? '記帳する')}
         </button>
         {onCancel && (
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
