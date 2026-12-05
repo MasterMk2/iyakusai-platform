@@ -40,9 +40,24 @@ function StateBadge({ item }: { item: FileboxItemView }) {
   return <span className={`pay-badge ${STATE_CLASS[item.state]}`}>{label}</span>;
 }
 
+/**
+ * What a card shows: the file's own fields, and where one is empty on an attached file, the journal's or transaction's
+ * (a file put in by the import API often has no memo; its 摘要 is on the journal).
+ */
+function shownOf(item: FileboxItemView): { date: string | null; amountYen: number | null; partner: string; memo: string } {
+  const on = item.attached;
+  return {
+    date: item.docDate ?? on?.date ?? null,
+    amountYen: item.amountYen ?? on?.amountYen ?? null,
+    partner: item.partner || on?.counterparty || '',
+    memo: item.memo || on?.memo || '',
+  };
+}
+
 /** One line of what is known about a file ("未入力" when nothing is). */
 function summaryOf(item: FileboxItemView): string {
-  const parts = [item.docDate, item.amountYen !== null ? yen(item.amountYen) : null, item.partner || null].filter(Boolean);
+  const s = shownOf(item);
+  const parts = [s.date, s.amountYen !== null ? yen(s.amountYen) : null, s.partner || null].filter(Boolean);
   return parts.length > 0 ? parts.join('・') : '日付・金額は未入力';
 }
 
@@ -363,23 +378,45 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
       ) : (
         <>
           <ul className="filebox-grid" data-testid="filebox-grid">
-            {data.items.map((item) => (
-              <li key={item.id}>
-                <button type="button" className="filebox-card" onClick={() => setOpenId(item.id)} data-testid="filebox-card" aria-label={`No.${item.no} ${FILEBOX_STATE_LABELS[item.state]} ${summaryOf(item)}${item.memo ? ` ${item.memo}` : ''}を開く`}>
-                  <span className="filebox-card-top">
-                    <span className="filebox-no">No.{item.no}</span>
-                    <StateBadge item={item} />
-                  </span>
-                  <span className="filebox-thumb">
-                    <Thumb item={item} drawn={drawn[item.id]} />
-                  </span>
-                  <span className="filebox-card-meta">
-                    <span className={item.amountYen === null && !item.docDate ? 'hint' : ''}>{summaryOf(item)}</span>
-                    {(item.memo || item.attached) && <span className="hint">{item.attached ? `${item.attached.number} に添付` : item.memo}</span>}
-                  </span>
-                </button>
-              </li>
-            ))}
+            {data.items.map((item) => {
+              const shown = shownOf(item);
+              return (
+                <li key={item.id}>
+                  <button type="button" className="filebox-card" onClick={() => setOpenId(item.id)} data-testid="filebox-card" aria-label={`No.${item.no} ${FILEBOX_STATE_LABELS[item.state]} ${summaryOf(item)}${shown.memo ? ` ${shown.memo}` : ''}を開く`}>
+                    <span className="filebox-card-top">
+                      <span className="filebox-no">No.{item.no}</span>
+                      <StateBadge item={item} />
+                    </span>
+                    <span className="filebox-thumb">
+                      <Thumb item={item} drawn={drawn[item.id]} />
+                    </span>
+                    {/* The amount first and large, then who it is from and the memo (up to two lines each), so a card is
+                        told apart without opening it (2026-12-05). */}
+                    <span className="filebox-card-meta">
+                      <span className="filebox-card-figure">
+                        {shown.amountYen !== null ? (
+                          <span className="filebox-card-amount">{yen(shown.amountYen)}</span>
+                        ) : (
+                          <span className="hint">{shown.date ? '金額は未入力' : '日付・金額は未入力'}</span>
+                        )}
+                        {shown.date && <span className="filebox-card-date">{shown.date}</span>}
+                      </span>
+                      {shown.partner && (
+                        <span className="filebox-card-partner" title={shown.partner}>
+                          {shown.partner}
+                        </span>
+                      )}
+                      {shown.memo && (
+                        <span className="filebox-card-memo" title={shown.memo}>
+                          {shown.memo}
+                        </span>
+                      )}
+                      {item.attached && <span className="hint">{item.attached.number} に添付</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
           {data.total > data.pageSize && (
             <div className="filebox-pager">

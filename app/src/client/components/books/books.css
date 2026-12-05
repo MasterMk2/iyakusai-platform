@@ -48,11 +48,19 @@
 .books-todo-figures dt { font-size: 14px; color: var(--muted); }
 .books-todo-figures dd { margin: 0; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .books-todo-more { margin: 8px 0 0; font-size: 14px; }
-.books-todo-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px 32px; }
-.books-todo-map h4 { margin: 0 0 4px; font-size: 14px; color: var(--muted); }
+/* The map of the screens: one card per screen, the whole card is the link (the link's ::after covers it), so the name
+   stays the link's text and the line under it is read as its description. */
+.books-todo-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px 24px; }
+.books-todo-map h4 { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
 .books-todo-map dl { margin: 0; display: grid; gap: 8px; }
+.books-todo-card { position: relative; display: grid; gap: 2px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.books-todo-card:hover { border-color: var(--blue); box-shadow: 0 1px 3px var(--shadow-soft); }
+.books-todo-card:has(a:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 5px var(--focus); }
 .books-todo-map dt { font-weight: 700; }
-.books-todo-map dt a { display: inline-flex; align-items: center; min-height: 32px; }
+.books-todo-map dt a { text-decoration: none; }
+.books-todo-map dt a:focus-visible { outline: none; box-shadow: none; }
+.books-todo-map dt a::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.books-todo-card:hover dt a { text-decoration: underline; }
 .books-todo-map dd { margin: 0; font-size: 14px; color: var(--muted); }
 
 .books-totals { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0 0 8px; font-size: 14px; color: var(--muted); }
@@ -180,7 +188,6 @@
   .books-flow-what .books-tab-count { font-size: 14px; }
   .books-todo-list a { grid-template-columns: minmax(0, 1fr) auto; }
   .books-todo-go { grid-column: 1 / -1; }
-  .books-todo-map dt a { min-height: 44px; }
   .books-deposit-fields { padding-left: 4px; }
   .pay-form .books-budget-line { grid-template-columns: minmax(0, 1fr) 128px auto; }
   .books-lines th, .books-lines td, .books-table th, .books-table td { padding: 6px 4px; }
@@ -212,16 +219,22 @@
 
 .filebox-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
 .filebox-grid > li { min-width: 0; }
-.filebox-card { display: grid; grid-template-rows: auto auto 1fr; gap: 8px; width: 100%; height: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-weight: 400; text-align: left; }
-.filebox-card:hover:not(:disabled) { background: var(--surface); color: var(--ink); border-color: var(--blue); box-shadow: var(--shadow-soft); }
+/* Not the button's centring: the column is the card's width and the text starts under the picture, whatever its size. */
+.filebox-card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; align-items: start; justify-content: stretch; gap: 8px; width: 100%; height: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-weight: 400; text-align: left; }
+.filebox-card:hover:not(:disabled) { background: var(--surface); color: var(--ink); border-color: var(--blue); box-shadow: 0 1px 3px var(--shadow-soft); }
 .filebox-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .filebox-no { color: var(--blue); font-weight: 700; font-variant-numeric: tabular-nums; }
 .filebox-thumb { position: relative; display: grid; place-items: center; height: 220px; overflow: hidden; border-radius: 4px; background: var(--surface-sunken); }
 .filebox-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
 /* A PDF shown by its first page (2026-12-05) keeps its mark, so it is not taken for a photo. */
 .filebox-pdf-tag { position: absolute; left: 8px; bottom: 8px; padding: 1px 8px; border-radius: 4px; background: var(--neutral-bg); color: var(--ink); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; box-shadow: 0 0 0 1px var(--line); }
-.filebox-card-meta { display: grid; gap: 2px; min-width: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
-.filebox-card-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filebox-card-meta { display: grid; align-content: start; gap: 2px; min-width: 0; font-size: 14px; }
+.filebox-card-figure { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; }
+.filebox-card-amount { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.filebox-card-date { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.filebox-card-partner, .filebox-card-memo { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.filebox-card-partner { font-weight: 700; }
+.filebox-card-memo { color: var(--muted); }
 .filebox-card-meta .hint { margin: 0; }
 .filebox-pdf { display: grid; place-items: center; align-content: center; gap: 8px; width: 62%; aspect-ratio: 1 / 1.41; padding: 8px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); }
 .filebox-pdf.large { width: min(100%, 320px); }
