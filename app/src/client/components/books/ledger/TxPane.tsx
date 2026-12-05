@@ -5,7 +5,7 @@ import type { TxDetailResponse, TxRevisionView } from '../../../../shared/books-
 import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
-import { Facts, failureOf } from '../common';
+import { Facts, failureOf, Receipts } from '../common';
 import { accountsLine, categoriesLine, txAmount } from './txText';
 
 // One transaction of the single-entry book (版 '2', 担当 P1-4): what it is, the item it paid (未収・未払) and its
@@ -298,6 +298,8 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
           />
         </section>
       )}
+      {/* Its receipts (2026-12-05), as on a journal: added and taken off here by 会計の確定 while it stands. */}
+      <Receipts receipts={data.receipts} uploadUrl={`/api/books/ledger/tx/${encodeURIComponent(t.id)}/receipts`} canChange={canEdit && !t.voided} onChanged={() => { loader.retry(); onChanged(''); }} />
       <Revisions items={data.revisions} />
     </div>
   );

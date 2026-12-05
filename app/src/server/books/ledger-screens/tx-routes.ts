@@ -16,7 +16,7 @@ import { compareDepartments } from '../../../shared/departments.js';
 import { notFound } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { bookMode, createTx, LedgerRefused, LedgerStore, recategorizeTx, restoreTx, txList, updateTx, voidTx, type RevisionRow } from '../ledger/index.js';
-import type { Books } from '../views.js';
+import { receiptView, type Books } from '../views.js';
 
 // The books screen after the switch (帳簿・記帳 on the single-entry book, 版 '2', 担当 P1-4, 2026-12-04). The list of
 // transactions (by 発生日's year, with a search and filters), one transaction with its revisions, the item it paid
@@ -211,7 +211,7 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     const link: TxLinkView | null = ln
       ? { lineKind: ln.lineKind, lineKindLabel: LINE_KIND_LABELS[ln.lineKind], lineDate: ln.lineDate, direction: ln.direction, lineAmountYen: ln.lineAmountYen, note: ln.note, linkedAt: ln.linkedAt, linkedByName: b.nameOf(ln.linkedBy) }
       : null;
-    return { tx: view(t, b), revisions: l.revisions('tx', t.id).map((r) => revisionView(r, b)), item, link, closedThrough: l.closedThrough() };
+    return { tx: view(t, b), revisions: l.revisions('tx', t.id).map((r) => revisionView(r, b)), item, link, closedThrough: l.closedThrough(), receipts: store.receipts('tx', t.id).map(receiptView) };
   };
 
   /** A transaction there, or 404 (before the write: the write would call a missing one a conflict). */
@@ -243,6 +243,8 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
       );
     }
     views.reverse();
+    const receipts = store.receiptsOf('tx', views.map((v) => v.id));
+    views = views.map((v) => ({ ...v, receiptCount: receipts.get(v.id)?.length ?? 0 }));
     return { fiscalYear, txs: views, total: views.length, departments, closedThrough: l.closedThrough() };
   });
 

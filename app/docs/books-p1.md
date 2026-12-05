@@ -109,6 +109,14 @@ node dist/server/books/ledger/switch-cli.js revert  <フォルダ> <利用者の
 - 切り替えのあとに、単式の帳簿の外の自分の表に記録を持つ機能（弥生への書き出し＝担当 P1y など）は、`switch.ts` の `BOOKS_REVERT_CHECKS` に `{ key, owner, blockers: (books, switchedAt) => string[] }` を 1 行足します。どれかが言葉を返すあいだ、当日の戻し（`revertSwitch`）は断ります（`RevertRefused`。CLI は言葉を出す）。前の帳簿に戻すと、その記録（弥生へ書き出したこと）を前の帳簿が知らないためです。
 - 一覧の項目の持ち主に `yayoi`（弥生から取り込んだ発生）を足しました。記帳の画面（`by: 'manual'`）は、出どころ `yayoi` の取引も直す・取り消す・戻すことができます（前の帳簿で弥生から来た仕訳を取り消せたのと同じ）。
 
+## 9b. 取引の領収書（2026-12-05）
+
+- 送る：`POST /api/books/ledger/tx/:txId/receipts`（multipart・1 枚ずつ・会計の確定）。権限が先、版 `'1'` のあいだは 409 `ledger_inactive`。上限は仕訳と同じ `BOOKS_LIMITS.receipts`。取り出し・外すは仕訳と同じ `/api/books/receipts/:id`・`/remove`（証憑から来たものは外すと証憑の未処理に戻る）。
+- 見る：取引の詳細（`TxDetailResponse.receipts`）と一覧の行（`TxView.receiptCount`、一覧だけ。`receiptsOf` でまとめて読む）。
+- 領収書を足しても取引の版（`version`）は変わらない（記録は `history` の `receipt_added`）。
+- 画面：記帳のフォーム（新しく記帳するときだけ）で選び、記帳のあとに送る。開いた取引の「領収書」で足す・外す。
+- **切り替えでは、仕訳に付いた領収書（持ち主 `journal`）は取引へ移らない（2026-12-05 時点の `switch.ts`）**。移さないと、切り替えのあと、それまでの領収書が帳簿の画面から見えない（連絡帳 12/4 の問い①）。
+
 ## 10. 入金から記帳、切り替えのあと（`ledger-screens/deposit-routes.ts`・区画 `deposits`）
 
 - 版 `'2'` では、入金確認で確定した入金を、会計タブの区画「入金から記帳」（`mode: 'ledger'`）から単式の帳簿へ入れます。画面は版 `'1'` と同じ部品（`DepositsPane`）で、経路は `/api/books/ledger/deposits`（読む・`book`・`mark`・`unmark`・`unbook`）。版 `'1'` のあいだは 409。

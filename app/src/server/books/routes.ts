@@ -65,6 +65,7 @@ import { canReadFileboxReceipt, registerFileboxRoutes, returnToFilebox } from '.
 import { bookMode } from './ledger/mode.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
 import { LedgerStore } from './ledger/store.js';
+import { TX_ID } from '../../shared/books-ledger.js';
 import { SHEETS_FAILURE_LABELS } from './sheets.js';
 import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
@@ -139,6 +140,7 @@ const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const version = z.number().int().min(1);
 const journalParams = z.strictObject({ journalId: z.string().regex(JOURNAL_ID) });
 const claimParams = z.strictObject({ claimId: z.string().regex(CLAIM_ID) });
+const txParams = z.strictObject({ txId: z.string().regex(TX_ID) });
 const accountParams = z.strictObject({ accountId: z.string().regex(ACCOUNT_ID) });
 const receiptParams = z.strictObject({ receiptId: z.string().regex(RECEIPT_ID) });
 const exportParams = z.strictObject({ exportId: z.string().regex(/^yx_[0-9a-f]{16}$/) });
@@ -527,11 +529,20 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       return file;
     };
 
-    for (const ownerKind of ['claim', 'journal'] as const) {
-      const route = ownerKind === 'claim' ? '/api/books/claims/:claimId/receipts' : '/api/books/journals/:journalId/receipts';
-      scope.post(route, { bodyLimit: BOOKS_LIMITS.receiptBytes + 64 * 1024 }, async (request, reply) => {
+    // A transaction's (版 '2', 2026-12-05): its receipts were only reachable through 証憑; the entry form and the opened
+    // transaction send them here, as a journal's. 409 ledger_inactive before the switch, as every route of the book.
+    const routes = { claim: '/api/books/claims/:claimId/receipts', journal: '/api/books/journals/:journalId/receipts', tx: '/api/books/ledger/tx/:txId/receipts' } as const;
+    for (const ownerKind of ['claim', 'journal', 'tx'] as const) {
+      scope.post(routes[ownerKind], { bodyLimit: BOOKS_LIMITS.receiptBytes + 64 * 1024 }, async (request, reply) => {
         const user = member(request);
-        const ownerId = ownerKind === 'claim' ? deps.parse(claimParams, request.params).claimId : deps.parse(journalParams, request.params).journalId;
+        const ownerId = ownerKind === 'claim' ? deps.parse(claimParams, request.params).claimId : ownerKind === 'journal' ? deps.parse(journalParams, request.params).journalId : deps.parse(txParams, request.params).txId;
+        if (ownerKind === 'tx') {
+          // Who may not write hears that first, as on the book's other routes; then the version.
+          if (!can(user, 'accounting.confirm')) throw new DomainError('forbidden', '帳簿を付ける権限がありません。');
+          checked(() => {
+            if (bookMode(store) !== 'ledger') throw new LedgerRefused('ledger_inactive');
+          });
+        }
         receiptWriter(user, ownerKind, ownerId);
         const file = await upload(request);
         const type = sniffReceiptType(file.data);

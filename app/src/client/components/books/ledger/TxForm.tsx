@@ -3,8 +3,8 @@ import { BOOKS_LIMITS, type AccountView } from '../../../../shared/books';
 import { LEDGER_LIMITS, type TxKind } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxDraft, TxView } from '../../../../shared/books-ledger-tx';
 import { DEPARTMENT_ORDER } from '../../../../shared/departments';
-import { api } from '../../../api';
-import { failureOf, newClientToken, parseYen, todayInJapan } from '../common';
+import { api, apiForm } from '../../../api';
+import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from '../common';
 
 // 記帳 on the single-entry book (版 '2', 担当 P1-4, 2026-12-04): the four kinds, without 借方・貸方 — 支出 (money paid
 // from an account), 収入 (money came into one), 移動 (from an account to another: a deposit, a withdrawal) and 付け替え
@@ -50,7 +50,24 @@ export interface TxLocks {
   linked: boolean;
 }
 
-export function TxForm({ accounts, editing, locks, onSaved, onCancel }: { accounts: AccountView[]; editing: TxView | null; locks?: TxLocks; onSaved: (saved: TxDetailResponse) => void; onCancel: () => void }) {
+/**
+ * A new transaction takes its receipts' photos or PDFs in the form (2026-12-05, after freee's 取引の登録), sent once it is
+ * saved; the form closes whatever the files did (sending again from here would make a second transaction), and one
+ * not sent is said and added from the opened transaction. Not when 直す.
+ */
+export function TxForm({
+  accounts,
+  editing,
+  locks,
+  onSaved,
+  onCancel,
+}: {
+  accounts: AccountView[];
+  editing: TxView | null;
+  locks?: TxLocks;
+  onSaved: (saved: TxDetailResponse, receipts?: { sent: number; error: string | null }) => void;
+  onCancel: () => void;
+}) {
   const [kind, setKind] = useState<TxKind>(editing?.kind ?? 'expense');
   const [date, setDate] = useState(editing?.date ?? todayInJapan());
   const [ownAccrual, setOwnAccrual] = useState(editing ? editing.accrualDate !== editing.date : false);
@@ -67,6 +84,7 @@ export function TxForm({ accounts, editing, locks, onSaved, onCancel }: { accoun
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const [token, setToken] = useState(newClientToken);
+  const [files, setFiles] = useState<File[]>([]);
   const chosen = [accountId, toAccountId, categoryId, toCategoryId];
   // In use, or already on the transaction (an account turned off since stays choosable for it).
   const usable = accounts.filter((a) => a.active || chosen.includes(a.id));
@@ -110,7 +128,24 @@ export function TxForm({ accounts, editing, locks, onSaved, onCancel }: { accoun
         ? await api<TxDetailResponse>('PUT', `/api/books/ledger/tx/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, reason, tx })
         : await api<TxDetailResponse>('POST', '/api/books/ledger/tx', { clientToken: token, tx });
       setToken(newClientToken());
-      onSaved(saved);
+      if (editing || files.length === 0) {
+        onSaved(saved);
+        return;
+      }
+      let sent = 0;
+      let uploadError: string | null = null;
+      for (const file of files) {
+        try {
+          const body = new FormData();
+          body.append('file', file, file.name);
+          await apiForm(`/api/books/ledger/tx/${encodeURIComponent(saved.tx.id)}/receipts`, body);
+          sent += 1;
+        } catch (err) {
+          uploadError = failureOf(err).message;
+          break;
+        }
+      }
+      onSaved(saved, { sent, error: uploadError });
     } catch (err) {
       const f = failureOf(err);
       setError({ message: f.conflict ? `${f.message}（入力した内容は残っています）` : f.message, field: f.field });
@@ -250,6 +285,7 @@ export function TxForm({ accounts, editing, locks, onSaved, onCancel }: { accoun
         </datalist>
       </label>
       {fieldError('department')}
+      {!editing && <ReceiptPicker files={files} onFiles={setFiles} max={BOOKS_LIMITS.receipts} hint="記帳したあとで、この取引に付けます。" testId="tx-files" />}
       {editing && (
         <>
           <label>
@@ -266,7 +302,7 @@ export function TxForm({ accounts, editing, locks, onSaved, onCancel }: { accoun
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="tx-submit">
-          {busy ? '保存しています…' : editing ? '直す' : '記帳する'}
+          {busy ? (!editing && files.length > 0 ? '保存して領収書を送っています…' : '保存しています…') : editing ? '直す' : '記帳する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
           やめる
