@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { RentalSwitchResponse } from '../../src/shared/rental-access.js';
-import { expect, test } from './fixtures.js';
+import { expect, tabRow, test } from './fixtures.js';
 
 // 設定 › 使う機能 (2026-11-09): stopping rental takes its tab away at once, after one confirmation that names what is
 // out; starting it again brings the tab back without asking. All data is synthetic.
@@ -34,25 +34,19 @@ async function open(page: Page, hash: string) {
   return { puts };
 }
 
-// Rental sits in the 運営 group (2026-11-23), whose modules show in the row under the tabs only while one of them
-// is shown (2026-11-29). In use: the group is there and its row, seen from 会計, offers 物品貸出; the settings are then
-// opened again. (Here the group holds 会計, 物品貸出 and 印刷: this person has no password book.)
+// Rental is a tab between 会計 and 印刷 (2026-12-05; this person has no password book). In use: the tab is there; the
+// settings are then opened again.
 async function expectRentalOffered(page: Page) {
-  await page.getByTestId('nav-group-ops').click();
-  await expect(page).toHaveURL(/#\/books$/);
-  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '物品貸出', '印刷']);
+  await expect(page.getByTestId('nav-rental')).toHaveCount(1);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', '印刷', 'Bot', '設定']);
   await page.goto('/#/settings/features');
   await expect(page.getByTestId('features')).toBeVisible();
 }
 
-// Stopped: no link to rental. 運営 keeps 会計 and 印刷 (2026-11-30; until then 会計 was left alone, as a tab of its own).
+// Stopped: no link to rental; 会計 and 印刷 close up.
 async function expectRentalGone(page: Page) {
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '印刷', 'Bot', '設定']);
   await expect(page.getByTestId('nav-rental')).toHaveCount(0);
-  const back = page.url();
-  await page.getByTestId('nav-group-ops').click();
-  await expect(page.getByTestId('nav-sub').getByRole('link')).toHaveText(['会計', '印刷']);
-  await expect(page.getByTestId('nav-rental')).toHaveCount(0);
-  await page.goto(back);
 }
 
 test('stopping asks once with what is out, takes the tab away, and starting again brings it back', async ({ page }) => {

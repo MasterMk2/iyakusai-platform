@@ -134,13 +134,11 @@ async function open(
 test('a writer opens the tab, sees the posts newest first with their state, and each opens in the editor', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page);
-  // The last link of the row under the tabs (連絡's modules, 2026-11-29), marked while the site is shown; 連絡 is
-  // marked too.
+  // A tab after 掲示板 (2026-12-05), marked while the site is shown.
   const tab = page.getByTestId('nav-site');
   await expect(tab).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#nav-menu-contact a').last()).toHaveAttribute('data-testid', 'nav-site');
-  await expect(page.getByTestId('nav-sub').getByTestId('nav-site')).toBeVisible();
-  await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
+  await expect(page.locator('.global-nav li:has([data-testid="nav-board"]) + li a')).toHaveAttribute('data-testid', 'nav-site');
+  await expect(tab).toBeVisible();
   const rows = page.getByTestId('site-post');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('合成の新しい記事');
@@ -312,25 +310,22 @@ test('a member who may not write has no tab, and the address explains why it is 
   await expect(page.getByTestId('nav-site')).toHaveCount(0);
   await expect(page.getByTestId('site-absent')).toContainText('あなたには書く権限がありません');
   expect(calls).not.toContain('GET /site-editor/api/pages');
-  // A group's modules show in the row under the tabs while one of them is shown: 連絡's row, seen from its first
-  // module, has no link to the site either.
-  await page.getByTestId('nav-group-contact').click();
+  // Nor from another screen: seen from 公式LINE, there is no link to the site either.
+  await page.getByTestId('nav-line').click();
   await expect(page).toHaveURL(/#\/line$/);
-  await expect(page.getByTestId('nav-sub')).toBeVisible();
   await expect(page.getByTestId('nav-site')).toHaveCount(0);
 });
 
 for (const width of [375, 320]) {
-  test(`on a phone ${width}px wide the link fits in the row under the tabs, a long title wraps, and nothing scrolls sideways`, async ({ page }) => {
+  test(`on a phone ${width}px wide the tab is brought into view, a long title wraps, and nothing scrolls sideways`, async ({ page }) => {
     await page.setViewportSize({ width, height: 812 });
     await open(page);
     await expect(page.getByTestId('site-post')).toHaveCount(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // The site is shown, so 連絡 is marked and its modules are the row under the tabs: the site's link is the last.
-    await expect(page.locator('.nav-group[data-group="contact"]')).toHaveClass(/is-current/);
-    await expect(page.getByTestId('nav-sub').locator('a').last()).toHaveAttribute('data-testid', 'nav-site');
-    const tab = await page.getByTestId('nav-site').boundingBox();
-    expect(tab!.x + tab!.width).toBeLessThanOrEqual(width);
+    // The site is shown, and the row of tabs (which scrolls sideways on a phone, 2026-12-05) has brought its tab into
+    // view.
+    await expect(page.getByTestId('nav-site')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('nav-site')).toBeInViewport({ ratio: 1 });
     expect((await page.getByTestId('site-new').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     // Deleting a draft and opening the deleted posts keep the buttons in reach and nothing sideways.
     expect((await page.getByTestId('site-post-delete').boundingBox())!.height).toBeGreaterThanOrEqual(36);

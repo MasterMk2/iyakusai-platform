@@ -12,6 +12,7 @@ import {
   type SiteEditorScopeRule,
 } from '../../shared/site-editor.js';
 import { DomainError, type User } from '../domain/types.js';
+import { SITE_EDITOR_CSP } from '../http/csp.js';
 import { signedBytesHeaders } from '../tasks/signing.js';
 import { effectiveAccess, type SiteEditorAccessStore } from './access.js';
 import type { SiteEditorConfig } from './config.js';
@@ -36,6 +37,11 @@ import { canEditAnything, candidateScopes, kindInList, kindOfNew, ruleRights, sc
 // Editions (2026-12-04, WebGenEngine's editions.md): every path above may also be under /e/<id>, the same path of one
 // edition of the site (next year's beside this year's), signed with it; the rights are the same in every edition.
 // GET /site-editor/api/editions lists them for the tab.
+// Managing the editions (2026-12-05, 来年のWebサイト「システム内で完結」v1 §3, §4.1): making one, its settings, theme and
+// data types, taking one off, switching and taking a switch back, and the design (fonts) of an edition, for access
+// administrators only. Their writes run on to the end on the editor's server when the app stops waiting (§3.7), so the
+// app waits longer for them (300 s), and the tab reads the list again when no answer comes. The look of a switch and
+// publishing the design (or taking it back) are waited for as long.
 
 export interface SiteEditorRuntime {
   config: SiteEditorConfig;
@@ -43,6 +49,8 @@ export interface SiteEditorRuntime {
   access?: SiteEditorAccessStore | null;
   /** Test seam: replaces the global fetch. */
   fetch?: typeof fetch;
+  /** Test seam: replaces SITE_EDITOR_TIMEOUTS. */
+  timeouts?: { normal: number; slow: number };
 }
 
 export interface SiteEditorViewer {
@@ -75,7 +83,9 @@ const FILE = '(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.(?:html
 const P = SITE_EDITOR_PREFIX;
 // The first match wins: the editor's pages before the files. Every path needs the writing right; `need` adds the
 // publishing right, or being an access administrator. A path with a page's id (`page`) needs them in the page's kind.
-const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'publish' | 'manage'; page?: true }[] = [
+// `slow`: a write the editor's server runs on to the end however long it takes (§3.7), the look of a switch, and the
+// design's publishing (every page written again); waited for longer.
+const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'publish' | 'manage'; page?: true; slow?: true }[] = [
   { method: 'GET', pattern: new RegExp(`^${P}${E}/editor/(?:index\\.html|posts\\.html)?$`), kind: 'page' },
   { method: 'GET', pattern: new RegExp(`^${P}${E}/(?:editor|source)/${FILE}$`), kind: 'file' },
   // The pictures of the pages, for the editor's preview (WebGenEngine's blog.md): images only, never SVG.
@@ -91,6 +101,19 @@ const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'pub
   // The editions (WebGenEngine's editions.md §6): which there are, for the tab to choose one. The editor's server's, never
   // an edition's (no /e/<id>); 404 from a server without them.
   { method: 'GET', pattern: new RegExp(`^${P}/api/editions$`), kind: 'api' },
+  // Managing them (システム内で完結 v1 §3): making one; its settings, theme and data types; taking one being prepared
+  // off; the look of a switch, the switch and taking the last one back. The editor's server's, never an edition's.
+  { method: 'POST', pattern: new RegExp(`^${P}/api/editions$`), kind: 'api', need: 'manage', slow: true },
+  { method: 'POST', pattern: new RegExp(`^${P}/api/editions/undo-switch$`), kind: 'api', need: 'manage', slow: true },
+  { method: 'GET', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/(?:settings|theme|types)$`), kind: 'api', need: 'manage' },
+  { method: 'POST', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/(?:settings|theme|types|remove|switch)$`), kind: 'api', need: 'manage', slow: true },
+  // The look of a switch reads both whole sites (2026-12-05: waited for as long as the switch).
+  { method: 'POST', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/switch/preview$`), kind: 'api', need: 'manage', slow: true },
+  // The site's design (its fonts; WebGenEngine's design.md §5), of an edition too: what the editor's design.html asks.
+  // Publishing it and taking it back write every published page again, as a theme does (slow).
+  { method: 'GET', pattern: new RegExp(`^${P}${E}/api/design$`), kind: 'api', need: 'manage' },
+  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/design/draft$`), kind: 'api', need: 'manage' },
+  { method: 'POST', pattern: new RegExp(`^${P}${E}/api/design/(?:publish|undo-publish)$`), kind: 'api', need: 'manage', slow: true },
 ];
 // The edition (its /e/<id>, or none), the page and what is done to it, on a path the table above let through with `page`.
 const PAGE_PATH = new RegExp(`^${P}((?:/e/${EDITION_ID})?)/api/pages/(${PAGE_ID})/([a-z-]+)`);
@@ -111,7 +134,8 @@ const TYPES = new Map([
 ]);
 // The editor's server answers these itself; anything else (a redirect, its refusal of the signature) is our fault.
 const PASSED = new Set([200, 201, 400, 404, 405, 409, 413, 415, 422, 500, 503]);
-const TIMEOUT_MS = 20_000;
+/** How long the app waits for the editor's server: most paths, and the writes that run on to the end (`slow`). */
+export const SITE_EDITOR_TIMEOUTS = { normal: 20_000, slow: 300_000 } as const;
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
@@ -119,7 +143,7 @@ const SAID = {
   unauthenticated: 'ログインが切れています。統合アプリでログインし直してから、もう一度開いてください。書いた内容はこの画面に残っています。',
   edit: 'Webサイトを編集する権限がありません。権限管理者に依頼してください。',
   publish: '公開する権限がありません。公開は、公開の権限を持つ人か権限管理者に頼んでください。書いた内容は下書きとして保存されています。',
-  manage: 'プラグインの一覧を開いて有効・無効を切り替えられるのは、権限管理者だけです。必要なときは権限管理者に頼んでください。',
+  manage: '年のサイトの管理（作る・設定・入れ替えなど）、書体のデザイン、プラグインを使えるのは、権限管理者だけです。必要なときは権限管理者に頼んでください。',
   unavailable: 'Webサイトの編集サーバーにつながりません。しばらくしてからもう一度試してください。続くときはシステム課に知らせてください。',
   notFound: 'ページが見つかりません。',
 };
@@ -182,6 +206,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
   if (!runtime) return;
   const { config } = runtime;
   const send = runtime.fetch ?? fetch;
+  const timeouts = runtime.timeouts ?? SITE_EDITOR_TIMEOUTS;
   let keyWarned = false;
 
   // ---- who may write and publish (access administrators)
@@ -267,7 +292,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
         method: 'GET',
         headers: signedBytesHeaders(config.key, { client: SITE_EDITOR_CLIENT, method: 'GET', path, body: Buffer.alloc(0), actor, now: Date.parse(deps.clock()) }),
         redirect: 'manual',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeouts.normal),
       });
       if (res.status !== 200) {
         await res.body?.cancel().catch(() => undefined);
@@ -341,7 +366,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
             headers,
             body: request.method === 'POST' ? new Uint8Array(body) : undefined,
             redirect: 'manual',
-            signal: AbortSignal.timeout(TIMEOUT_MS),
+            signal: AbortSignal.timeout(route.slow ? timeouts.slow : timeouts.normal),
           });
         } catch {
           return refuse(reply, route.kind, 502, 'unavailable', SAID.unavailable);
@@ -364,7 +389,8 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
         }
         if (bytes.length > MAX_RESPONSE_BYTES) return refuse(reply, route.kind, 502, 'unavailable', SAID.unavailable);
         const type = TYPES.get((upstream.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()) ?? 'application/octet-stream';
-        return reply.code(upstream.status).header('Content-Type', type).header('Cache-Control', 'no-store').send(bytes);
+        // The editor's own policy: the app's, with the fonts of the design screen and the preview (SITE_EDITOR_CSP).
+        return reply.code(upstream.status).header('Content-Type', type).header('Cache-Control', 'no-store').header('Content-Security-Policy', SITE_EDITOR_CSP).send(bytes);
       },
     });
   });

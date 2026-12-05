@@ -141,6 +141,15 @@ export class FileboxStore {
     return raw ? { data: Buffer.from(raw.thumb), type: raw.thumb_type } : null;
   }
 
+  /**
+   * The list's small picture of a file that has none (2026-12-05: a PDF's first page, drawn by a screen afterwards).
+   * Only where there is none, so a picture is never replaced; the version and 更新 stay as they are (it is not what a
+   * person wrote, and an open screen's save must not fail on it). False when there already was one.
+   */
+  fillThumb(id: string, thumb: { data: Buffer; type: string }): boolean {
+    return this.db.prepare('UPDATE filebox_items SET thumb=?, thumb_type=? WHERE id=? AND thumb IS NULL').run(thumb.data, thumb.type, id).changes === 1;
+  }
+
   /** Puts a file in the box: its receipt and its row together (with the list's small picture, if one came). */
   add(file: { name: string; type: ReceiptType; data: Buffer }, fields: FileboxFields | null, actor: string, now: string, thumb: { data: Buffer; type: string } | null = null, originRef: string | null = null): FileboxRow {
     const id = newId('fb');

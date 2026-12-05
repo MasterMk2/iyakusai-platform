@@ -1,13 +1,13 @@
-import { Fragment, useEffect, type MouseEvent, type ReactNode } from 'react';
-import { NAV_LAST_KEY, type NavBuiltEntry, type NavBuiltGroup, type NavBuiltItem, type NavGroupKey, type NavKey } from '../navLayout';
+import { Fragment, useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import type { NavBuiltItem, NavKey } from '../navLayout';
 import { nextTheme, storeTheme, THEME_LABELS, useTheme } from '../theme';
 import { ServerBadge } from './ServerBadge';
 
 /**
- * Common frame of every screen: the navy header and the modules (../navLayout.ts) — one row of tabs, two of them
- * groups whose modules show in a row under the tabs (2026-11-29). The rental phone screens
- * (src/rental-web/index.html, supplies.html) repeat the same header and modules in plain HTML, so moving between
- * modules looks and works the same everywhere (../docs/ui-guidelines.md).
+ * Common frame of every screen: the navy header and the modules (../navLayout.ts) — one row of tabs, one tab for
+ * every module (2026-12-05). The rental phone screens (src/rental-web/index.html, supplies.html) repeat the same
+ * header and modules in plain HTML, so moving between modules looks and works the same everywhere
+ * (../docs/ui-guidelines.md).
  */
 
 export type { NavKey } from '../navLayout';
@@ -18,7 +18,7 @@ export interface NavTarget {
   onSelect?: () => void;
 }
 
-export type NavEntry = NavBuiltEntry<NavTarget>;
+export type NavEntry = NavBuiltItem<NavTarget>;
 
 const ICONS: Record<NavKey, ReactNode> = {
   home: <path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-6h3v6h5V9.5" />,
@@ -41,14 +41,6 @@ const ICONS: Record<NavKey, ReactNode> = {
   // A printer with a sheet coming out (印刷, 2026-11-30). The rental screen draws the same path.
   print: <path d="M7 8.5V3.5h10v5M7 17H4.5a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1h15a1 1 0 0 1 1 1V16a1 1 0 0 1-1 1H17M7 13.5h10v7H7zM16.5 11h.01" />,
   settings: <path d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5" />,
-};
-
-// The two groups (2026-11-23). The rental screens draw the same paths.
-const GROUP_ICONS: Record<NavGroupKey, ReactNode> = {
-  // Two speech balloons, one behind the other (連絡).
-  contact: <path d="M4 4.5h10a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H8.5L5 16v-3H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1zM18 9h2a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-1v3l-3.5-3H11a1 1 0 0 1-1-1V16" />,
-  // A briefcase (運営).
-  ops: <path d="M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM9 8V5.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V8M3 13.5h18" />,
 };
 
 function Icon({ children }: { children: ReactNode }) {
@@ -137,96 +129,43 @@ function NavLink({ item, current }: { item: NavBuiltItem<NavTarget>; current: Na
   );
 }
 
-/** The module opened last in each group on this device (NAV_LAST_KEY). Storage that cannot be read counts as empty. */
-function lastOpened(): Partial<Record<NavGroupKey, string>> {
-  try {
-    const kept: unknown = JSON.parse(window.localStorage.getItem(NAV_LAST_KEY) ?? '{}');
-    return kept && typeof kept === 'object' ? (kept as Partial<Record<NavGroupKey, string>>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function rememberOpened(group: NavGroupKey, key: NavKey): void {
-  try {
-    window.localStorage.setItem(NAV_LAST_KEY, JSON.stringify({ ...lastOpened(), [group]: key }));
-  } catch {
-    // Private browsing or a full store: the group's tab opens its first module.
-  }
-}
-
 /**
- * A group among the tabs (連絡・運営). It is a link to the module opened last in the group (the first one until
- * then), so the module a person uses most is one press away; the group's modules then stay in the row under the
- * tabs (GlobalNav). Marked like a tab while one of its modules is shown, and pressed then it brings that row back
- * into view.
- */
-function NavGroupTab({ group, current }: { group: NavBuiltGroup<NavTarget>; current: NavKey | null }) {
-  const here = group.items.find((item) => item.key === current);
-  const last = lastOpened()[group.group];
-  // Opened last, if the person can still open it (a module can go: rental stopped, a permission taken away).
-  const goal = here ?? group.items.find((item) => item.key === last) ?? group.items[0]!;
-  const select = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    if (here) {
-      e.preventDefault();
-      window.scrollTo({ top: 0 });
-      return;
-    }
-    if (!goal.target.onSelect) return;
-    e.preventDefault();
-    goal.target.onSelect();
-  };
-  return (
-    <li className={`nav-group${here ? ' is-current' : ''}`} data-group={group.group}>
-      <a className="nav-group-link" href={goal.target.href} data-testid={`nav-group-${group.group}`} data-goal={goal.key} onClick={select}>
-        <Icon>{GROUP_ICONS[group.group]}</Icon>
-        <span>
-          {group.label}
-          <span className="sr-only">{here ? `（表示中：${here.label}）` : `（${goal.label}を開く）`}</span>
-        </span>
-      </a>
-    </li>
-  );
-}
-
-/**
- * The modules of every screen: the row of tabs, and under it the modules of the group being shown (2026-11-29).
- * Every one of them is a plain link (data-testid nav-<module>); nothing opens or closes.
+ * The modules of every screen: one row of tabs, each a plain link (data-testid nav-<module>). Where the row is wider
+ * than the screen (a phone), it scrolls sideways, and the module shown is brought into the row's view.
  */
 export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: NavKey | null }) {
-  const here = entries.find((entry): entry is NavBuiltGroup<NavTarget> => 'group' in entry && entry.items.some((item) => item.key === current)) ?? null;
-  const hereGroup = here?.group ?? null;
+  const row = useRef<HTMLUListElement>(null);
+  // Again when tabs come or go (パスワード帳 and Webサイト appear once the server says so), which moves the one shown.
+  const shown = entries.map((entry) => entry.key).join(' ');
   useEffect(() => {
-    if (hereGroup && current) rememberOpened(hereGroup, current);
-  }, [hereGroup, current]);
+    const ul = row.current;
+    const tab = ul?.querySelector<HTMLElement>('a[aria-current="page"]');
+    if (ul && tab) showInRow(ul, tab);
+  }, [current, shown]);
 
   return (
-    <>
-      <nav className="global-nav" aria-label="機能">
-        <ul>
-          {entries.map((entry) =>
-            'group' in entry ? (
-              <NavGroupTab key={entry.group} group={entry} current={current} />
-            ) : (
-              <li key={entry.key}>
-                <NavLink item={entry} current={current} />
-              </li>
-            ),
-          )}
-        </ul>
-      </nav>
-      {here && (
-        <nav className="global-subnav" aria-label={`${here.label}の機能`} data-testid="nav-sub" data-group={here.group}>
-          <ul id={`nav-menu-${here.group}`}>
-            {here.items.map((item) => (
-              <li key={item.key}>
-                <NavLink item={item} current={current} />
-              </li>
-            ))}
-          </ul>
-        </nav>
-      )}
-    </>
+    <nav className="global-nav" aria-label="機能">
+      <ul ref={row}>
+        {entries.map((entry) => (
+          <li key={entry.key}>
+            <NavLink item={entry} current={current} />
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
+}
+
+/**
+ * Scrolls the row sideways, and only the row (scrollIntoView would move the page too), so that the tab is in view
+ * with a little of its neighbour: on a phone the module shown can sit past the edge. The rental screens' nav.js
+ * does the same.
+ */
+function showInRow(ul: HTMLElement, tab: HTMLElement): void {
+  if (ul.scrollWidth <= ul.clientWidth) return;
+  const box = ul.getBoundingClientRect();
+  const at = tab.getBoundingClientRect();
+  const peek = 24;
+  if (at.left < box.left + peek) ul.scrollLeft -= box.left + peek - at.left;
+  else if (at.right > box.right - peek) ul.scrollLeft += at.right - (box.right - peek);
 }

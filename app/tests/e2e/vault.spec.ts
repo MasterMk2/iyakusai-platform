@@ -107,14 +107,11 @@ test('a member opens the tab after typing the password again, copies a password,
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page, { fresh: false });
-  // The book is in the row under the tabs (運営's modules, 2026-11-29), just before 印刷 (2026-11-30), marked while
-  // it is shown; 運営 is marked too.
+  // The book is a tab just before 印刷 (2026-12-05), marked while it is shown.
   const tab = page.getByTestId('nav-vault');
   await expect(tab).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#nav-menu-ops a').nth(-2)).toHaveAttribute('data-testid', 'nav-vault');
-  await expect(page.locator('#nav-menu-ops a').last()).toHaveAttribute('data-testid', 'nav-print');
-  await expect(page.getByTestId('nav-sub').getByTestId('nav-vault')).toBeVisible();
-  await expect(page.locator('.nav-group[data-group="ops"]')).toHaveClass(/is-current/);
+  await expect(page.locator('.global-nav li:has([data-testid="nav-vault"]) + li a')).toHaveAttribute('data-testid', 'nav-print');
+  await expect(tab).toBeVisible();
   // Past the window: the password first, and no list is asked for until it is typed.
   await expect(page.getByTestId('vault-reauth')).toBeVisible();
   expect(calls).not.toContain('GET /api/vault/entries');
@@ -206,9 +203,8 @@ test('a member on no section has no tab, and the address explains why it is empt
   await expect(page.getByTestId('nav-vault')).toHaveCount(0);
   await expect(page.getByTestId('vault-panel')).toHaveCount(0);
   await expect(page.getByText('あなたが見られるグループがありません')).toBeVisible();
-  // A group's modules show in the row under the tabs while one of them is shown: seen from 会計 (運営's tab, or 会計
-  // as a tab of its own when nothing else is left in the group), there is no link to the book either.
-  await page.getByTestId('nav-group-ops').or(page.getByTestId('nav-books')).first().click();
+  // Nor from another screen: seen from 会計, there is no link to the book either.
+  await page.getByTestId('nav-books').click();
   await expect(page).toHaveURL(/#\/books$/);
   await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('nav-vault')).toHaveCount(0);
@@ -311,13 +307,9 @@ for (const width of [375, 320]) {
     await expect(page.getByTestId('vault-entry')).toHaveCount(1);
     expect((await page.getByTestId('vault-copy').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // The book is shown, so 運営 is marked and its modules are the row under the tabs: the book's link, then 印刷.
-    await expect(page.locator('.nav-group[data-group="ops"]')).toHaveClass(/is-current/);
-    await expect(page.getByTestId('nav-sub').locator('a').nth(-2)).toHaveAttribute('data-testid', 'nav-vault');
-    await expect(page.getByTestId('nav-sub').locator('a').last()).toHaveAttribute('data-testid', 'nav-print');
-    const print = await page.getByTestId('nav-print').boundingBox();
-    expect(print!.x + print!.width).toBeLessThanOrEqual(width);
-    const tab = await page.getByTestId('nav-vault').boundingBox();
-    expect(tab!.x + tab!.width).toBeLessThanOrEqual(width);
+    // The book is shown, and the row of tabs (which scrolls sideways on a phone, 2026-12-05) has brought its tab into
+    // view.
+    await expect(page.getByTestId('nav-vault')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('nav-vault')).toBeInViewport({ ratio: 1 });
   });
 }

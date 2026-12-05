@@ -255,11 +255,9 @@ input[type='checkbox'], input[type='radio'] { width: 20px; height: 20px; min-hei
 input[type='checkbox']:disabled, input[type='radio']:disabled { cursor: not-allowed; }
 :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus); }
 /* --tabs-h: what the row of tabs keeps at the top of the screen while the page scrolls. What sticks below it (the
-   lists, the settings' own list) takes its place from this, not from a number of its own.
-   --sub-h: the row under the tabs, where a group's module is shown (it scrolls away): a screen under it is that much
-   lower, so its least height leaves the row out and a short screen does not scroll. */
+   lists, the settings' own list) takes its place from this, not from a number of its own. The row is one line on
+   every width (2026-12-05): 53px, and 61px where the labels sit under their icons (900px and narrower). */
 :root { --tabs-h: 53px; }
-.global-subnav ~ * { --sub-h: 45px; }
 html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .hint { color: var(--muted); font-size: 14px; margin: 4px 0; }
 .empty { color: var(--muted); padding: 8px 0; }
@@ -438,23 +436,28 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .theme-dot-dark { background: #0e151d; }
 .theme-dot-system { background: linear-gradient(135deg, #f3f6fa 50%, #0e151d 50%); }
 .global-nav { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
-.global-nav > ul { list-style: none; margin: 0; padding: 4px 8px 0; display: flex; flex-wrap: wrap; gap: 2px; }
+/* The row of tabs (2026-12-05): one tab for every module, on one line at every width. Thirteen tabs need about
+   1400px as drawn here, so narrower screens close the gaps (1499px and narrower), then drop the icons (1279px and
+   narrower: about 860px), then put the label under its icon and let the row scroll sideways (900px and narrower,
+   below). The row never wraps: a second line would slide under what sticks at --tabs-h. Should a font run wider than
+   measured, the row scrolls instead. */
+.global-nav > ul { list-style: none; margin: 0; padding: 4px 8px 0; display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
 .global-nav > ul > li { flex: 0 0 auto; }
-/* A tab, and a group's tab drawn as one (連絡・運営: a link to the module opened last in the group). */
 .global-nav > ul > li > a {
   display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 48px; padding: 0 14px; color: var(--muted);
-  font-weight: 700; text-decoration: none; border-bottom: 3px solid transparent;
+  font-weight: 700; text-decoration: none; white-space: nowrap; border-bottom: 3px solid transparent;
 }
 .global-nav > ul > li > a:hover { color: var(--navy); background: var(--hover); }
-.global-nav > ul > li > a[aria-current='page'], .global-nav .nav-group.is-current > .nav-group-link { color: var(--navy); border-bottom-color: var(--blue); }
+.global-nav > ul > li > a[aria-current='page'] { color: var(--navy); border-bottom-color: var(--blue); }
+/* Inside the row's edge: the row scrolls, so it clips what is drawn outside it. */
+.global-nav > ul > li > a:focus-visible { outline-offset: -3px; box-shadow: inset 0 0 0 5px var(--focus); }
 .nav-icon { flex: 0 0 auto; }
-/* The second row (2026-11-29): the modules of the group being shown, under the tabs. It scrolls away with the page
-   while the tabs stay, so a phone keeps its height for the list or the conversation. */
-.global-subnav { background: var(--surface-sunken); border-bottom: 1px solid var(--line); }
-.global-subnav > ul { list-style: none; max-width: 1680px; margin: 0 auto; padding: 0 12px; display: flex; gap: 2px; }
-.global-subnav a { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; color: var(--muted); font-weight: 700; text-decoration: none; border-bottom: 3px solid transparent; white-space: nowrap; }
-.global-subnav a:hover { color: var(--navy); background: var(--hover); }
-.global-subnav a[aria-current='page'] { color: var(--navy); background: var(--surface); border-bottom-color: var(--blue); }
+@media (max-width: 1499px) {
+  .global-nav > ul > li > a { gap: 5px; padding: 0 8px; }
+}
+@media (min-width: 901px) and (max-width: 1279px) {
+  .global-nav .nav-icon { display: none; }
+}
 .banner { margin: 0; padding: 10px 16px; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-left: 4px solid var(--blue); background: var(--info-bg); }
 .banner-warning { background: var(--amber-bg); color: var(--amber); border-left-color: var(--amber-line); }
 .banner-error { background: var(--red-bg); color: var(--red); border-left-color: var(--red); }
@@ -781,7 +784,7 @@ button.small, .button.small { min-height: 32px; padding: 4px 12px; }
 .status-reloading button { min-height: 28px; padding: 2px 8px; }
 
 /* Three panes (inbox) and two panes (tasks). The list scrolls on its own and stays while the detail scrolls. */
-.layout { display: grid; gap: 0; max-width: 1680px; margin: 0 auto; min-height: calc(100dvh - 60px - var(--tabs-h) - var(--sub-h, 0px)); }
+.layout { display: grid; gap: 0; max-width: 1680px; margin: 0 auto; min-height: calc(100dvh - 60px - var(--tabs-h)); }
 .layout > * { min-width: 0; }
 .inbox-layout { grid-template-columns: 220px minmax(360px, 480px) minmax(0, 1fr); }
 .tasks-layout { grid-template-columns: minmax(440px, 1.05fr) minmax(0, 1fr); }
@@ -795,7 +798,7 @@ button.small, .button.small { min-height: 32px; padding: 4px 12px; }
 .sidebar { background: var(--surface-sunken); border-right: 1px solid var(--line); padding: 16px 8px; }
 @media (min-width: 901px) {
   .sidebar, .list-pane { position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100dvh - var(--tabs-h)); overflow: auto; }
-  .detail-pane { min-height: calc(100dvh - 60px - var(--tabs-h) - var(--sub-h, 0px)); }
+  .detail-pane { min-height: calc(100dvh - 60px - var(--tabs-h)); }
 }
 .sidebar-title { font-size: 14px; color: var(--muted); margin: 0 8px 8px; font-weight: 700; }
 .mailbox-list { list-style: none; padding: 0; margin: 0; }
@@ -1341,14 +1344,6 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .masthead-tools { gap: 4px; }
   .masthead button.theme-toggle { width: 44px; justify-content: center; padding: 0; }
   .theme-toggle-label { display: none; }
-  .global-nav > ul { padding: 4px 0 0; gap: 0; flex-wrap: nowrap; }
-  .global-nav > ul > li { flex: 1 1 0; min-width: 0; }
-  .global-nav > ul > li > a { width: 100%; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: 6px 2px 3px; font-size: 14px; line-height: 1.3; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; text-align: center; }
-  .global-subnav > ul { padding: 0; gap: 0; }
-  .global-subnav > ul > li { flex: 1 1 0; min-width: 0; }
-  .global-subnav a { width: 100%; justify-content: center; min-height: 48px; padding: 0 2px; font-size: 14px; line-height: 1.3; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; text-align: center; }
-  .global-subnav .nav-icon { display: none; }
-  .global-subnav ~ * { --sub-h: 49px; }
   .list-pane { padding: 12px; }
   .row-open { padding: 10px 8px; }
   .row > .status-buttons { padding: 0 8px 10px; }
@@ -1400,7 +1395,14 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 }
 @media (max-width: 600px) {
   .masthead { padding-inline: 12px; }
-  .global-nav > ul { padding-inline: 0; }
+}
+/* 900px and narrower (phones, a tablet held upright, a narrow window): the label under its icon at 14px, each tab as
+   wide as its longest part (a label breaks only at its set break), and the row scrolls sideways. The tab shown is
+   brought into view (AppShell.tsx, showInRow); the tab cut at the edge tells that the row goes on. */
+@media (max-width: 900px) {
+  :root { --tabs-h: 61px; }
+  .global-nav > ul { padding: 4px 0 0; gap: 0; }
+  .global-nav > ul > li > a { flex-direction: column; justify-content: center; gap: 2px; min-width: 56px; min-height: 56px; padding: 6px 6px 3px; font-size: 14px; line-height: 1.3; white-space: normal; word-break: keep-all; text-align: center; }
 }
 
 /* Sending from the committee mailbox (2026-10-26): reply / new mail, check, then send once. */
@@ -1602,12 +1604,6 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 }
 .contact-multi-item { display: grid; gap: 2px; }
 .contact-form .edit-field .field-error, .contact-multi-item .field-error { margin: 0; }
-
-/* Seven tabs (2026-11-23, two of them menus) on a 320px phone are 45px each: without the side padding a
-   three-letter label (ホーム・タスク・メール) stays on one line at 14px. */
-@media (max-width: 340px) {
-  .global-nav > ul > li > a { padding-left: 0; padding-right: 0; }
-}
 
 /* Decision register (2026-11-03): the list beside the decision; one pane on a phone. Status words always show next to their colour. */
 .decisions-layout { grid-template-columns: minmax(340px, 0.9fr) minmax(0, 1fr); align-items: start; }

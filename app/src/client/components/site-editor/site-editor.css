@@ -163,3 +163,86 @@
     justify-content: flex-start;
   }
 }
+
+/* 年のサイトの管理 (2026-12-05): the years' sites, one row each (its name, state, id, address and days, then its
+   buttons); what a button opens is under its row, as the kinds' choosers above. Forms are one column, the label above
+   the field. */
+.site-manage { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
+.site-manage h3 { margin: 0 0 4px; }
+.site-manage-details { margin: 4px 0 0; padding-left: 1.4em; flex-basis: 100%; }
+.site-manage-details li { overflow-wrap: anywhere; }
+.site-edition-list { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.site-edition { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.site-edition-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.site-edition-name { font-weight: 700; overflow-wrap: anywhere; }
+.chip.site-edition-state { padding: 0 7px; border: 1px solid var(--field); background: var(--neutral-bg); color: var(--ink); }
+.chip.site-edition-live { background: var(--green-bg); color: var(--green); border-color: var(--green-line); }
+.chip.site-edition-preparing { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); }
+.site-edition-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: 14px; flex-basis: 100%; min-width: 0; }
+.site-edition-meta a { overflow-wrap: anywhere; }
+.site-edition-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.site-edition-actions button, .site-edition-actions .button { min-height: 36px; }
+/* 外す・消す: red text, over the secondary button's colour (the same weight of selector, loaded in either order). */
+.site-manage button.site-manage-remove { color: var(--red); }
+.site-edition-panel { margin: 8px 0 4px; padding: 4px 0 8px 12px; border-left: 3px solid var(--line); min-width: 0; }
+.site-last-switch { margin-top: 10px; }
+.site-last-switch p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.site-manage-create { margin-top: 10px; }
+
+.site-form { display: grid; gap: 10px; max-width: 760px; min-width: 0; }
+.site-form h4 { margin: 0; font-size: 16px; }
+.site-form h5 { margin: 4px 0 0; font-size: 15px; }
+.site-form p { margin: 0; overflow-wrap: anywhere; }
+.site-form-group { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.site-form-group > legend:not(.sr-only) { padding: 0; margin-bottom: 4px; font-weight: 700; }
+.site-field { display: grid; gap: 4px; min-width: 0; max-width: 32em; font-size: 14px; }
+.site-field input, .site-field select, .site-field textarea { width: 100%; }
+.site-field-note { color: var(--muted); font-weight: 400; }
+.site-field-error { color: var(--red); font-size: 14px; }
+.site-check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: 14px; }
+.site-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.site-confirm p { margin: 0; flex-basis: 100%; }
+
+/* テーマ: the groups one under another; in each, the fields in as many columns as fit. */
+.site-theme-group { margin: 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); min-width: 0; }
+.site-theme-group > legend { padding: 0; font-weight: 700; }
+.site-theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15em), 1fr)); gap: 8px 16px; margin-top: 6px; }
+.site-theme-input { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.site-theme-input input:not([type='color']) { flex: 1 1 auto; min-width: 0; font-variant-numeric: tabular-nums; }
+.site-theme-input input[type='color'] { flex: none; width: 44px; height: 40px; padding: 2px; }
+
+/* データの型: a type's fields one per row (their parts side by side as they fit), its list's look below. */
+.site-type { display: grid; gap: 10px; min-width: 0; }
+.site-type-head { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.site-type-code { display: inline-flex; align-items: center; min-height: 40px; font-size: 14px; }
+.site-type-group { margin: 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); min-width: 0; display: grid; gap: 8px; }
+.site-type-group > legend { padding: 0; font-weight: 700; }
+.site-type-group > button { justify-self: start; }
+.site-type-fields { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; }
+.site-type-field { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+.site-type-field > .site-field { flex: 1 1 10em; }
+.site-type-field > .site-type-wide { flex-basis: 100%; max-width: none; }
+.site-type-field-actions { display: flex; gap: 4px; }
+.site-type-field-actions button { min-height: 36px; min-width: 40px; }
+.site-type-sort { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.site-type-sort select { width: auto; }
+.chip.site-type-chip button { min-height: 28px; padding: 0 4px; }
+.site-type-card { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14em), 1fr)); gap: 8px 16px; }
+.site-type-card-title { grid-column: 1 / -1; font-size: 14px; color: var(--muted); }
+.site-type-card > .site-field:has(.site-access-chips) { grid-column: 1 / -1; max-width: none; }
+
+/* 入れ替え: the look's parts one under another; a file or a post on a row with its choice. */
+.site-switch-look { display: grid; gap: 10px; min-width: 0; }
+.site-switch-part { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); min-width: 0; }
+.site-switch-list { list-style: none; margin: 0; padding: 0; }
+.site-switch-file { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.site-switch-path { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+.site-switch-note { color: var(--muted); font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
+.site-switch-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.site-switch-choices .status-option input[type='radio'] { width: 18px; height: 18px; margin: 0; }
+.site-switch-add { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.site-switch-add .site-field { flex: 1 1 16em; }
+@media (max-width: 560px) {
+  .site-edition-panel { padding-left: 8px; }
+  .site-switch-file { align-items: flex-start; }
+}

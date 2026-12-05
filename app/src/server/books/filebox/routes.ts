@@ -148,13 +148,19 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     version: row.version,
   });
 
+  // The file itself: once attached it is the books' (会計を見る).
+  const mayOpenFile = (user: User, row: FileboxRow) => ctx.can(user, 'accounting.view') || (row.created_by === user.id && row.owner_kind === 'box');
+  // The small picture of a PDF that has none (2026-12-05), drawn by the screen of someone who may open the file and
+  // may write in the box (証憑を入れる or 会計の確定). Only those screens draw it: a viewer's phone does not fetch every PDF.
+  const mayFillThumb = (user: User, row: FileboxRow) => row.file_type === 'application/pdf' && row.thumb_type === null && mayOpenFile(user, row) && (ctx.can(user, 'accounting.filebox') || confirms(user));
+
   const view = (row: FileboxRow, user: User): FileboxItemView => ({
     ...itemFields(row),
     canEdit: mayEdit(user, row),
     canIgnore: row.state === 'open' ? mayEdit(user, row) : row.state === 'ignored' ? confirms(user) || row.created_by === user.id : false,
     canAttach: confirms(user) && row.state === 'open',
-    // The file itself: once attached it is the books' (会計を見る).
-    canOpenFile: ctx.can(user, 'accounting.view') || (row.created_by === user.id && row.owner_kind === 'box'),
+    canOpenFile: mayOpenFile(user, row),
+    canFillThumb: mayFillThumb(user, row),
   });
 
   /** A file this member may see (another member's file is 404 without 会計を見る). */
@@ -229,6 +235,32 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
       const row = refusing(() => files.add({ name: receiptName(file.name, type), type, data: file.data }, null, user.id, deps.clock(), thumb));
       ctx.changed();
       return reply.code(201).send({ item: view(row, user) });
+    });
+
+    // The small picture of a PDF put in before the screens drew one (2026-12-05), or by the import API: filled in
+    // once, where there is none, by a screen that drew the first page. Not a change of what the file is: no history,
+    // no version, nothing for the master sheet. Another screen that filled it first wins ({ filled: false }).
+    scope.put('/api/books/filebox/:fileboxId/thumb', { bodyLimit: FILEBOX_LIMITS.thumbBytes + 64 * 1024 }, async (request) => {
+      const user = viewer(request);
+      const { fileboxId } = deps.parse(fileboxParams, request.params);
+      const row = rowOr404(fileboxId, user);
+      if (!mayOpenFile(user, row) || !(ctx.can(user, 'accounting.filebox') || confirms(user))) throw new DomainError('forbidden', '一覧用の小さい画像を付けられるのは、このファイルを開けて「証憑を入れる」か「会計の確定」の権限がある人です。');
+      if (row.file_type !== 'application/pdf') throw new DomainError('validation', '一覧用の小さい画像をあとから付けられるのは PDF だけです。');
+      if (!request.isMultipart()) throw new DomainError('validation', 'multipart/form-data の形式で送ってください。');
+      let data: Buffer | null = null;
+      try {
+        for await (const part of request.parts()) {
+          if (part.type !== 'file') continue;
+          if (part.fieldname === 'thumb' && !data) data = await part.toBuffer();
+          else await part.toBuffer();
+        }
+      } catch {
+        throw new DomainError('validation', '一覧用の小さい画像が読み取れませんでした。', { field: 'thumb' });
+      }
+      const type = data && data.length > 0 ? sniffReceiptType(data) : null;
+      if (!data || !type || type === 'application/pdf' || data.length > FILEBOX_LIMITS.thumbBytes) throw new DomainError('validation', '一覧用の小さい画像が読み取れませんでした。', { field: 'thumb' });
+      const filled = files.fillThumb(fileboxId, { data, type });
+      return { filled, item: view(files.item(fileboxId)!, user) };
     });
   });
 
