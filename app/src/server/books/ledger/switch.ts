@@ -3,7 +3,7 @@ import { ACCOUNT_ID, BOOKS_LIMITS, BooksValidationError, fiscalYearOf, isCalenda
 import { LEDGER_LIMITS, validateItemInput, validateTxInput, type ItemInput, type Tx, type TxInput } from '../../../shared/books-ledger.js';
 import type { ConversionBlocker, ConversionPreview, OldJournal, StoredDecisions } from '../../../shared/books-conversion.js';
 import type { PaymentsStore } from '../../payments/store.js';
-import { claimsSwitchStep } from '../claims/switch-step.js';
+import { claimsSwitchStep, planClaimsMove } from '../claims/switch-step.js';
 import type { BooksStore } from '../store.js';
 import { conversionSourceOf } from './convert-source.js';
 import {
@@ -19,6 +19,7 @@ import {
 } from './convert.js';
 import { setBookVersion } from './mode.js';
 import { paymentsLinksStep } from './payments-links.js';
+import { moveJournalReceipts, moveReceiptsBack, receiptsMoveNote, receiptsRevertBlockers } from './receipts-move.js';
 import { moneyBalance } from './read.js';
 import { LedgerRefused } from './refusals.js';
 import { bookVersion, LedgerStore } from './store.js';
@@ -180,6 +181,12 @@ export const BOOKS_REVERT_CHECKS: readonly RevertCheck[] = [
 
 
 
+/** For the preview's note: the claims A-3's step will pay back (their journals' receipts go to that payment). */
+function paidClaimsOf(books: BooksStore, steps: readonly SwitchStep[]): Set<string> {
+  if (!steps.some((s) => s.key === claimsSwitchStep.key)) return new Set();
+  return new Set(planClaimsMove(books).moves.flatMap((m) => (m.payment ? [m.claim.id] : [])));
+}
+
 function countRows(books: BooksStore, sql: string): number {
   return Number((books.db.prepare(sql).get() as { n: number }).n);
 }
@@ -260,7 +267,8 @@ export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[
     switchedAt: books.meta('ledger.switchedAt'),
     planHash: hashOf(plan, source.claimJournals),
     summary,
-    notes: source.notes,
+    // The receipts that move with their journals (receipts-move.ts): a note, outside the plan and its hash.
+    notes: [...source.notes, ...[receiptsMoveNote(books, plan, paidClaimsOf(books, steps))].filter((n): n is string => n !== null)],
     blockers,
     plan,
     journals,
@@ -408,6 +416,8 @@ export interface SwitchResult {
   txs: number;
   items: number;
   openings: number;
+  /** The journals' receipts moved to their transactions, and the journals that kept theirs (receipts-move.ts). */
+  receipts: { moved: number; kept: string[] };
   steps: string[];
   switchedAt: string;
 }
@@ -443,11 +453,12 @@ export function switchToLedger(
     const w = { actor: args.actor, now: args.now, migrating: true as const };
     const itemIds = writePlan(ledger, preview.plan, w);
     for (const step of steps) step.run({ books, ledger, opts: w, plan: preview.plan, payments });
-    const problems = checkWritten(books, ledger, preview.plan, itemIds);
+    const receipts = moveJournalReceipts(books, ledger, preview.plan, w);
+    const problems = [...checkWritten(books, ledger, preview.plan, itemIds), ...receipts.problems];
     if (problems.length > 0) throw new ConversionCheckFailed(problems);
     setBookVersion(books, '2', args.reason, { actor: args.actor, now: args.now });
-    books.addHistory('conversion', 'books', args.actor, args.now, 'conversion_switched', { txs: preview.plan.txs.length, items: preview.plan.items.length, planHash: args.planHash });
-    return { txs: preview.plan.txs.length, items: preview.plan.items.length, openings: preview.plan.openings.length, steps: steps.map((s) => s.key), switchedAt: args.now };
+    books.addHistory('conversion', 'books', args.actor, args.now, 'conversion_switched', { txs: preview.plan.txs.length, items: preview.plan.items.length, planHash: args.planHash, receiptsMoved: receipts.moved, receiptsKept: receipts.kept.length });
+    return { txs: preview.plan.txs.length, items: preview.plan.items.length, openings: preview.plan.openings.length, receipts: { moved: receipts.moved, kept: receipts.kept }, steps: steps.map((s) => s.key), switchedAt: args.now };
   });
 }
 
@@ -460,14 +471,16 @@ export function revertSwitch(books: BooksStore, args: { reason: string; actor: s
   return ledger.run(() => {
     if (bookVersion(books) !== '2') throw new LedgerRefused('not_switched');
     const since = books.meta('ledger.switchedAt') ?? '';
-    const held = checks.flatMap((c) => c.blockers(books, since));
+    const held = [...checks.flatMap((c) => c.blockers(books, since)), ...receiptsRevertBlockers(books, ledger)];
     if (held.length > 0) throw new RevertRefused(held);
+    // The transactions' receipts back to their journals before the transactions go (receipts-move.ts).
+    const receiptsBack = moveReceiptsBack(books, ledger);
     setBookVersion(books, '1', args.reason, { actor: args.actor, now: args.now });
     const removed = ledgerRowCount(books);
     for (const t of ['ledger_line_links', 'ledger_tx', 'ledger_items', 'ledger_openings']) books.db.prepare(`DELETE FROM ${t}`).run();
     books.setMeta('ledger.switchedAt', null);
     ledger.addRevision('conversion', 'books', args.actor, args.now, 'reverted', args.reason, { rows: removed }, null);
-    books.addHistory('conversion', 'books', args.actor, args.now, 'conversion_reverted', { rows: removed });
+    books.addHistory('conversion', 'books', args.actor, args.now, 'conversion_reverted', { rows: removed, receiptsBack });
     books.bumpRevision();
     return { removed };
   });

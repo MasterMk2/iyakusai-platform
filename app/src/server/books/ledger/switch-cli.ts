@@ -67,6 +67,7 @@ try {
     const [planHash, actor, ...why] = rest;
     const r = switchToLedger(books, { planHash: planHash!, actor: actor!, reason: why.join(' '), now, payments });
     console.log(`切り替えました（${r.switchedAt}）。取引 ${r.txs} 件・一覧の項目 ${r.items} 件・口座の起点 ${r.openings} 件・ほかの手順 ${r.steps.join('・') || 'なし'}。`);
+    console.log(`領収書: ${r.receipts.moved} 枚を取引へ移しました${r.receipts.kept.length ? `（古い仕訳に残したもの: ${r.receipts.kept.join('・')}）` : ''}。`);
   } else if (command === 'revert' && rest.length >= 2) {
     const [actor, ...why] = rest;
     const r = revertSwitch(books, { actor: actor!, reason: why.join(' '), now });
