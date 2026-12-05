@@ -39,6 +39,7 @@ export function AccountingView({
   onYear,
   currentYear,
   title = '会計（入金の確認）',
+  onChanged,
 }: {
   me: PaymentsMe;
   onBack?: () => void;
@@ -46,6 +47,8 @@ export function AccountingView({
   onYear?: (year: number) => void;
   currentYear?: number;
   title?: string;
+  /** After a change here (会計 tab): the counts that follow from it are read again (入金から記帳's 記帳待ち). */
+  onChanged?: () => void;
 }) {
   const [ownYear, setOwnYear] = useState<number | null>(null);
   const year = tabYear ?? ownYear;
@@ -66,7 +69,10 @@ export function AccountingView({
   );
   const overview = useLoader(load);
   const data = overview.data;
-  const reload = () => setRefresh((n) => n + 1);
+  const reload = () => {
+    setRefresh((n) => n + 1);
+    onChanged?.();
+  };
   const shownYear = year ?? data?.fiscalYear ?? THIS_YEAR;
   const open = (next: Pane) => {
     setNotice(null);

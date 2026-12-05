@@ -115,11 +115,11 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
       p.payments && (
         <>
           <DepositsFlow current="payments" sections={p.sections} summary={p.summary} onSection={p.onSection} />
-          <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" />
+          <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" onChanged={p.onChanged} />
         </>
       ),
   },
-  { key: 'deposits', label: '入金から記帳', mode: 'journals', group: 'work', description: '入金確認で確定した入金を、帳簿に入れます。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsJournalsSection me={p.me} onChanged={p.onChanged} /></> },
+  { key: 'deposits', label: '入金から記帳', mode: 'journals', group: 'work', description: '入金確認で確定した入金を、帳簿に入れます。', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsJournalsSection me={p.me} onChanged={p.onChanged} /></> },
   { key: 'deposits', label: '入金から記帳', mode: 'ledger', group: 'work', description: '入金確認で確定した入金を、帳簿に入れます。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に入れる入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsLedgerSection me={p.me} onChanged={p.onChanged} /></> },
   { key: 'reports', label: '残高と予算', mode: 'journals', group: 'books', description: '口座ごとの残高と、科目ごとの予算と実績を見ます。', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
   { key: 'reports', label: '残高と予算', mode: 'ledger', group: 'books', description: '口座の残高、予算と実績、未収と未払を見ます。', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
@@ -139,7 +139,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
       </>
     ),
   },
-  { key: 'conversion', label: '単式への切り替え', mode: 'journals', feature: 'ledger-switch', group: 'admin', description: '帳簿を単式に切り替える前に、今の仕訳がどう移るかを下見し、合わない仕訳の扱いを決めます（切り替えまでの画面）。', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
+  { key: 'conversion', label: '単式への切り替えの下見', mode: 'journals', feature: 'ledger-switch', group: 'admin', description: '帳簿を単式に切り替える前に、今の仕訳がどう移るかを下見し、合わない仕訳の扱いを決めます（切り替えまでの画面）。', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
 ];
 
 export function parseBooksSection(value: string | undefined): BooksSection | null {
