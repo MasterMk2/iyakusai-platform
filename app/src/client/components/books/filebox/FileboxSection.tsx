@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { BOOKS_LIMITS, yen, type AccountView, type BooksMe, type BooksSettings, type BooksHistoryView, type JournalView } from '../../../../shared/books';
 import {
   FILEBOX_KIND_LABELS,
@@ -20,6 +20,7 @@ import { LoadStatus } from '../../LoadStatus';
 import { failureOf, History, parseYen } from '../common';
 import { EntryForm } from '../EntryForm';
 import { canShowPdfInPage, PdfPreview } from './PdfPreview';
+import { pdfThumbnail } from './pdfThumb';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる). The list: the states as tabs with their counts, the files as
 // a grid of pictures (No., the state, the day, amount and partner). A file opened: its picture on the left, what it is
@@ -45,8 +46,18 @@ function summaryOf(item: FileboxItemView): string {
   return parts.length > 0 ? parts.join('・') : '日付・金額は未入力';
 }
 
-function Thumb({ item, large = false }: { item: FileboxItemView; large?: boolean }) {
+function Thumb({ item, large = false, drawn }: { item: FileboxItemView; large?: boolean; drawn?: string }) {
   if (isPdf(item)) {
+    // The list: the first page when there is a picture of it (drawn just now on this screen, or kept), marked PDF.
+    const picture = large ? null : (drawn ?? item.thumbUrl);
+    if (picture) {
+      return (
+        <>
+          <img src={picture} alt="" loading="lazy" />
+          <span className="filebox-pdf-tag">PDF</span>
+        </>
+      );
+    }
     return (
       <span className={`filebox-pdf ${large ? 'large' : ''}`} aria-hidden={!large}>
         <span className="filebox-pdf-mark">PDF</span>
@@ -70,11 +81,12 @@ function PdfMark({ item, reason }: { item: FileboxItemView; reason: string }) {
 }
 
 /**
- * A small JPEG of a photo for the list (about 480px), made on this device: a phone's photo is a few MB, and the list
- * of them was slow on a phone's line. Null when it cannot be made (a PDF, a picture the browser cannot read): the list
- * then shows the file itself.
+ * A small JPEG for the list (about 480px), made on this device: a phone's photo is a few MB, and the list of them was
+ * slow on a phone's line; a PDF's first page (2026-12-05, pdfThumb.ts). Null when it cannot be made (a picture the
+ * browser cannot read, a PDF that cannot be drawn): the list then shows a photo itself, or the PDF mark.
  */
 async function thumbnailOf(file: File): Promise<Blob | null> {
+  if (file.type === 'application/pdf') return pdfThumbnail(await file.arrayBuffer());
   if (!file.type.startsWith('image/') || typeof createImageBitmap !== 'function') return null;
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -93,6 +105,58 @@ async function thumbnailOf(file: File): Promise<Blob | null> {
   } catch {
     return null;
   }
+}
+
+function dataUrlOf(blob: Blob): Promise<string> {
+  return new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result));
+    reader.onerror = () => fail(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** The PDFs tried on this screen (drawn or not): one try each, so a PDF that cannot be drawn is not fetched again. */
+const thumbTried = new Set<string>();
+
+/**
+ * The first pages of the listed PDFs that have no small picture yet (put in before the screens drew them, or by the
+ * import API), drawn here one at a time and filled in on the server, for those who may (canFillThumb). Shown at once
+ * from this screen; leaving the list stops it (the rest are drawn the next time).
+ */
+function useDrawnThumbs(items: FileboxItemView[] | undefined): Record<string, string> {
+  const [drawn, setDrawn] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const todo = (items ?? []).filter((i) => i.canFillThumb && !i.thumbUrl && isPdf(i) && !thumbTried.has(i.id));
+    if (todo.length === 0) return;
+    const abort = new AbortController();
+    void (async () => {
+      for (const item of todo) {
+        if (abort.signal.aborted) return;
+        if (thumbTried.has(item.id)) continue;
+        try {
+          const res = await fetch(fileUrl(item), { credentials: 'same-origin', signal: abort.signal });
+          const blob = res.ok ? await pdfThumbnail(await res.arrayBuffer()) : null;
+          if (abort.signal.aborted) return;
+          thumbTried.add(item.id);
+          if (!blob) continue;
+          const form = new FormData();
+          form.append('thumb', blob, 'thumb.jpg');
+          // Kept for the next time and for everyone; when that fails, it is still shown here.
+          await apiForm(`/api/books/filebox/${encodeURIComponent(item.id)}/thumb`, form, 'PUT').catch(() => undefined);
+          // Shown from a data: address (about 30 KB): the app's CSP allows images from data: and this origin, not blob:.
+          const url = await dataUrlOf(blob);
+          if (abort.signal.aborted) return;
+          setDrawn((d) => ({ ...d, [item.id]: url }));
+        } catch {
+          if (abort.signal.aborted) return;
+          thumbTried.add(item.id);
+        }
+      }
+    })();
+    return () => abort.abort();
+  }, [items]);
+  return drawn;
 }
 
 /** Puts the chosen or dropped files in, one request each, and says how it went per file. */
@@ -155,6 +219,8 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
     [filter, page, refresh],
   );
   const list = useLoader(load);
+  // Paused while a file is open (the list is left), and goes on when it is back.
+  const drawn = useDrawnThumbs(openId ? undefined : list.data?.items);
   const upload = useUpload(() => {
     // A new file is 未処理: show that list from its first page, where it is.
     setFilter('open');
@@ -305,7 +371,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
                     <StateBadge item={item} />
                   </span>
                   <span className="filebox-thumb">
-                    <Thumb item={item} />
+                    <Thumb item={item} drawn={drawn[item.id]} />
                   </span>
                   <span className="filebox-card-meta">
                     <span className={item.amountYen === null && !item.docDate ? 'hint' : ''}>{summaryOf(item)}</span>
@@ -445,7 +511,7 @@ function FileboxDetail({
         <div className="filebox-preview">
           {!item.canOpenFile ? (
             <>
-              {item.thumbUrl && <img src={item.thumbUrl} alt={`${item.file.name}（証憑の写真の縮小）`} />}
+              {item.thumbUrl && <img src={item.thumbUrl} alt={`${item.file.name}（${isPdf(item) ? '証憑の PDF の 1 ページ目' : '証憑の写真'}の縮小）`} />}
               <p className="hint">帳簿に添付したファイルは「会計を見る」の権限がある人が開けます。</p>
             </>
           ) : isPdf(item) ? (

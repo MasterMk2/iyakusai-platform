@@ -21,6 +21,7 @@ import {
 import { api, ApiFailure, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { RuleFields, ScopeRules, type TypesState } from './AccessRules';
+import { EditionsManager } from './EditionsManager';
 import './site-editor.css';
 
 /**
@@ -46,18 +47,26 @@ export function SiteView() {
   // The site's editions (2026-12-04): next year's site is made beside this year's. Asked once the editor is on for this
   // person; an editor's server that keeps none answers 404, and the tab is then as it was (the live site only).
   const askEditions = !!m && !absent;
+  // Read again after the access administrators change them (年のサイトの管理, 2026-12-05).
+  const [editionsRefresh, setEditionsRefresh] = useState(0);
   const loadEditions = useCallback(
-    (signal: AbortSignal) =>
-      askEditions
-        ? api<unknown>('GET', `${SITE_EDITOR_PREFIX}/api/editions`, undefined, signal).then(siteEditionsOf, (err: unknown) => {
-            if (err instanceof ApiFailure && err.status === 404) return [];
-            throw err;
-          })
-        : Promise.resolve(null),
-    [askEditions],
+    (signal: AbortSignal) => {
+      void editionsRefresh;
+      // The answer as it came (the managing part reads more of it); null from a server that keeps none (404).
+      return askEditions
+        ? api<unknown>('GET', `${SITE_EDITOR_PREFIX}/api/editions`, undefined, signal).then(
+            (answer): { answer: unknown } => ({ answer: answer ?? {} }),
+            (err: unknown) => {
+              if (err instanceof ApiFailure && err.status === 404) return { answer: null };
+              throw err;
+            },
+          )
+        : Promise.resolve(null);
+    },
+    [askEditions, editionsRefresh],
   );
   const editionsLoaded = useLoader(loadEditions);
-  const editions = editionsLoaded.data ?? [];
+  const editions = useMemo(() => siteEditionsOf(editionsLoaded.data?.answer ?? null), [editionsLoaded.data]);
   const [chosen, choose] = useState<string | null>(rememberedEdition);
   // The one chosen, if the server still has it; else the live one. None without editions.
   const edition = editions.find((e) => e.id === chosen) ?? editions.find((e) => e.state === 'live') ?? null;
@@ -77,8 +86,9 @@ export function SiteView() {
   const editorUrl = edition ? `${base}/editor/posts.html` : (m?.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`);
   const siteUrl = edition ? (edition.url ?? (state === 'live' ? (m?.siteUrl ?? null) : null)) : (m?.siteUrl ?? null);
   const liveLabel = editions.find((e) => e.state === 'live')?.label ?? '公開中のサイト';
-  // The lists wait for the editions (one short request), so they are read once, from the right edition.
-  const listsReady = askEditions && editionsLoaded.data !== null && !editionsLoaded.loading;
+  // The lists wait for the editions (one short request), so they are read once, from the right edition; reading the
+  // editions again later (after a change of them) keeps the lists on the screen.
+  const listsReady = askEditions && editionsLoaded.data !== null;
   return (
     <main className="main site-main" aria-label="Webサイト">
       {meta.loading && !m && <p className="status loading">読み込んでいます…</p>}
@@ -164,6 +174,10 @@ export function SiteView() {
           )}
           {!listsReady && !editionsLoaded.error && <p className="status loading">読み込んでいます…</p>}
           {listsReady && (editPosts || editPages) && <SiteLists key={edition?.id ?? ''} base={base} readOnly={state === 'past'} newPosts={state === 'live'} editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
+          {/* The years' sites themselves (2026-12-05): made, set up, switched, for the access administrators only. */}
+          {m.canAdminister && editionsLoaded.data && (
+            <EditionsManager answer={editionsLoaded.data.answer} onChanged={() => setEditionsRefresh((n) => n + 1)} onPick={pick} />
+          )}
           {/* One rule for every edition: said so where there is a choice of site, so it is not taken for the chosen one's. */}
           {m.canAdminister && <AccessEditor onSaved={() => setRefresh((n) => n + 1)} common={editions.length > 1} />}
         </section>

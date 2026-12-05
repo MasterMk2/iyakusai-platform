@@ -55,7 +55,7 @@ class Refusal extends Error {
 
 export interface FileboxIngestHelpers {
   files: FileboxStore;
-  itemFields: (row: FileboxRow) => Omit<FileboxItemView, 'canEdit' | 'canIgnore' | 'canAttach' | 'canOpenFile'>;
+  itemFields: (row: FileboxRow) => Omit<FileboxItemView, 'canEdit' | 'canIgnore' | 'canAttach' | 'canOpenFile' | 'canFillThumb'>;
   view: (row: FileboxRow, user: User) => FileboxItemView;
   mayEdit: (user: User, row: FileboxRow) => boolean;
   candidatesFor: (row: FileboxRow, query: string | undefined) => FileboxCandidates;
@@ -133,7 +133,7 @@ export function registerFileboxIngestRoutes(app: FastifyInstance, ctx: BooksRout
   const out = (key: FileboxIngestKey, member: User | null, row: FileboxRow): FileboxItemView => {
     if (member) return h.view(row, member);
     const own = row.created_by === actorOf(key, null);
-    return { ...h.itemFields(row), canEdit: own || key.attach, canIgnore: false, canAttach: key.attach && row.state === 'open', canOpenFile: false };
+    return { ...h.itemFields(row), canEdit: own || key.attach, canIgnore: false, canAttach: key.attach && row.state === 'open', canOpenFile: false, canFillThumb: false };
   };
   const rowOf = (member: User | null, id: string): FileboxRow => {
     const row = files.item(id);

@@ -191,7 +191,9 @@ describe('the list of editions (GET /site-editor/api/editions)', () => {
     seen = [];
     expect((await call(OUTSIDER, 'GET', '/site-editor/api/editions')).status).toBe(403);
     expect((await call(null, 'GET', '/site-editor/api/editions')).status).toBe(401);
-    expect((await call(ADMIN, 'POST', '/site-editor/api/editions', '{}')).status).toBe(404);
+    // Making one is POST /site-editor/api/editions (for access administrators, site-editor-manage.test.ts); an
+    // edition's own address under it without a way is not a path.
+    expect((await call(ADMIN, 'POST', '/site-editor/api/editions/2027', '{}')).status).toBe(404);
     expect(seen).toHaveLength(0);
   });
 });

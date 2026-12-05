@@ -159,8 +159,10 @@
 .filebox-card:hover:not(:disabled) { background: var(--surface); color: var(--ink); border-color: var(--blue); box-shadow: var(--shadow-soft); }
 .filebox-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .filebox-no { color: var(--blue); font-weight: 700; font-variant-numeric: tabular-nums; }
-.filebox-thumb { display: grid; place-items: center; height: 220px; overflow: hidden; border-radius: 4px; background: var(--surface-sunken); }
+.filebox-thumb { position: relative; display: grid; place-items: center; height: 220px; overflow: hidden; border-radius: 4px; background: var(--surface-sunken); }
 .filebox-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* A PDF shown by its first page (2026-12-05) keeps its mark, so it is not taken for a photo. */
+.filebox-pdf-tag { position: absolute; left: 8px; bottom: 8px; padding: 1px 8px; border-radius: 4px; background: var(--neutral-bg); color: var(--ink); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; box-shadow: 0 0 0 1px var(--line); }
 .filebox-card-meta { display: grid; gap: 2px; min-width: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .filebox-card-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filebox-card-meta .hint { margin: 0; }
