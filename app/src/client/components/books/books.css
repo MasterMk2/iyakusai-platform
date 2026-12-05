@@ -30,6 +30,14 @@
 .books-flow-what { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; color: var(--muted); }
 .books-flow-arrow { align-self: center; color: var(--muted); font-weight: 700; }
 
+/* 証憑から選ぶ in 記帳する (2026-12-05): the files not dealt with, smaller cards; the one chosen with its picture large
+   enough to read the amount while typing (it opens in a new tab at full size). */
+.filebox-pick-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0 0 8px; }
+.filebox-pick-grid .filebox-thumb { height: 150px; }
+.filebox-pick-chosen { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; align-items: start; }
+.filebox-pick-thumb { height: 260px; text-decoration: none; }
+.filebox-pick-what { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+
 /* やること (2026-12-05): what waits, one line each with the way to it; the year's figures; the map of the screens. */
 .books-todo { max-width: 960px; }
 .books-todo .pay-head { margin-bottom: 16px; }
@@ -180,6 +188,8 @@
   .books-layout .main { padding: 12px 12px 40px; }
   .books-tabs { flex-wrap: nowrap; margin: 0 -12px 12px; padding: 0 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
   .books-tabs a { min-height: 48px; padding: 0 10px; }
+  .filebox-pick-chosen { grid-template-columns: minmax(0, 1fr); }
+  .filebox-pick-thumb { height: 220px; }
   /* The way of a deposit on one line: the two names and the count, without the explanations. */
   .books-flow ol { flex-wrap: nowrap; }
   .books-flow li:not(.books-flow-arrow) { flex: 1 1 0; min-width: 0; }

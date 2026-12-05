@@ -62,6 +62,9 @@
 
 「記帳して添付」は、画面が仕訳を作る（`POST /api/books/journals`）→ 添付する、の 2 回の要求です。添付に失敗したときは、作った仕訳に添付し直すボタンを出します（仕訳を 2 回作らない）。版 `'2'` には記帳のフォームがまだ無いので、既存の取引に添付だけを出します。
 
+- 版 `'2'`（切り替えのあと）の「記帳して添付」（2026-12-05）：帳簿と同じ取引のフォーム（`TxForm`）に証憑の日付・金額・取引先・メモを入れて開き、取引を作る（`POST /api/books/ledger/tx`）→ 添付する。それまでは「取引を登録の画面は準備中」と出て、既存の取引への添付だけだった。
+- 帳簿の「記帳する」からの「証憑から選ぶ」（2026-12-05・`filebox/FileboxPick.tsx`）：未処理の一覧（`GET /api/books/filebox?state=open`）は押したときに初めて読む。選ぶと、まだ触っていない欄に証憑の値を入れる。記帳が通ったら、選んだ証憑を `POST /api/books/filebox/:id/attach`（`expectedVersion` は選んだときの版）で添付する。添付だけ失敗したら記帳は残し、証憑の画面で付けるよう知らせる。サーバーは変えていない。
+
 ## 5. 表
 
 - `filebox_items`（頭 `filebox_`）：`id`・`no`（通し番号）・`receipt_id`・`kind`・`doc_date`・`amount_yen`・`partner`・`memo`・`thumb`・`thumb_type`・`ignored_at`・`ignored_by`・`version`・作った／直した人と時刻。

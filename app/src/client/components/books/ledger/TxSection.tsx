@@ -8,6 +8,7 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { YearSelect } from '../common';
 import { TxForm } from './TxForm';
+import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxPane } from './TxPane';
 import { flowLine, txAmount } from './txText';
 import './tx.css';
@@ -144,15 +145,16 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
             accounts={accounts}
             editing={editing?.tx ?? null}
             locks={editing ? { item: editing.tx.itemId !== null, linked: editing.link !== null } : undefined}
-            onSaved={(saved, receipts) => {
+            filebox={me.canEdit && (me.features as Record<string, boolean> | undefined)?.filebox === true}
+            onSaved={(saved, after) => {
               reload();
               setPane({ kind: 'tx', id: saved.tx.id });
               const where = saved.tx.fiscalYear !== year ? `発生日が ${saved.tx.fiscalYear}年度なので、${saved.tx.fiscalYear}年度の一覧に出ます。` : '';
-              const sent = receipts && receipts.sent > 0 ? `領収書 ${receipts.sent} 枚を付けました。` : '';
+              const failed = afterError(after, '取引');
               setNotice({
-                text: `${saved.tx.number} を${editing ? '直しました' : '記帳しました'}（${yen(saved.tx.amountYen)}）。${where}${sent}`,
+                text: `${saved.tx.number} を${editing ? '直しました' : '記帳しました'}（${yen(saved.tx.amountYen)}）。${where}${savedWords(after)}`,
                 again: !editing,
-                ...(receipts?.error ? { error: `領収書の一部を付けられませんでした（${receipts.error}）。開いた取引の「領収書」から付け直してください。` } : {}),
+                ...(failed ? { error: failed } : {}),
               });
             }}
             onCancel={() => setPane(editing ? { kind: 'tx', id: editing.tx.id } : { kind: 'none' })}

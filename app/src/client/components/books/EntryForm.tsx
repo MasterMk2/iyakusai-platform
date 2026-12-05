@@ -2,7 +2,9 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, BOOKS_LIMITS, type AccountKind, type AccountView, type EntryForm as Form, type EntryInput, type JournalView } from '../../../shared/books';
 import { DEPARTMENT_ORDER } from '../../../shared/departments';
 import { api, apiForm } from '../../api';
+import type { FileboxItemView } from '../../../shared/books-filebox';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from './common';
+import { attachPicked, fieldsOf, FileboxPick, type AfterSave } from './filebox/FileboxPick';
 
 // 記帳 (2026-11-05): the plain forms the accounting section enters without double entry — 支出 (an account paid
 // something), 収入 (money came into an account), 口座の移動 (cash to the bank and back) — and 振替 (both sides chosen,
@@ -52,17 +54,20 @@ export function EntryForm({
   heading,
   submitLabel,
   withReceipts = false,
+  filebox = false,
 }: {
   accounts: AccountView[];
   editing: JournalView | null;
-  /** `receipts`: what happened to the files chosen in the form (withReceipts only). */
-  onSaved: (journal: JournalView, receipts?: { sent: number; error: string | null }) => void;
+  /** `after`: what happened to the files and the file of 証憑 chosen in the form (withReceipts only). */
+  onSaved: (journal: JournalView, after?: AfterSave) => void;
   /** Absent: no やめる (the form is one of the choices on its screen, as in 証憑). */
   onCancel?: () => void;
   initial?: Partial<EntryInput>;
   heading?: string;
   submitLabel?: string;
   withReceipts?: boolean;
+  /** 証憑から選ぶ (2026-12-05): the part 証憑 is on and this person attaches (会計の確定). With withReceipts only. */
+  filebox?: boolean;
 }) {
   const start: Partial<EntryInput> | null = editing?.entry ?? initial ?? null;
   const [form, setForm] = useState<Form>(start?.form ?? 'expense');
@@ -80,6 +85,37 @@ export function EntryForm({
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const takesFiles = withReceipts && !editing;
+  const picks = takesFiles && filebox;
+  const [picked, setPicked] = useState<FileboxItemView | null>(null);
+  const [filled, setFilled] = useState<string[]>([]);
+  const [dateTouched, setDateTouched] = useState(false);
+  /** A file of 証憑 chosen: the fields not touched yet take its values (what was typed stays), and the form says which. */
+  const pick = (item: FileboxItemView | null) => {
+    setPicked(item);
+    if (!item) {
+      setFilled([]);
+      return;
+    }
+    const f = fieldsOf(item);
+    const done: string[] = [];
+    if (f.date && !dateTouched) {
+      setDate(f.date);
+      done.push('日付');
+    }
+    if (f.amountYen !== null && amount.trim() === '') {
+      setAmount(String(f.amountYen));
+      done.push('金額');
+    }
+    if (f.partner && counterparty.trim() === '') {
+      setCounterparty(f.partner);
+      done.push('取引先');
+    }
+    if (f.memo && memo.trim() === '') {
+      setMemo(f.memo);
+      done.push('摘要');
+    }
+    setFilled(done);
+  };
   const [token, setToken] = useState(newClientToken);
   const active = useMemo(() => accounts.filter((a) => a.active || [moneyId, accountId, toId, debitId, creditId].includes(a.id)), [accounts, moneyId, accountId, toId, debitId, creditId]);
   const money = active.filter((a) => a.money);
@@ -113,7 +149,7 @@ export function EntryForm({
         ? await api<{ journal: JournalView }>('PUT', `/api/books/journals/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, entry })
         : await api<{ journal: JournalView }>('POST', '/api/books/journals', { clientToken: token, entry });
       setToken(newClientToken());
-      if (!takesFiles || files.length === 0) {
+      if (!takesFiles || (files.length === 0 && !picked)) {
         onSaved(res.journal);
         return;
       }
@@ -132,7 +168,9 @@ export function EntryForm({
           break;
         }
       }
-      onSaved(res.journal, { sent, error: uploadError });
+      // The file of 証憑 last: taken by another person since, it fails alone (the journal and the files stay).
+      const pickedError = picked ? await attachPicked(picked, { kind: 'journal', id: res.journal.id }) : null;
+      onSaved(res.journal, { sent, error: uploadError, picked: picked ? { item: picked, error: pickedError } : null });
     } catch (err) {
       const f = failureOf(err);
       setError({ message: f.conflict ? `${f.message}（入力した内容は残っています）` : f.message, field: f.field });
@@ -183,7 +221,15 @@ export function EntryForm({
       </fieldset>
       <label>
         日付
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={error?.field === 'date'} />
+        <input
+          type="date"
+          value={date}
+          onChange={(e) => {
+            setDate(e.target.value);
+            setDateTouched(true);
+          }}
+          aria-invalid={error?.field === 'date'}
+        />
       </label>
       {fieldError('date')}
       <label>
@@ -237,7 +283,8 @@ export function EntryForm({
           ))}
         </datalist>
       </label>
-      {takesFiles && <ReceiptPicker files={files} onFiles={setFiles} max={BOOKS_LIMITS.receipts} hint="記帳したあとで、この仕訳に付けます。" testId="entry-files" />}
+      {picks && <FileboxPick picked={picked} onPick={pick} filled={filled} />}
+      {takesFiles && <ReceiptPicker files={files} onFiles={setFiles} max={BOOKS_LIMITS.receipts - (picked ? 1 : 0)} hint="記帳したあとで、この仕訳に付けます。" testId="entry-files" />}
       {error && error.field === null && (
         <p className="status error" role="alert">
           {error.message}
@@ -245,7 +292,7 @@ export function EntryForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="entry-submit">
-          {busy ? (takesFiles && files.length > 0 ? '保存して領収書を送っています…' : '保存しています…') : editing ? '直す' : (submitLabel ?? '記帳する')}
+          {busy ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を付けています…' : '保存しています…') : editing ? '直す' : (submitLabel ?? '記帳する')}
         </button>
         {onCancel && (
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>

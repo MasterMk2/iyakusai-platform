@@ -4,7 +4,9 @@ import { LEDGER_LIMITS, type TxKind } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxDraft, TxView } from '../../../../shared/books-ledger-tx';
 import { DEPARTMENT_ORDER } from '../../../../shared/departments';
 import { api, apiForm } from '../../../api';
+import type { FileboxItemView } from '../../../../shared/books-filebox';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from '../common';
+import { attachPicked, fieldsOf, FileboxPick, type AfterSave } from '../filebox/FileboxPick';
 
 // 記帳 on the single-entry book (版 '2', 担当 P1-4, 2026-12-04): the four kinds, without 借方・貸方 — 支出 (money paid
 // from an account), 収入 (money came into one), 移動 (from an account to another: a deposit, a withdrawal) and 付け替え
@@ -61,30 +63,77 @@ export function TxForm({
   locks,
   onSaved,
   onCancel,
+  initial,
+  heading,
+  submitLabel,
+  withReceipts = true,
+  filebox = false,
 }: {
   accounts: AccountView[];
   editing: TxView | null;
   locks?: TxLocks;
-  onSaved: (saved: TxDetailResponse, receipts?: { sent: number; error: string | null }) => void;
-  onCancel: () => void;
+  /** `after`: what happened to the files and the file of 証憑 chosen in the form (a new transaction only). */
+  onSaved: (saved: TxDetailResponse, after?: AfterSave) => void;
+  /** Absent: no やめる (the form is one of the choices on its screen, as in 証憑). */
+  onCancel?: () => void;
+  /** A new transaction's values from a file of 証憑 (its 記帳して添付, 2026-12-05). */
+  initial?: { date?: string; amountYen?: number; counterparty?: string; memo?: string };
+  heading?: string;
+  submitLabel?: string;
+  /** The receipts' photos chosen in the form (帳簿's 記帳する); not in 証憑's own 記帳して添付. */
+  withReceipts?: boolean;
+  /** 証憑から選ぶ (2026-12-05): the part 証憑 is on and this person attaches (会計の確定). */
+  filebox?: boolean;
 }) {
   const [kind, setKind] = useState<TxKind>(editing?.kind ?? 'expense');
-  const [date, setDate] = useState(editing?.date ?? todayInJapan());
+  const [date, setDate] = useState(editing?.date ?? initial?.date ?? todayInJapan());
   const [ownAccrual, setOwnAccrual] = useState(editing ? editing.accrualDate !== editing.date : false);
   const [accrualDate, setAccrualDate] = useState(editing?.accrualDate ?? '');
-  const [amount, setAmount] = useState(editing ? String(editing.amountYen) : '');
+  const [amount, setAmount] = useState(editing ? String(editing.amountYen) : initial?.amountYen !== undefined ? String(initial.amountYen) : '');
   const [accountId, setAccountId] = useState(editing?.accountId ?? '');
   const [toAccountId, setToAccountId] = useState(editing?.toAccountId ?? '');
   const [categoryId, setCategoryId] = useState(editing?.categoryId ?? '');
   const [toCategoryId, setToCategoryId] = useState(editing?.toCategoryId ?? '');
-  const [counterparty, setCounterparty] = useState(editing?.counterparty ?? '');
-  const [memo, setMemo] = useState(editing?.memo ?? '');
+  const [counterparty, setCounterparty] = useState(editing?.counterparty ?? initial?.counterparty ?? '');
+  const [memo, setMemo] = useState(editing?.memo ?? initial?.memo ?? '');
   const [department, setDepartment] = useState(editing?.department ?? '');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const [token, setToken] = useState(newClientToken);
   const [files, setFiles] = useState<File[]>([]);
+  const takesFiles = withReceipts && !editing;
+  const picks = takesFiles && filebox;
+  const [picked, setPicked] = useState<FileboxItemView | null>(null);
+  const [filled, setFilled] = useState<string[]>([]);
+  const [dateTouched, setDateTouched] = useState(false);
+  /** A file of 証憑 chosen: the fields not touched yet take its values (what was typed stays), and the form says which. */
+  const pick = (item: FileboxItemView | null) => {
+    setPicked(item);
+    if (!item) {
+      setFilled([]);
+      return;
+    }
+    const f = fieldsOf(item);
+    const done: string[] = [];
+    if (f.date && !dateTouched) {
+      setDate(f.date);
+      done.push('日付');
+    }
+    if (f.amountYen !== null && amount.trim() === '') {
+      setAmount(String(f.amountYen));
+      done.push('金額');
+    }
+    if (f.partner && counterparty.trim() === '') {
+      setCounterparty(f.partner);
+      done.push('相手先');
+    }
+    if (f.memo && memo.trim() === '') {
+      setMemo(f.memo);
+      done.push('摘要');
+    }
+    setFilled(done);
+  };
   const chosen = [accountId, toAccountId, categoryId, toCategoryId];
   // In use, or already on the transaction (an account turned off since stays choosable for it).
   const usable = accounts.filter((a) => a.active || chosen.includes(a.id));
@@ -128,7 +177,7 @@ export function TxForm({
         ? await api<TxDetailResponse>('PUT', `/api/books/ledger/tx/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, reason, tx })
         : await api<TxDetailResponse>('POST', '/api/books/ledger/tx', { clientToken: token, tx });
       setToken(newClientToken());
-      if (editing || files.length === 0) {
+      if (!takesFiles || (files.length === 0 && !picked)) {
         onSaved(saved);
         return;
       }
@@ -145,7 +194,9 @@ export function TxForm({
           break;
         }
       }
-      onSaved(saved, { sent, error: uploadError });
+      // The file of 証憑 last: taken by another person since, it fails alone (the transaction and the files stay).
+      const pickedError = picked ? await attachPicked(picked, { kind: 'tx', id: saved.tx.id }) : null;
+      onSaved(saved, { sent, error: uploadError, picked: picked ? { item: picked, error: pickedError } : null });
     } catch (err) {
       const f = failureOf(err);
       setError({ message: f.conflict ? `${f.message}（入力した内容は残っています）` : f.message, field: f.field });
@@ -182,7 +233,7 @@ export function TxForm({
 
   return (
     <form className="pay-form ledger-tx-form" onSubmit={(e) => void submit(e)} noValidate data-testid="tx-form">
-      <h2>{editing ? `${editing.number} を直す` : '記帳する'}</h2>
+      <h2>{editing ? `${editing.number} を直す` : (heading ?? '記帳する')}</h2>
       {itemLocked && <p className="hint">立替・請求の返金や入金でできた取引です。区分・金額・発生日は変えられません（変えるときは取り消して、もう一度返金・入金します）。</p>}
       {moneyLocked && <p className="hint">明細の行と結び付いています。区分・金額・日付・口座は変えられません（先に明細との結び付けを外します）。</p>}
       <fieldset className="books-forms" disabled={itemLocked || moneyLocked}>
@@ -200,7 +251,17 @@ export function TxForm({
       {fieldError('kind')}
       <label>
         {DATE_LABELS[kind]}（日付）
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={error?.field === 'date'} disabled={moneyLocked} data-testid="tx-date" />
+        <input
+          type="date"
+          value={date}
+          onChange={(e) => {
+            setDate(e.target.value);
+            setDateTouched(true);
+          }}
+          aria-invalid={error?.field === 'date'}
+          disabled={moneyLocked}
+          data-testid="tx-date"
+        />
         <span className="hint">お金が動いた日。出納帳と口座の残高はこの日で数えます。</span>
       </label>
       {fieldError('date')}
@@ -285,7 +346,8 @@ export function TxForm({
         </datalist>
       </label>
       {fieldError('department')}
-      {!editing && <ReceiptPicker files={files} onFiles={setFiles} max={BOOKS_LIMITS.receipts} hint="記帳したあとで、この取引に付けます。" testId="tx-files" />}
+      {picks && <FileboxPick picked={picked} onPick={pick} filled={filled} />}
+      {takesFiles && <ReceiptPicker files={files} onFiles={setFiles} max={BOOKS_LIMITS.receipts - (picked ? 1 : 0)} hint="記帳したあとで、この取引に付けます。" testId="tx-files" />}
       {editing && (
         <>
           <label>
@@ -302,11 +364,13 @@ export function TxForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="tx-submit">
-          {busy ? (!editing && files.length > 0 ? '保存して領収書を送っています…' : '保存しています…') : editing ? '直す' : '記帳する'}
+          {busy ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を付けています…' : '保存しています…') : editing ? '直す' : (submitLabel ?? '記帳する')}
         </button>
-        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
-        </button>
+        {onCancel && (
+          <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+            やめる
+          </button>
+        )}
       </div>
     </form>
   );
