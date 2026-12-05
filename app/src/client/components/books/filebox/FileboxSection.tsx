@@ -373,9 +373,28 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
                   <span className="filebox-thumb">
                     <Thumb item={item} drawn={drawn[item.id]} />
                   </span>
+                  {/* The amount first and large, then who it is from and the memo (up to two lines each), so a card is
+                      told apart without opening it (2026-12-05). */}
                   <span className="filebox-card-meta">
-                    <span className={item.amountYen === null && !item.docDate ? 'hint' : ''}>{summaryOf(item)}</span>
-                    {(item.memo || item.attached) && <span className="hint">{item.attached ? `${item.attached.number} に添付` : item.memo}</span>}
+                    <span className="filebox-card-figure">
+                      {item.amountYen !== null ? (
+                        <span className="filebox-card-amount">{yen(item.amountYen)}</span>
+                      ) : (
+                        <span className="hint">{item.docDate ? '金額は未入力' : '日付・金額は未入力'}</span>
+                      )}
+                      {item.docDate && <span className="filebox-card-date">{item.docDate}</span>}
+                    </span>
+                    {item.partner && (
+                      <span className="filebox-card-partner" title={item.partner}>
+                        {item.partner}
+                      </span>
+                    )}
+                    {item.memo && (
+                      <span className="filebox-card-memo" title={item.memo}>
+                        {item.memo}
+                      </span>
+                    )}
+                    {item.attached && <span className="hint">{item.attached.number} に添付</span>}
                   </span>
                 </button>
               </li>
