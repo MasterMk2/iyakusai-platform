@@ -5,6 +5,7 @@ import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { changeYen, Facts, failureOf, History, Receipts, signedYen, YearSelect } from './common';
 import { EntryForm } from './EntryForm';
+import { afterError, savedWords } from './filebox/FileboxPick';
 
 // 帳簿 (2026-11-05): every entry of the year, newest first, as members read them (口座, 科目, 入金・出金), with a
 // search and an account to narrow them. With an account chosen the list is that account's own book (出納帳): each
@@ -120,14 +121,14 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
             accounts={accounts}
             editing={pane.kind === 'edit' ? pane.journal : null}
             withReceipts
-            onSaved={(journal, receipts) => {
+            filebox={me.canEdit && (me.features as Record<string, boolean> | undefined)?.filebox === true}
+            onSaved={(journal, after) => {
               reload();
               setPane({ kind: 'journal', id: journal.id });
-              const sent = receipts && receipts.sent > 0 ? `領収書 ${receipts.sent} 枚を付けました。` : '';
               setNotice({
-                text: `${journal.number} を${pane.kind === 'edit' ? '直しました' : '記帳しました'}（${yen(journal.amountYen)}）。${sent}`,
+                text: `${journal.number} を${pane.kind === 'edit' ? '直しました' : '記帳しました'}（${yen(journal.amountYen)}）。${savedWords(after)}`,
                 again: pane.kind === 'new',
-                ...(receipts?.error ? { error: `領収書の一部を付けられませんでした（${receipts.error}）。開いた仕訳の「領収書」から付け直してください。` } : {}),
+                ...(afterError(after, '仕訳') ? { error: afterError(after, '仕訳')! } : {}),
               });
             }}
             onCancel={() => setPane(pane.kind === 'edit' ? { kind: 'journal', id: pane.journal.id } : { kind: 'none' })}

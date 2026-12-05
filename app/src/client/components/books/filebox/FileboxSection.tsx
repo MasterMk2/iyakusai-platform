@@ -19,8 +19,10 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf, History, parseYen } from '../common';
 import { EntryForm } from '../EntryForm';
+import { TxForm } from '../ledger/TxForm';
 import { canShowPdfInPage, PdfPreview } from './PdfPreview';
 import { pdfThumbnail } from './pdfThumb';
+import { fileUrl, isPdf, shownOf, summaryOf, Thumb } from './parts';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる). The list: the states as tabs with their counts, the files as
 // a grid of pictures (No., the state, the day, amount and partner). A file opened: its picture on the left, what it is
@@ -32,55 +34,9 @@ const FILTERS: FileboxFilter[] = [...FILEBOX_STATES, 'all'];
 const FILTER_LABELS: Record<FileboxFilter, string> = { ...FILEBOX_STATE_LABELS, all: 'すべて' };
 const STATE_CLASS: Record<FileboxState, string> = { open: 'partial', attached: 'paid', ignored: '' };
 
-const fileUrl = (item: FileboxItemView) => `/api/books/receipts/${encodeURIComponent(item.file.id)}`;
-const isPdf = (item: FileboxItemView) => item.file.type === 'application/pdf';
-
 function StateBadge({ item }: { item: FileboxItemView }) {
   const label = item.removedFromBooks ? '帳簿から外された' : FILEBOX_STATE_LABELS[item.state];
   return <span className={`pay-badge ${STATE_CLASS[item.state]}`}>{label}</span>;
-}
-
-/**
- * What a card shows: the file's own fields, and where one is empty on an attached file, the journal's or transaction's
- * (a file put in by the import API often has no memo; its 摘要 is on the journal).
- */
-function shownOf(item: FileboxItemView): { date: string | null; amountYen: number | null; partner: string; memo: string } {
-  const on = item.attached;
-  return {
-    date: item.docDate ?? on?.date ?? null,
-    amountYen: item.amountYen ?? on?.amountYen ?? null,
-    partner: item.partner || on?.counterparty || '',
-    memo: item.memo || on?.memo || '',
-  };
-}
-
-/** One line of what is known about a file ("未入力" when nothing is). */
-function summaryOf(item: FileboxItemView): string {
-  const s = shownOf(item);
-  const parts = [s.date, s.amountYen !== null ? yen(s.amountYen) : null, s.partner || null].filter(Boolean);
-  return parts.length > 0 ? parts.join('・') : '日付・金額は未入力';
-}
-
-function Thumb({ item, large = false, drawn }: { item: FileboxItemView; large?: boolean; drawn?: string }) {
-  if (isPdf(item)) {
-    // The list: the first page when there is a picture of it (drawn just now on this screen, or kept), marked PDF.
-    const picture = large ? null : (drawn ?? item.thumbUrl);
-    if (picture) {
-      return (
-        <>
-          <img src={picture} alt="" loading="lazy" />
-          <span className="filebox-pdf-tag">PDF</span>
-        </>
-      );
-    }
-    return (
-      <span className={`filebox-pdf ${large ? 'large' : ''}`} aria-hidden={!large}>
-        <span className="filebox-pdf-mark">PDF</span>
-        <span className="filebox-pdf-name">{item.file.name}</span>
-      </span>
-    );
-  }
-  return <img src={large ? fileUrl(item) : (item.thumbUrl ?? fileUrl(item))} alt={large ? `${item.file.name}（証憑の写真）` : ''} loading="lazy" />;
 }
 
 /** A PDF that is not shown in the page: its mark, and why (the link to open it follows). */
@@ -652,22 +608,19 @@ function FileboxDetail({
 
 /** 記帳して添付 or 既存の仕訳（取引）に添付. The single-entry book (版 '2') has no entry form here yet: attach only. */
 function AttachPane({ item, busy, onAttach, ledger }: { item: FileboxItemView; busy: boolean; onAttach: (target: FileboxTarget, number: string) => void; ledger: boolean }) {
-  const [how, setHow] = useState<'new' | 'existing'>(ledger ? 'existing' : 'new');
+  const [how, setHow] = useState<'new' | 'existing'>('new');
   const thing = ledger ? '取引' : '仕訳';
   return (
     <div className="filebox-attach" data-testid="filebox-attach">
       <div className="filebox-segment" role="group" aria-label="付け方">
-        {!ledger && (
-          <button type="button" aria-pressed={how === 'new'} onClick={() => setHow('new')} data-testid="filebox-how-new">
-            記帳して添付
-          </button>
-        )}
+        <button type="button" aria-pressed={how === 'new'} onClick={() => setHow('new')} data-testid="filebox-how-new">
+          記帳して添付
+        </button>
         <button type="button" aria-pressed={how === 'existing'} onClick={() => setHow('existing')} data-testid="filebox-how-existing">
           既存の{thing}に添付
         </button>
       </div>
-      {ledger && <p className="hint">単式の帳簿の「取引を登録」の画面は準備中です。いまは登録済みの取引に添付できます。</p>}
-      {how === 'new' && !ledger ? <NewEntry item={item} busy={busy} onAttach={onAttach} /> : <Candidates item={item} busy={busy} onAttach={onAttach} thing={thing} />}
+      {how === 'new' ? ledger ? <NewTxEntry item={item} busy={busy} onAttach={onAttach} /> : <NewEntry item={item} busy={busy} onAttach={onAttach} /> : <Candidates item={item} busy={busy} onAttach={onAttach} thing={thing} />}
     </div>
   );
 }
@@ -699,6 +652,43 @@ function NewEntry({ item, busy, onAttach }: { item: FileboxItemView; busy: boole
       onSaved={(journal) => {
         setSaved(journal);
         onAttach({ kind: 'journal', id: journal.id }, journal.number);
+      }}
+    />
+  );
+}
+
+/**
+ * 記帳して添付 after the switch (版 '2', 2026-12-05): the same entry form as 帳簿's (TxForm), with the file's day, amount,
+ * partner and memo. It said "the screen is being prepared" until then; the form had been there since #131.
+ */
+function NewTxEntry({ item, busy, onAttach }: { item: FileboxItemView; busy: boolean; onAttach: (target: FileboxTarget, number: string) => void }) {
+  const loadSettings = useCallback((signal: AbortSignal) => api<{ settings: BooksSettings; accounts: AccountView[] }>('GET', '/api/books/settings', undefined, signal), []);
+  const settings = useLoader(loadSettings);
+  // A transaction saved but not attached (the attach failed): attaching again is offered instead of a second entry.
+  const [saved, setSaved] = useState<{ id: string; number: string } | null>(null);
+  if (!settings.data) return <LoadStatus loader={settings} what="科目" />;
+  if (saved) {
+    return (
+      <div className="filebox-attached">
+        <p>{saved.number} を記帳しました。添付がまだです。</p>
+        <button type="button" disabled={busy} onClick={() => onAttach({ kind: 'tx', id: saved.id }, saved.number)}>
+          {saved.number} に添付する
+        </button>
+      </div>
+    );
+  }
+  const memo = item.memo || (item.kind ? FILEBOX_KIND_LABELS[item.kind] : '');
+  return (
+    <TxForm
+      accounts={settings.data.accounts}
+      editing={null}
+      initial={{ ...(item.docDate ? { date: item.docDate } : {}), ...(item.amountYen !== null ? { amountYen: item.amountYen } : {}), counterparty: item.partner, memo }}
+      heading="記帳して、この証憑を添付する"
+      submitLabel="記帳して添付"
+      withReceipts={false}
+      onSaved={(done) => {
+        setSaved({ id: done.tx.id, number: done.tx.number });
+        onAttach({ kind: 'tx', id: done.tx.id }, done.tx.number);
       }}
     />
   );
