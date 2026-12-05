@@ -121,7 +121,7 @@ export function TodoSection({
                 <h4 id={`todo-map-${group}`}>{GROUP_HEADS[group as Exclude<BooksGroup, 'home'>]}</h4>
                 <dl>
                   {items.map((s) => (
-                    <div key={s.key}>
+                    <div key={s.key} className="books-todo-card" data-testid={`books-todo-map-${s.key}`}>
                       <dt>
                         <a href={`#/books/${s.key}`} onClick={go(s.key)}>
                           {s.label}
