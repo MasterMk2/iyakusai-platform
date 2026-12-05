@@ -15,16 +15,24 @@ import type { LedgerStore } from './store.js';
 // - a journal of the plan: the first of its transactions in the plan's order (`J-000123`, or `J-000123#1` when it was
 //   split by 科目 or paid several items); for a journal booked from a deposit (source 'payments') the same, by its
 //   record (the deposit's id, `#1`);
+// - a journal that opens an item (a cost a member paid: 消耗品費／立替金, the bill of 未払金…): the transaction that pays
+//   that item (its 科目・発生日・相手先 are the item's, so it is the cost in the single-entry book). Found on 12/5 in the
+//   rehearsal on a copy of the books: 52 of the 60 receipts were on such journals. An item still open keeps them;
 // - a 立替精算 journal (cl_…:accrual / cl_…:payment, moved by A-3's step): the claim's payment back, when it was paid
 //   (the approval itself makes an item, not a transaction);
 // - anything else (a journal taken back, the approval of a claim not yet paid back) keeps its receipts: they are listed
 //   in the preview's notes with the journals' numbers.
-// The way back goes the other way from the transaction's record: migration `J-000123[#n]` → that journal; payments
-// `<deposit id>[#n]` → the live journal booked from that deposit; claim `cl_…:payment` → that claim's live payment
-// journal. Every transaction is the switch's at that point (a transaction written after it refuses the way back), so
-// the receipts sent to one since (the entry form, 証憑) go back to the journal as well.
+// The way back: each receipt the switch moved goes back to the journal it came from (the switch keeps the list in the
+// books' meta, MOVES_KEY: a settlement's transaction carries the settlement's number, not the item's journal); one sent
+// to a transaction since (the entry form, 証憑) goes back by the transaction's record: migration `J-000123[#n]` → that
+// journal; payments `<deposit id>[#n]` → the live journal booked from that deposit; claim `cl_…:payment` → that claim's
+// live payment journal. Every transaction is the switch's at that point (a transaction written after it refuses the
+// way back).
 
 const CLAIM_JOURNAL_REF = /^(cl_[0-9a-f]{16}):(accrual|payment)$/;
+
+/** The books' meta: the receipts the switch moved, [receipt id, journal id][] (removed by the way back). */
+const MOVES_KEY = 'ledger.receiptMoves';
 
 interface JournalReceipt {
   receiptId: string;
@@ -56,9 +64,13 @@ type Target = { source: 'migration' | 'payments' | 'claim'; sourceRef: string; c
 function targetsOf(plan: ConversionPlan) {
   const first = new Map<string, { source: 'migration' | 'payments'; sourceRef: string }>();
   for (const t of plan.txs) if (!first.has(t.journalRef)) first.set(t.journalRef, { source: t.source, sourceRef: t.sourceRef });
+  // The item a journal opened (its ref is the journal's number) and the first transaction that pays it.
+  const payer = new Map<string, { source: 'migration' | 'payments'; sourceRef: string }>();
+  for (const t of plan.txs) if (t.itemRef && !payer.has(t.itemRef)) payer.set(t.itemRef, { source: t.source, sourceRef: t.sourceRef });
   return (r: JournalReceipt): Target => {
     if (r.voided) return null;
-    const inPlan = first.get(journalNumber(r.seq));
+    const ref = journalNumber(r.seq);
+    const inPlan = first.get(ref) ?? payer.get(ref);
     if (inPlan) return inPlan;
     const m = r.source === 'claim' ? CLAIM_JOURNAL_REF.exec(r.sourceRef ?? '') : null;
     return m ? { source: 'claim', sourceRef: claimPaymentRef(m[1]!), claim: m[1]! } : null;
@@ -87,7 +99,7 @@ export function receiptsMoveNote(books: BooksStore, plan: ConversionPlan, paidCl
   const staying = rows.filter((r) => !moves(r));
   const journals = new Set(moving.map((r) => r.journalId)).size;
   let note = `領収書 ${moving.length} 枚（仕訳 ${journals} 件）を、その仕訳からできる取引へ移します。`;
-  if (staying.length > 0) note += `移す先の取引が無い領収書 ${staying.length} 枚は古い仕訳に残り、切り替えのあとの帳簿には出ません（${listed(staying.map((r) => journalNumber(r.seq)))}。取り消した仕訳や、返金前の立替精算の仕訳）。`;
+  if (staying.length > 0) note += `移す先の取引が無い領収書 ${staying.length} 枚は古い仕訳に残り、切り替えのあとの帳簿には出ません（${listed(staying.map((r) => journalNumber(r.seq)))}。取り消した仕訳、まだ払っていない項目の仕訳、返金前の立替精算の仕訳）。`;
   return note;
 }
 
@@ -102,6 +114,7 @@ export function moveJournalReceipts(books: BooksStore, ledger: LedgerStore, plan
   const kept: string[] = [];
   let moved = 0;
   const move = books.db.prepare("UPDATE receipts SET owner_kind='tx', owner_id=? WHERE id=? AND owner_kind='journal'");
+  const moves: [string, string][] = [];
   for (const r of liveJournalReceipts(books)) {
     const t = target(r);
     const ref = journalNumber(r.seq);
@@ -120,9 +133,11 @@ export function moveJournalReceipts(books: BooksStore, ledger: LedgerStore, plan
       continue;
     }
     move.run(tx.id, r.receiptId);
+    moves.push([r.receiptId, r.journalId]);
     books.addHistory('tx', tx.id, at.actor, at.now, 'receipt_moved', { from: ref });
     moved += 1;
   }
+  books.setMeta(MOVES_KEY, moves.length > 0 ? JSON.stringify(moves) : null);
   // The check: no live receipt is left on a journal that has a transaction to take it.
   for (const r of liveJournalReceipts(books)) {
     const t = target(r);
@@ -149,12 +164,23 @@ function journalOfTx(books: BooksStore, tx: Tx): string | null {
   return null;
 }
 
+/** The switch's list of moves (receipt → its journal); empty when there is none or it cannot be read. */
+function recordedMoves(books: BooksStore): Map<string, string> {
+  try {
+    const list = JSON.parse(books.meta(MOVES_KEY) ?? '[]') as unknown;
+    return new Map(Array.isArray(list) ? list.filter((x): x is [string, string] => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'string') : []);
+  } catch {
+    return new Map();
+  }
+}
+
 /** The receipts (live or taken off) on the transactions, with the journal each goes back to (null: none found). */
 function txReceipts(books: BooksStore, ledger: LedgerStore): { receiptId: string; tx: Tx; journalId: string | null }[] {
+  const moved = recordedMoves(books);
   const rows = books.db.prepare("SELECT id, owner_id FROM receipts WHERE owner_kind='tx' ORDER BY id").all() as { id: string; owner_id: string }[];
   return rows.flatMap((r) => {
     const tx = ledger.tx(r.owner_id);
-    return tx ? [{ receiptId: r.id, tx, journalId: journalOfTx(books, tx) }] : [];
+    return tx ? [{ receiptId: r.id, tx, journalId: moved.get(r.id) ?? journalOfTx(books, tx) }] : [];
   });
 }
 
@@ -174,5 +200,6 @@ export function moveReceiptsBack(books: BooksStore, ledger: LedgerStore): number
     back.run(r.journalId, r.receiptId);
     n += 1;
   }
+  books.setMeta(MOVES_KEY, null);
   return n;
 }
