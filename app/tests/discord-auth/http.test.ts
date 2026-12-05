@@ -222,6 +222,8 @@ describe('sign-in records for access administrators', () => {
       ['iy-00000002', 'active'],
     ]);
     expect(activity.json.accounts[1]).toMatchObject({ name: '合成 太郎', studentId: '21123456', failedSinceLogin: 0, failures24h: 0, limited: false });
+    // The chair's own request just now is the chair's last access.
+    expect(activity.json.accounts[0].lastAccessAt).toBe(new Date(ctx.clock.now).toISOString());
     expect(activity.json.events).toContainEqual(expect.objectContaining({ kind: 'login_failed', reason: 'wrong_password', loginId: '21123456', account: 'iy-00000002', name: '合成 太郎' }));
     expect(activity.json.limits).toEqual({ accountTriesPer10Min: 5, accountFailuresPerDay: 15, clientFailures: 10, clientWindowMinutes: 15 });
     expect(activity.body).not.toContain(PASSWORD);

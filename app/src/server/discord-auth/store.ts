@@ -52,6 +52,9 @@ export interface Account {
   failedSinceLogin?: number;
   /** Times of wrong passwords in the last 24 hours, for the daily limit. */
   dailyFailures?: number[];
+  // Last access (added 2026-12-05; absent in older files, read as none, and kept as they are by older versions).
+  /** Last request with a valid session (epoch ms), written at most every ACCESS_RECORD_MS, so up to that much behind. */
+  lastAccessAt?: number | null;
   // Login by e-mail (added 2026-11-30; absent in older files, read as none, and kept as they are by older versions).
   /** The address an access administrator registered from the roster (normalized), unique among accounts not retired. */
   loginEmail?: string | null;
@@ -151,6 +154,7 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     if (a.status === 'retired' && (a.password !== null || a.pending !== null)) fail();
     if (!Array.isArray(a.existingRoleIds) || a.existingRoleIds.some((r) => !SNOWFLAKE.test(r))) fail();
     if (a.lastLoginAt !== undefined && a.lastLoginAt !== null && !Number.isSafeInteger(a.lastLoginAt)) fail();
+    if (a.lastAccessAt !== undefined && a.lastAccessAt !== null && !Number.isSafeInteger(a.lastAccessAt)) fail();
     if (a.failedSinceLogin !== undefined && (!Number.isSafeInteger(a.failedSinceLogin) || a.failedSinceLogin < 0)) fail();
     if (a.dailyFailures !== undefined && (!Array.isArray(a.dailyFailures) || a.dailyFailures.some((t) => !Number.isSafeInteger(t)))) fail();
     if (a.loginEmail !== undefined && a.loginEmail !== null) {

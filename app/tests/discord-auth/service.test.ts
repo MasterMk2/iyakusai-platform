@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { StudentIdRoster } from '../../src/server/discord-auth/names.js';
-import { AccountError, normalizeStudentId } from '../../src/server/discord-auth/service.js';
+import { ACCESS_RECORD_MS, AccountError, normalizeStudentId } from '../../src/server/discord-auth/service.js';
 import { AccountStore, migrateFromMinimum } from '../../src/server/discord-auth/store.js';
 import { PasswordHasher } from '../../src/server/login/password.js';
 import { CHAIR, GUILD, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup, SHARED_PC } from './helpers.js';
@@ -106,6 +106,49 @@ describe('sign-in record', () => {
     expect((await ctx.service.authenticate(second.sessionToken)).signIn).toEqual({ previousLoginAt: firstAt, failedSince: 2 });
     const third = await ctx.service.login({ loginId: '21123456', password: PASSWORD });
     expect(third).toMatchObject({ previousLoginAt: ctx.clock.now, failedSince: 0 });
+  });
+
+  it('records the last access at most every few minutes, and a failed write does not stop the request', async () => {
+    const ctx = setup();
+    const { sessionToken } = await register(ctx, MEMBER, '21123456');
+    const activity = () => ctx.service.accountActivity().find((a) => a.discordUserId === MEMBER)!;
+    const revision = () => ctx.store.read((s) => s.revision);
+    // Before any request the sign-in is the last access.
+    expect(activity().lastAccessAt).toBe(activity().lastLoginAt);
+    ctx.clock.now += 60_000;
+    await ctx.service.authenticate(sessionToken);
+    const firstAccess = ctx.clock.now;
+    expect(activity().lastAccessAt).toBe(firstAccess);
+    // Within ACCESS_RECORD_MS nothing is written.
+    const before = revision();
+    ctx.clock.now += ACCESS_RECORD_MS - 1;
+    await ctx.service.authenticate(sessionToken);
+    expect(revision()).toBe(before);
+    expect(activity().lastAccessAt).toBe(firstAccess);
+    ctx.clock.now += 1;
+    await ctx.service.authenticate(sessionToken);
+    expect(activity().lastAccessAt).toBe(ctx.clock.now);
+    // A refused token is no access.
+    const after = revision();
+    ctx.clock.now += ACCESS_RECORD_MS;
+    expect(await code(ctx.service.authenticate('A'.repeat(43)))).toBe('REJECTED');
+    expect(revision()).toBe(after);
+    // A sign-in within ACCESS_RECORD_MS of the written access still shows as the last access.
+    await ctx.service.login({ loginId: '21123456', password: PASSWORD });
+    expect(activity().lastAccessAt).toBe(ctx.clock.now);
+    // The state file cannot be written: the request goes on, the record stays behind.
+    ctx.clock.now += ACCESS_RECORD_MS;
+    const recorded = activity().lastAccessAt;
+    const transact = ctx.store.transact.bind(ctx.store);
+    ctx.store.transact = () => {
+      throw new Error('disk full');
+    };
+    try {
+      expect(await code(ctx.service.authenticate(sessionToken))).toBe('OK');
+    } finally {
+      ctx.store.transact = transact;
+    }
+    expect(activity().lastAccessAt).toBe(recorded);
   });
 
   it('counts a wrong password typed again on a signed-in device', async () => {
