@@ -12,6 +12,7 @@ import {
   type SiteEditorScopeRule,
 } from '../../shared/site-editor.js';
 import { DomainError, type User } from '../domain/types.js';
+import { SITE_EDITOR_CSP } from '../http/csp.js';
 import { signedBytesHeaders } from '../tasks/signing.js';
 import { effectiveAccess, type SiteEditorAccessStore } from './access.js';
 import type { SiteEditorConfig } from './config.js';
@@ -388,7 +389,8 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
         }
         if (bytes.length > MAX_RESPONSE_BYTES) return refuse(reply, route.kind, 502, 'unavailable', SAID.unavailable);
         const type = TYPES.get((upstream.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()) ?? 'application/octet-stream';
-        return reply.code(upstream.status).header('Content-Type', type).header('Cache-Control', 'no-store').send(bytes);
+        // The editor's own policy: the app's, with the fonts of the design screen and the preview (SITE_EDITOR_CSP).
+        return reply.code(upstream.status).header('Content-Type', type).header('Cache-Control', 'no-store').header('Content-Security-Policy', SITE_EDITOR_CSP).send(bytes);
       },
     });
   });
