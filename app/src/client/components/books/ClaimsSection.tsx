@@ -92,6 +92,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
         </span>
         <span className="row-meta">
           <ClaimBadge claim={c} />
+          {c.imported && <span data-testid="claim-row-imported">過去分</span>}
           {tab !== 'mine' && <span>{c.claimantName}</span>}
           <span>{c.spentOn}</span>
           <span>{c.payee}</span>
@@ -532,7 +533,8 @@ function ClaimPane({
           ['科目', c.accountTitle ?? '（会計課が決めます）'],
           ['事前の承認', c.preapproval],
           ['返金先', data.refunds && (c.state === 'submitted' || c.state === 'approved') ? <span data-testid="claim-refund-line">{refundText(data.refunds[c.claimantId])}</span> : ''],
-          ['申請した日', fmtDate(c.submittedAt)],
+          ['申請した日', c.imported ? `過去分（${fmtDate(c.imported.at)} に帳簿から記録）` : fmtDate(c.submittedAt)],
+          ['帳簿', c.imported ? <span data-testid="claim-imported-refs">{`立替 ${c.imported.accrualRef}・返金 ${c.imported.paymentRef}`}</span> : ''],
           ['承認', c.approvedAt ? `${fmtDate(c.approvedAt)}・${c.approvedByName ?? ''}` : ''],
           ['返金', c.paidOn ? `${c.paidOn}・${c.paidFromTitle ?? ''}` : ''],
         ]}
@@ -546,7 +548,7 @@ function ClaimPane({
       )}
 
       {/* One's own claim is checked and paid back by another member with 会計の確定 (2026-12-03): said where the buttons would be. */}
-      {me.canEdit && c.mine && (c.state === 'submitted' || c.state === 'approved' || c.state === 'paid') && (
+      {me.canEdit && c.mine && !c.imported && (c.state === 'submitted' || c.state === 'approved' || c.state === 'paid') && (
         <p className="hint" data-testid="claim-own-note">
           ご自身の申請なので、承認・返金はほかの「会計の確定」の権限がある人が行います。
         </p>
@@ -599,7 +601,13 @@ function ClaimPane({
         </section>
       )}
 
-      {me.canEdit && !c.mine && c.state === 'paid' && (
+      {c.imported && (
+        <p className="hint" data-testid="claim-imported-note">
+          アプリで申請する前の立替を、帳簿の仕訳（立替 {c.imported.accrualRef}・返金 {c.imported.paymentRef}）から記録したものです。ここでは取り消せません。直すときは帳簿の仕訳を直してください。
+        </p>
+      )}
+
+      {me.canEdit && !c.mine && !c.imported && c.state === 'paid' && (
         <section className="pay-section" aria-label="返金の取り消し">
           {asking === 'unpay' ? (
             reasonForm('取り消しの理由', '返金を取り消す', 'unpay', `${c.number} の返金を取り消しました（返金待ちに戻しました）。`, ledger)
