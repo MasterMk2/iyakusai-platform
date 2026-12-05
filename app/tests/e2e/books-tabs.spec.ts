@@ -89,7 +89,7 @@ test('the way of a deposit: 入金確認 then 入金から記帳, side by side, 
   await page.getByTestId('books-section-ledger').click();
   await expect(page.getByTestId('ledger-deposits')).toHaveAttribute('href', '#/books/deposits');
   // The screens' names say what they are.
-  await expect(page.getByTestId('books-section-yayoi')).toContainText('弥生会計');
+  await expect(page.getByTestId('books-section-yayoi')).toContainText('弥生会計連携');
 });
 
 test('a deposit confirmed in 入金確認 waits at ② at once, is booked there, and leaves the counts', async ({ page, playwright, baseURL }) => {

@@ -270,7 +270,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
             ) : (
               <div className="list-empty">
                 <p>{year}年度の仕訳はまだありません。</p>
-                {me.canEdit && <p className="hint">「記帳する」から入れるか、「弥生会計」の画面で弥生の仕訳と期首残高を取り込めます。</p>}
+                {me.canEdit && <p className="hint">「記帳する」から入れるか、「弥生会計連携」の画面で弥生の仕訳と期首残高を取り込めます。</p>}
               </div>
             )}
           </div>
